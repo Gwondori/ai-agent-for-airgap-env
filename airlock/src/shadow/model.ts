@@ -41,6 +41,8 @@ export interface SessionMetadata {
     /** wrapper 가 제거할 --add-dir 값. 공식 확장이 넘기는 원격 폴더 fsPath 와 같은 문자열이다. */
     dropAddDirs: string[];
     disallowedTools: string[];
+    /** wrapper 가 --tools 로 넘길 내장 툴 허용 목록. 목록에 없는 내장 툴은 세션에서 제공되지 않는다. MCP 툴은 영향받지 않는다. */
+    builtinTools?: string[];
     /** wrapper 가 --mcp-config 로 넘길 MCP 설정 파일 경로. 토큰이 인자에 남지 않도록 파일로 전달한다. */
     mcpConfigPath: string;
     /**

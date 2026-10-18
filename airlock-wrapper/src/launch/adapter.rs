@@ -35,13 +35,15 @@ pub fn run(cli: &Path, args: &[OsString]) -> i32 {
 /// CLI 를 실행하고 종료 코드를 반환한다.
 #[cfg(windows)]
 pub fn run(cli: &Path, args: &[OsString]) -> i32 {
+    use std::os::windows::process::CommandExt;
+
     let job = job::KillOnCloseJob::create();
     if job.is_none()
     {
         log::warn!("job object unavailable; child may outlive the wrapper");
     }
 
-    let mut child = match Command::new(cli).args(args).spawn()
+    let mut child = match Command::new(cli).args(args).creation_flags(console::child_creation_flags()).spawn()
     {
         Ok(child) => child,
         Err(err) =>
@@ -66,6 +68,30 @@ pub fn run(cli: &Path, args: &[OsString]) -> i32 {
         {
             log::error!("wait failed: {}", err);
             EXIT_LAUNCH_FAILURE
+        }
+    }
+}
+
+/// 콘솔 창 처리.
+///
+/// 공식 확장은 wrapper 를 창 없이 실행하므로 wrapper 에는 콘솔이 없다. 이 상태에서 콘솔 프로그램인 CLI 를 그냥 실행하면
+/// Windows 가 새 콘솔 창을 띄우므로 CREATE_NO_WINDOW 를 지정한다. 터미널에서 직접 실행한 경우에는 콘솔을 그대로 물려준다.
+/// 표준 입출력 핸들은 어느 경우에도 상속되므로 공식 확장과의 stream-json 통신에는 영향이 없다.
+#[cfg(windows)]
+mod console {
+    use windows_sys::Win32::System::Console::GetConsoleWindow;
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    pub fn child_creation_flags() -> u32 {
+        // SAFETY: 인자 없이 현재 프로세스의 콘솔 창 핸들만 조회한다.
+        let has_console = !unsafe { GetConsoleWindow() }.is_null();
+        if has_console
+        {
+            0
+        }
+        else
+        {
+            CREATE_NO_WINDOW
         }
     }
 }

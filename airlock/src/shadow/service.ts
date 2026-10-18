@@ -17,8 +17,22 @@ export const TERMINAL_CWD_SETTING = 'terminal.integrated.cwd';
 export const EXTENSION_KIND_SETTING = 'remote.extensionKind';
 /** wrapper 와 공유하는 세션 메타데이터 형식 버전. */
 export const SESSION_METADATA_VERSION = 1;
-/** 로컬 파일시스템과 로컬 프로세스에 접근하는 공식 CLI 내장 툴 (CLI 2.1.301 기준). airlock 세션에서는 차단한다. */
-export const LOCAL_TOOLS: readonly string[] = ['Bash', 'PowerShell', 'Read', 'Write', 'Edit', 'NotebookEdit', 'Glob', 'Grep', 'LSP', 'Monitor'];
+/**
+ * airlock 세션에서 허용하는 공식 CLI 내장 툴 (--tools). 로컬 파일시스템과 로컬 프로세스에 접근하지 않는 툴만 둔다.
+ * 목록에 없는 내장 툴은 새로 추가된 것이라도 기본으로 꺼진다. 현재 버전에 없는 이름은 CLI 가 무시한다 (CLI 2.1.301 확인).
+ * Agent 는 Task 의 별칭이며, 이름이 바뀌어도 동작하도록 둘 다 둔다.
+ */
+export const BUILTIN_TOOL_ALLOWLIST: readonly string[] = [
+    'Task', 'Agent', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'TodoWrite', 'ToolSearch', 'Skill',
+    'WebFetch', 'WebSearch', 'WaitForMcpServers', 'ListMcpResourcesTool', 'ReadMcpResourceTool', 'ReadMcpResourceDirTool',
+    'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup', 'PushNotification', 'SendMessage', 'ListAgents', 'TaskStop',
+    'ReportFindings', 'Workflow', 'RemoteTrigger',
+];
+/**
+ * 로컬 파일시스템과 로컬 프로세스에 접근하는 공식 CLI 내장 툴 (CLI 2.1.301 기준). --disallowedTools 로도 차단한다.
+ * --tools 허용 목록이 적용되지 않는 경우를 대비한 이중 차단이다.
+ */
+export const LOCAL_TOOLS: readonly string[] = ['Bash', 'PowerShell', 'Read', 'Write', 'Edit', 'NotebookEdit', 'Glob', 'Grep', 'LSP', 'Monitor', 'EnterWorktree', 'ExitWorktree', 'DesignSync'];
 /** shadow 에 생성하는 프로젝트 메모리 파일. CLI 는 cwd 의 이 파일을 프로젝트 지침으로 읽는다. */
 export const PROJECT_INSTRUCTIONS_FILE = 'CLAUDE.md';
 /** airlock.autoAttach 기본값. */
@@ -126,6 +140,7 @@ export function buildSessionMetadata(plan: ShadowPlan, shadowPath: string, dropA
         remotePath: plan.remotePath,
         dropAddDirs: [...dropAddDirs],
         disallowedTools: [...LOCAL_TOOLS],
+        builtinTools: [...BUILTIN_TOOL_ALLOWLIST],
         mcpConfigPath,
     };
 }

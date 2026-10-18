@@ -85,6 +85,23 @@ async function writeSessionFiles(context: vscode.ExtensionContext, remote: Folde
     return workspaceUri;
 }
 
+/**
+ * airlock 워크스페이스 창이 열릴 때 프로젝트 지침과 세션 메타데이터를 현재 airlock 정책으로 갱신한다.
+ * 내용이 다를 때만 교체하므로 airlock 이 업데이트된 경우에만 실제로 기록된다.
+ * 프록시 서버를 시작하기 전에 호출해야 한다. wrapper 는 서버가 준비된 뒤 메타데이터를 다시 읽는다.
+ */
+export async function refreshSessionFiles(context: vscode.ExtensionContext, remote: FolderRef): Promise<void> {
+    const plan = planShadow(remote);
+    const shadowUri = shadowUriFor(context, plan);
+    const metadataUri = vscode.Uri.joinPath(adapter.shadowsRoot(context), sessionMetadataFileName(plan.dirName));
+    await adapter.ensureDirectory(shadowUri);
+    const instructionsChanged = await adapter.writeTextIfChanged(vscode.Uri.joinPath(shadowUri, PROJECT_INSTRUCTIONS_FILE), buildProjectInstructions(plan));
+    const metadataChanged = await adapter.writeJsonIfChanged(metadataUri, buildSessionMetadata(plan, shadowUri.fsPath, [adapter.toUri(remote).fsPath], mcpConfigUriFor(context, plan).fsPath));
+    if (instructionsChanged || metadataChanged) {
+        logger().info(`session files refreshed instructions=${instructionsChanged} metadata=${metadataChanged}`);
+    }
+}
+
 /** 세션 파일을 기록하고 airlock 워크스페이스로 현재 창을 전환한다. */
 async function attachRemote(context: vscode.ExtensionContext, remote: FolderRef): Promise<void> {
     await adapter.openInCurrentWindow(await writeSessionFiles(context, remote));

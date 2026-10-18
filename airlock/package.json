@@ -6,7 +6,7 @@
     "publisher": "local",
     "private": true,
     "engines": {
-        "vscode": "^1.100.0"
+        "vscode": "^1.94.0"
     },
     "extensionKind": [
         "ui"
@@ -60,7 +60,8 @@
         "build": "node ../scripts/build-extension.mjs",
         "watch": "node ../scripts/build-extension.mjs --watch",
         "typecheck": "tsc --noEmit -p .",
-        "test": "vitest run"
+        "test": "vitest run",
+        "package": "npm run build && vsce package --no-dependencies --skip-license --allow-missing-repository --out airlock.vsix"
     },
     "dependencies": {
         "@modelcontextprotocol/sdk": "^1.32.1",

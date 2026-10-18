@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { FolderRef } from './model';
-import { buildProjectInstructions, buildSessionMetadata, buildWorkspaceConfig, decideAutoAttach, findRemoteRoot, isAutoAttachTarget, isUnderDirectory, LOCAL_TOOLS, mcpConfigFileName, parseAutoAttachMode, planShadow, safeFileName, sessionMetadataFileName, shadowDirName, shadowDisplayName } from './service';
+import { BUILTIN_TOOL_ALLOWLIST, buildProjectInstructions, buildSessionMetadata, buildWorkspaceConfig, decideAutoAttach, findRemoteRoot, isAutoAttachTarget, isUnderDirectory, LOCAL_TOOLS, mcpConfigFileName, parseAutoAttachMode, planShadow, safeFileName, sessionMetadataFileName, shadowDirName, shadowDisplayName } from './service';
 
 const REMOTE: FolderRef = { scheme: 'vscode-remote', authority: 'ssh-remote+host', path: '/home/user/proj' };
 const SHADOW: FolderRef = { scheme: 'file', authority: '', path: '/Users/me/shadows/abc' };
@@ -89,7 +89,12 @@ describe('session metadata', () => {
         expect(metadata.remotePath).toBe('/home/user/proj');
         expect(metadata.dropAddDirs).toEqual(['/home/user/proj']);
         expect(metadata.disallowedTools).toEqual([...LOCAL_TOOLS]);
+        expect(metadata.builtinTools).toEqual([...BUILTIN_TOOL_ALLOWLIST]);
         expect(metadata.appendSystemPrompt).toBeUndefined();
+    });
+
+    it('never allows a tool that is also on the local deny list', () => {
+        expect(BUILTIN_TOOL_ALLOWLIST.filter((tool) => LOCAL_TOOLS.includes(tool))).toEqual([]);
     });
 });
 

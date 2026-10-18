@@ -27,7 +27,8 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 2. `claudeCode.claudeProcessWrapper`에 `airlock-wrapper`를 지정한다. 공식 확장은 CLI 대신 wrapper를 실행한다.
 3. wrapper는 세션 실행이고 cwd(shadow) 옆에 airlock 세션 메타데이터(`<hash>.json`)가 있을 때만 인자를 보정하고 실제 CLI를 실행한다. 보정 내용은 메타데이터가 정하고 wrapper는 그대로 적용한다. 그 외 세션과 서브커맨드는 그대로 통과시킨다.
    - 원격 폴더의 `--add-dir` 제거
-   - `--disallowedTools`: 로컬 파일시스템·프로세스 툴 차단 (airlock `LOCAL_TOOLS`: Bash, PowerShell, Read, Write, Edit, NotebookEdit, Glob, Grep, LSP, Monitor. CLI 2.1.301 기준)
+   - `--tools=<허용 목록>`: 로컬 파일시스템·프로세스에 접근하지 않는 내장 툴만 허용 (airlock `BUILTIN_TOOL_ALLOWLIST`). 목록에 없는 내장 툴은 새로 추가된 것이라도 기본으로 꺼진다. MCP 툴은 영향받지 않는다.
+   - `--disallowedTools`: 알려진 로컬 툴 이중 차단 (airlock `LOCAL_TOOLS`: Bash, PowerShell, Read, Write, Edit, NotebookEdit, Glob, Grep, LSP, Monitor, EnterWorktree, ExitWorktree, DesignSync. CLI 2.1.301 기준)
    - 원격 프로젝트 위치와 "파일 작업은 프록시 툴로만" 안내는 플래그가 아니라 airlock이 shadow에 생성하는 `CLAUDE.md`로 전달한다. 공식 확장(SDK)은 시스템 프롬프트를 stream-json `initialize` 메시지로 보내므로 `--append-system-prompt` 플래그는 적용되지 않는다 (확인 완료).
    - `--mcp-config=<shadows/<hash>.mcp.json>`: airlock 확장이 로컬에 띄운 프록시 MCP 서버. 접속 토큰이 인자와 로그에 남지 않도록 파일 경로로 넘긴다. CLI 실행 전에 서버가 접속을 받을 때까지 최대 20초 기다린다.
 4. 프록시 MCP 툴(`mcp__airlock__*`)은 원격 작업을 다음 방법으로 수행한다.
@@ -43,7 +44,8 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 | `airlock/` | 로컬(UI) 확장. wrapper 설정 관리, 프록시 MCP 서버, shadow 디렉터리 관리 | TypeScript (시제품) |
 | `airlock-remote/` | 원격(workspace) 확장. 원격 명령 실행 | TypeScript (시제품) |
 | `airlock-common/` | 두 확장이 공유하는 코드(로거, exec 계약). TS 소스로 참조되어 각 확장에 번들된다 | TypeScript |
-| `scripts/` | 확장 빌드(`build-extension.mjs`), airlock-remote 원격 설치(`deploy-remote.sh`) | Node / sh |
+| `scripts/` | 확장 빌드(`build-extension.mjs`), airlock-remote 원격 설치(`deploy-remote.sh`), Windows 배포 묶음(`package-windows.sh`) | Node / sh |
+| `docs/` | 설치 안내(`install-windows.md`) | Markdown |
 
 - TS 패키지는 루트 npm workspaces(`package.json`)로 묶는다. 개발 도구(TypeScript, esbuild, vitest, vsce, 타입)는 루트에만 두고 각 패키지는 런타임 의존성만 가진다. `tsconfig`는 루트 `tsconfig.base.json`을 확장한다.
 - `airlock-common`은 하위 경로로 가져온다(`airlock-common/logger`, `airlock-common/exec`). vitest로 테스트하는 순수 모듈은 vscode에 의존하지 않는 `exec`만 가져온다.
@@ -141,7 +143,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - CLI는 실행 중에도 cwd의 `CLAUDE.md` 변경을 감지해 반영한다 (관측: 생성 전에 시작된 대화가 생성 후 원격 경로를 인지). attach를 다시 실행하면 진행 중인 대화에도 반영된다.
   - 원격 `CLAUDE.md`, `.claude/`를 동기화할 때는 이 안내 아래에 이어 붙이는 방식을 검토한다.
 - 세션 메타데이터: airlock이 attach 시 `shadows/<hash>.json`(shadow 디렉터리 옆)에 기록하고 wrapper가 cwd 이름으로 찾는다. shadow 안에 두지 않으므로 탐색기와 CLI에 보이지 않는다.
-  - 필드: `version`, `shadowPath`(wrapper가 canonicalize로 cwd와 비교), `remoteAuthority`, `remotePath`, `dropAddDirs`, `disallowedTools`, `mcpConfigPath`, `appendSystemPrompt`(선택. SDK 세션에는 적용되지 않으므로 airlock은 기록하지 않는다)
+  - 필드: `version`, `shadowPath`(wrapper가 canonicalize로 cwd와 비교), `remoteAuthority`, `remotePath`, `dropAddDirs`, `disallowedTools`, `builtinTools`(선택, `--tools` 허용 목록), `mcpConfigPath`, `appendSystemPrompt`(선택. SDK 세션에는 적용되지 않으므로 airlock은 기록하지 않는다)
   - `dropAddDirs`는 airlock이 원격 폴더 URI의 `fsPath`로 계산한다. 공식 확장과 같은 UI 확장 호스트에서 계산하므로 `--add-dir` 값과 문자열이 일치한다 (Windows의 `\home\...` 형태 포함).
   - TS `SessionMetadata`(`airlock/src/shadow/model.ts`)와 Rust `SessionMetadata`(`airlock-wrapper/src/shadow/model.rs`)는 같은 계약이다. 필드를 바꾸면 양쪽과 `version`을 함께 바꾼다.
 - MCP 설정: `shadows/<hash>.mcp.json`. 표준 MCP 설정 형식(`mcpServers.airlock` = `type: http`, `url`, `headers.Authorization`)이다.
@@ -155,11 +157,14 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - `AIRLOCK_LOG_DIR`로 디렉터리 override, `AIRLOCK_LOG_LEVEL`로 레벨 지정 (`claudeCode.environmentVariables`로 전달 가능)
   - 로거 초기화 실패는 무시하고 CLI 실행은 계속한다.
 - 환경변수 기록 시 TOKEN/KEY/SECRET/PASSWORD/AUTH가 포함된 이름의 값은 마스킹한다.
+- Windows에서 CLI 자식 프로세스는 wrapper에 콘솔이 없을 때(공식 확장이 창 없이 실행한 경우) `CREATE_NO_WINDOW`로 실행해 새 콘솔 창이 뜨지 않게 한다. 터미널에서 직접 실행한 경우에는 콘솔을 물려준다. 표준 입출력 핸들은 어느 경우에도 상속된다.
+- airlock 세션을 보정하면 실행 직전에 세션 표시 파일 `shadows/<hash>.session.json`(`cliPath`, `finalArgs`, `pid`, `startedAt`)을 임시 파일 교체 방식으로 남긴다. airlock 자가 점검이 실제 세션의 CLI 경로를 알아내는 데 쓴다. 기록 실패는 경고만 남긴다.
 - Windows에서 wrapper는 반드시 `.exe`여야 한다. Node(CVE-2024-27980 패치 이후)는 `shell: true` 없이 `.cmd`/`.bat`을 spawn하면 EINVAL로 거부한다.
 - 모듈 구조: `core/`(logger), `launch/`(`model` → `service`(순수 함수) → `adapter`(OS 프로세스)), `shadow/`(세션 메타데이터 `model` → 인자 보정 `service` → 파일 읽기·MCP 준비 확인 `adapter`), `probe/`(호출 기록).
   - Rust 관례에 따라 모듈 디렉터리는 소문자(`model`/`service`/`adapter`)를 사용한다.
   - 로컬 모듈 `core`가 내장 `core` 크레이트와 이름이 겹치므로 내부 참조는 `crate::core::`로 명시한다.
 - 메타데이터 읽기에 실패하거나 MCP 서버가 제한 시간 안에 준비되지 않으면 경고만 기록하고 실행한다. 세션 실행은 어떤 경우에도 막지 않는다.
+- 세션 처리 순서: 메타데이터 읽기 → MCP 서버 준비 대기 → 메타데이터 다시 읽기 → 인자 보정. airlock이 "세션 파일 갱신 → 서버 시작" 순서를 지키므로 서버가 떠 있으면 메타데이터는 최신이다.
 - 덧붙이는 플래그는 `--flag=value` 형태로 인자 끝에 둔다. `--add-dir` 같은 가변 인자 플래그 뒤에 와도 값으로 흡수되지 않는다.
 
 ## airlock 확장 구조
@@ -173,9 +178,10 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 ## 현재 상태
 
 - `airlock-wrapper`: 호출 정보(argv, cwd, 관련 환경변수)를 기록하고, airlock shadow 세션만 메타데이터에 따라 인자를 보정한다. 그 외 호출은 그대로 전달한다.
-- 단위 테스트 29개 통과, Linux에서 stdout/stdin 통과와 종료 코드 전파 확인. 원격 창 attach 후 세션에서 원격 `--add-dir` 제거, `--disallowedTools`·`--mcp-config` 추가, MCP 서버 준비 대기, CLI 정상 기동, 실제 대화에서 차단 툴(서브에이전트 포함) 미사용을 확인했다.
-- **Windows 코드(Job Object)는 아직 컴파일 검증되지 않았다.** 첫 Windows 빌드 시 확인 필요.
-- `airlock` 확장 시제품: 로거, `Airlock: Attach Shadow Folder` / `Airlock: Detach Shadow Folder` 명령, 자동 attach, 프록시 MCP 서버(`Read`, `Bash`). 단위 테스트 35개 통과. 원격 단일 폴더 창에서 attach(세션 파일 생성 후 워크스페이스 열기) → 공식 확장이 로컬에서 shadow cwd로 실행되고, detach → 단일 폴더 창과 원격 실행으로 돌아옴을 확인했다. 이미 attach된 창에서 attach하면 세션 파일만 다시 기록한다. shadow `CLAUDE.md` 안내가 실제 대화에 반영됨을 확인했다.
+- 단위 테스트 34개 통과, Linux에서 stdout/stdin 통과와 종료 코드 전파 확인. 원격 창 attach 후 세션에서 원격 `--add-dir` 제거, `--disallowedTools`·`--mcp-config` 추가, MCP 서버 준비 대기, CLI 정상 기동, 실제 대화에서 차단 툴(서브에이전트 포함) 미사용을 확인했다.
+- Windows x64(`x86_64-pc-windows-gnu`) 크로스 빌드로 Job Object·콘솔 처리 코드의 컴파일을 확인했다. 실행 파일은 Windows 시스템 DLL에만 의존한다. **Windows에서의 실제 실행은 아직 확인하지 않았다.**
+- 배포 묶음: `scripts/package-windows.sh` → `release/windows-x64/`(wrapper exe, `airlock.vsix`, `airlock-remote.vsix`, `INSTALL.md`)와 zip. 두 확장의 최소 VS Code 버전은 공식 확장과 같은 1.94다.
+- `airlock` 확장 시제품: 로거, `Airlock: Attach Shadow Folder` / `Airlock: Detach Shadow Folder` 명령, 자동 attach, 프록시 MCP 서버(`Read`, `Bash`), 창이 열릴 때 세션 파일 갱신. 단위 테스트 36개 통과. 원격 단일 폴더 창에서 attach(세션 파일 생성 후 워크스페이스 열기) → 공식 확장이 로컬에서 shadow cwd로 실행되고, detach → 단일 폴더 창과 원격 실행으로 돌아옴을 확인했다. 이미 attach된 창에서 attach하면 세션 파일만 다시 기록한다. shadow `CLAUDE.md` 안내가 실제 대화에 반영됨을 확인했다.
 - `airlock-remote` 시제품: `airlock-remote.exec` 명령(요청 검증, `$SHELL -c` 실행, 출력 크기 제한, 시간 제한 시 프로세스 그룹 종료). 단위 테스트 6개 통과. CM3588 VS Code Server에 VSIX로 설치해 동작을 확인했다.
 
 ## 업데이트 위험 요소
@@ -188,15 +194,20 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 | 세션 cwd = 첫 번째 워크스페이스 폴더 `fsPath` | 관측된 동작 | wrapper가 메타데이터를 찾지 못해 보정 없이 실행 → 로컬 툴이 켜진 채 shadow에서 실행 (위험) |
 | 세션 판별(`--input-format`/`--output-format stream-json`) | 관측된 동작 | 보정 없이 실행 → 위와 같은 위험 |
 | `--mcp-config`가 SDK `initialize`에 밀리지 않음 | 관측된 동작 | 원격 툴이 사라짐. 로컬 툴은 차단 상태이므로 "원격 접근 불가"로 안내됨 |
-| 로컬 툴 차단 목록 `LOCAL_TOOLS` (CLI 2.1.301 기준 10개) | 버전별 목록 | 새 로컬 툴이 추가되면 차단되지 않음 (위험) |
+| `--tools`가 SDK에 밀리지 않음 (공식 확장이 SDK `tools` 옵션을 쓰지 않아 SDK가 `--tools`를 넘기지 않음) | 관측된 동작 | 허용 목록이 무시됨 → `LOCAL_TOOLS` 이중 차단만 남음. 새 로컬 툴은 차단되지 않음 (위험) |
+| 내장 툴 허용 목록 `BUILTIN_TOOL_ALLOWLIST` | 버전별 목록 | 새 내장 툴은 기본으로 꺼짐 (안전). 쓸모 있는 새 툴은 목록에 추가해야 쓸 수 있음. 없는 이름은 CLI가 무시함 (확인) |
 | `--add-dir=<fsPath>` 형식 | 관측된 동작 | 원격 경로가 그대로 넘어감 (무해, CLI 디버그 경고만 발생) |
 | cwd의 `CLAUDE.md` 로드 (`--setting-sources`에 `project` 포함) | 문서화된 동작 | 원격 위치 안내가 사라짐. 툴 차단과 MCP는 유지 |
 
 ## 다음 단계
 
 0. 업데이트 내성 보강 (우선)
-   - 차단 목록을 허용 목록으로 전환: CLI `--tools <tools...>`(내장 툴 중 사용할 것만 지정, `""`는 모두 끔)로 안전한 내장 툴만 허용해 새 로컬 툴이 기본 차단되게 한다. SDK 세션에서 `--tools`가 적용되는지 먼저 확인한다 (`--append-system-prompt`는 적용되지 않았음).
-   - 업데이트 감지·자가 점검: airlock이 공식 확장 버전 변화를 감지하고, attach된 창의 세션이 wrapper 보정을 받았는지(wrapper가 남기는 표시 파일 등) 확인해 실패 시 경고한다.
+   - 차단 목록을 허용 목록으로 전환: 완료. `--tools` 허용 목록 + `--disallowedTools` 이중 차단. 오프라인 init 확인으로 내장 툴이 허용 목록만 남고 airlock MCP 툴은 유지됨을 확인했다.
+     - 확인 사항: 없는 툴 이름은 무시됨, `Agent`는 `Task`의 별칭, MCP 툴은 `--tools ""`에서도 유지, 공식 확장은 SDK `tools` 옵션을 넘기지 않음
+     - `--restricted`는 쓰지 않는다. 코드 실행 툴을 제거하지만 사용자·프로젝트·로컬 설정 파일을 모두 무시해 공식 확장과 같은 경험을 깨뜨린다.
+   - 정책 갱신 전파: 완료. airlock은 창이 열릴 때 세션 파일(메타데이터, `CLAUDE.md`)을 현재 정책으로 갱신한 뒤 프록시 서버를 시작하고, wrapper는 서버 준비 후 메타데이터를 다시 읽는다. airlock 업데이트 후 재 attach 없이, 복원된 대화에도 새 정책이 적용된다 (확인).
+   - Windows 실사용 확인: Windows 11 VS Code → Remote-SSH → Ubuntu 14.04(폐쇄망). 확인 항목은 `docs/install-windows.md`의 "확인할 항목".
+   - 업데이트 감지·자가 점검 (진행 중: wrapper 세션 표시 파일 완료, airlock 쪽 점검 미구현): airlock이 공식 확장 버전 변화를 감지하면 오프라인 init 확인(아래 "개발 시 주의")으로 (1) 현재 내장 툴 중 허용·차단 어느 목록에도 없는 새 툴을 알리고 (2) shadow에서 wrapper를 실행해 로컬 툴이 남지 않았는지, airlock MCP 툴이 있는지 확인해 실패 시 경고한다.
    - 업데이트 후 점검 스크립트: 직접 호출 시험(MCP Read/Bash, wrapper 로그의 `final_args`)을 `scripts/`로 정리한다.
 
 1. ~~탐침으로 실제 호출 확인~~ 완료 ("탐침 기록" 참고)
@@ -245,6 +256,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   }
   ```
 - TS 패키지 빌드/테스트 (저장소 루트에서 실행): `npm install` 후 `npm run typecheck && npm test && npm run build` (모든 워크스페이스 대상)
+- Windows 배포 묶음: `scripts/package-windows.sh`. 전제는 `rustup target add x86_64-pc-windows-gnu`와 mingw-w64(`x86_64-w64-mingw32-gcc`, Homebrew `mingw-w64`). 결과물 `release/`는 git에 올리지 않는다.
 - airlock-remote 원격 설치: `scripts/deploy-remote.sh <ssh 호스트>` (빌드 → VSIX 패키징 → 원격 VS Code Server CLI로 설치). 이미 열린 원격 창은 다시 로드해야 반영된다.
   - EDH의 원격 개발 경로(`--extensionDevelopmentPath=vscode-remote://<authority>/...`)는 지정한 authority에만 적용되어 다른 SSH 별칭으로 연 창에는 올라가지 않는다. 원격 VS Code Server에 설치하면 별칭과 무관하게 올라가므로 설치 방식을 쓴다.
 - Extension Development Host 실행: `code --extensionDevelopmentPath=<airlock 절대경로> --remote <authority>` (아래 환경변수 제거와 함께 사용)
@@ -254,6 +266,9 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - TypeScript 6 이후 `@types` 자동 포함이 꺼졌으므로 `tsconfig.json`의 `types`에 `node`를 명시한다.
 - 회사 Windows 환경은 NAC로 쓰기 가능 경로가 제한된다. 로그는 `AIRLOCK_LOG_DIR`을 `%LOCALAPPDATA%\Temp\Home` 하위로 지정한다.
 - macOS에서 Xcode 업데이트 후 라이선스에 동의하지 않으면 `cargo build`가 링크 단계에서 `cc` exit 69로 실패한다. 사용자가 `sudo xcodebuild -license`로 직접 동의해야 한다.
+- 오프라인 init 확인: CLI를 `--input-format stream-json --output-format stream-json --verbose`로 실행하고 사용자 메시지 한 줄을 넣되 `ANTHROPIC_BASE_URL=http://127.0.0.1:9`(닫힌 포트)로 지정하면, API 요청이 기기 밖으로 나가지 않은 채 첫 `system/init` 메시지에서 실제 툴 목록(`tools`)과 MCP 서버 상태(`mcp_servers`)를 볼 수 있다. 메시지를 넣지 않으면 init이 나오지 않는다. API 재시도 때문에 프로세스는 `timeout`으로 끊는다.
+  - shadow 디렉터리에서 wrapper를 `airlock-wrapper <번들 CLI> --input-format stream-json --output-format stream-json --verbose`로 실행하면 메타데이터 보정까지 포함한 실제 경로를 확인할 수 있다.
+  - 사용자 설정의 SessionStart 훅 등이 실행되므로 탐침 목적이 아니면 남발하지 않는다.
 - Claude Code 세션 안의 셸에서 `code` CLI로 창을 열면 그 셸의 환경변수(`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID` 등)가 새 창의 확장 호스트로 넘어가 탐침 결과가 오염된다. `CLAUDE*`, `MCP_*` 변수를 제거하고 실행한다.
   ```sh
   env $(env | grep -oE '^(CLAUDE[A-Z_]*|MCP_[A-Z_]*)=' | tr -d '=' | sed 's/^/-u /') code --new-window <workspace>

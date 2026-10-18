@@ -4,14 +4,18 @@ use std::ffi::OsString;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use super::model::SessionMetadata;
+use super::model::{SessionMarker, SessionMetadata};
 
 /// wrapper 가 해석할 수 있는 메타데이터 형식 버전.
 pub const SUPPORTED_VERSION: u32 = 1;
+/// 세션 표시 파일 형식 버전.
+pub const MARKER_VERSION: u32 = 1;
 
 const METADATA_EXTENSION: &str = "json";
+const MARKER_EXTENSION: &str = "session.json";
 const ADD_DIR_FLAG: &str = "--add-dir";
 const DISALLOWED_TOOLS_FLAGS: [&str; 2] = ["--disallowedTools", "--disallowed-tools"];
+const TOOLS_FLAG: &str = "--tools";
 const APPEND_SYSTEM_PROMPT_FLAG: &str = "--append-system-prompt";
 const MCP_CONFIG_FLAG: &str = "--mcp-config";
 const TOOL_SEPARATOR: &str = ",";
@@ -43,12 +47,32 @@ fn is_flag(arg: &OsString) -> bool {
     arg.to_str().map(|text| text.starts_with(FLAG_PREFIX)).unwrap_or(false)
 }
 
-/// shadow 디렉터리(cwd)에 대응하는 메타데이터 파일 경로를 반환한다. shadow 옆의 `<디렉터리명>.json` 이다.
-pub fn metadata_path(cwd: &Path) -> Option<PathBuf> {
+fn sibling_path(cwd: &Path, extension: &str) -> Option<PathBuf> {
     let mut file_name = cwd.file_name()?.to_os_string();
     file_name.push(".");
-    file_name.push(METADATA_EXTENSION);
+    file_name.push(extension);
     Some(cwd.parent()?.join(file_name))
+}
+
+/// shadow 디렉터리(cwd)에 대응하는 메타데이터 파일 경로를 반환한다. shadow 옆의 `<디렉터리명>.json` 이다.
+pub fn metadata_path(cwd: &Path) -> Option<PathBuf> {
+    sibling_path(cwd, METADATA_EXTENSION)
+}
+
+/// shadow 디렉터리(cwd)에 대응하는 세션 표시 파일 경로를 반환한다. shadow 옆의 `<디렉터리명>.session.json` 이다.
+pub fn marker_path(cwd: &Path) -> Option<PathBuf> {
+    sibling_path(cwd, MARKER_EXTENSION)
+}
+
+/// 세션 표시를 만든다.
+pub fn build_marker(cli: &Path, final_args: &[OsString], pid: u32, started_at: String) -> SessionMarker {
+    SessionMarker {
+        version: MARKER_VERSION,
+        cli_path: cli.to_string_lossy().into_owned(),
+        final_args: final_args.iter().map(|arg| arg.to_string_lossy().into_owned()).collect(),
+        pid,
+        started_at,
+    }
 }
 
 /// 메타데이터 JSON 을 해석한다. 지원하지 않는 버전이면 오류를 반환한다.
@@ -130,6 +154,11 @@ pub fn has_disallowed_tools(args: &[OsString]) -> bool {
     args.iter().filter_map(|arg| arg.to_str()).any(|text| DISALLOWED_TOOLS_FLAGS.iter().any(|flag| match_flag(text, flag).is_some()))
 }
 
+/// 인자에 --tools 가 이미 있는지 확인한다. 공식 확장은 현재 넘기지 않지만, 넘기기 시작하면 airlock 허용 목록과 겹친다.
+pub fn has_tools(args: &[OsString]) -> bool {
+    args.iter().filter_map(|arg| arg.to_str()).any(|text| match_flag(text, TOOLS_FLAG).is_some())
+}
+
 /// --append-system-prompt 를 추가한다. 이미 있으면 기존 문장 뒤에 이어 붙인다.
 fn with_system_prompt(mut args: Vec<OsString>, prompt: &str) -> Vec<OsString> {
     for index in 0..args.len()
@@ -161,11 +190,15 @@ fn with_system_prompt(mut args: Vec<OsString>, prompt: &str) -> Vec<OsString> {
     args
 }
 
-/// airlock 세션 인자를 만든다. 원격 --add-dir 를 제거하고 툴 차단, MCP 설정, 시스템 프롬프트를 덧붙인다.
+/// airlock 세션 인자를 만든다. 원격 --add-dir 를 제거하고 내장 툴 허용 목록, 툴 차단, MCP 설정, 시스템 프롬프트를 덧붙인다.
 ///
 /// 덧붙이는 플래그는 `--flag=value` 형태로 끝에 둔다. 가변 인자 플래그 뒤에 와도 값으로 흡수되지 않는다.
 pub fn inject(args: &[OsString], metadata: &SessionMetadata) -> Vec<OsString> {
     let mut result = drop_add_dirs(args, &metadata.drop_add_dirs);
+    if let Some(tools) = &metadata.builtin_tools
+    {
+        result.push(OsString::from(format!("{}={}", TOOLS_FLAG, tools.join(TOOL_SEPARATOR))));
+    }
     if !metadata.disallowed_tools.is_empty()
     {
         result.push(OsString::from(format!("{}={}", DISALLOWED_TOOLS_FLAGS[0], metadata.disallowed_tools.join(TOOL_SEPARATOR))));
@@ -199,6 +232,7 @@ mod tests {
             disallowed_tools: vec![String::from("Bash"), String::from("Read")],
             append_system_prompt: String::from("remote project"),
             mcp_config_path: String::new(),
+            builtin_tools: None,
         }
     }
 
@@ -206,6 +240,18 @@ mod tests {
     fn metadata_path_is_sibling_json() {
         assert_eq!(metadata_path(Path::new("/storage/shadows/abc")), Some(PathBuf::from("/storage/shadows/abc.json")));
         assert_eq!(metadata_path(Path::new("/")), None);
+    }
+
+    #[test]
+    fn marker_is_a_sibling_session_json_with_camel_case_fields() {
+        assert_eq!(marker_path(Path::new("/storage/shadows/abc")), Some(PathBuf::from("/storage/shadows/abc.session.json")));
+        let marker = build_marker(Path::new("/ext/claude"), &os_args(&["--verbose", "--tools=Task"]), 42, String::from("2026-01-01T00:00:00.000Z"));
+        let json = serde_json::to_value(&marker).expect("serialize");
+        assert_eq!(json["version"], 1);
+        assert_eq!(json["cliPath"], "/ext/claude");
+        assert_eq!(json["finalArgs"][1], "--tools=Task");
+        assert_eq!(json["pid"], 42);
+        assert_eq!(json["startedAt"], "2026-01-01T00:00:00.000Z");
     }
 
     #[test]
@@ -270,6 +316,30 @@ mod tests {
         assert_eq!(endpoints, vec![String::from("127.0.0.1:50461"), String::from("127.0.0.1:8080")]);
         assert!(loopback_endpoints("not json").is_empty());
         assert!(loopback_endpoints(r#"{"other":{}}"#).is_empty());
+    }
+
+    #[test]
+    fn builtin_tool_allowlist_comes_first_when_present() {
+        let mut with_tools = metadata();
+        with_tools.builtin_tools = Some(vec![String::from("Task"), String::from("WebFetch")]);
+        with_tools.append_system_prompt = String::new();
+        let injected = inject(&os_args(&["--verbose"]), &with_tools);
+        assert_eq!(injected, os_args(&["--verbose", "--tools=Task,WebFetch", "--disallowedTools=Bash,Read"]));
+    }
+
+    #[test]
+    fn builtin_tools_are_parsed_as_optional() {
+        let without = parse_metadata(r#"{"version":1,"shadowPath":"/s","remoteAuthority":"a","remotePath":"/p"}"#).expect("valid");
+        assert_eq!(without.builtin_tools, None);
+        let with = parse_metadata(r#"{"version":1,"shadowPath":"/s","remoteAuthority":"a","remotePath":"/p","builtinTools":["Task"]}"#).expect("valid");
+        assert_eq!(with.builtin_tools, Some(vec![String::from("Task")]));
+    }
+
+    #[test]
+    fn existing_tools_flag_is_detected() {
+        assert!(has_tools(&os_args(&["--tools=default"])));
+        assert!(has_tools(&os_args(&["--tools", "Read"])));
+        assert!(!has_tools(&os_args(&["--toolsfoo"])));
     }
 
     #[test]

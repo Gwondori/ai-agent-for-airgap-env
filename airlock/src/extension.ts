@@ -9,7 +9,7 @@ import { startProxyServer } from './mcp/controller';
 import type { RemoteContext } from './mcp/model';
 import { buildMcpConfig } from './mcp/service';
 import * as adapter from './shadow/adapter';
-import { attach, autoAttach, CLAUDE_EXTENSION_ID, detach, ensureEndpoint, isAirlockWorkspace, mcpConfigUriFor, saveEndpoint, shadowUriFor } from './shadow/controller';
+import { attach, autoAttach, CLAUDE_EXTENSION_ID, detach, ensureEndpoint, isAirlockWorkspace, mcpConfigUriFor, refreshSessionFiles, saveEndpoint, shadowUriFor } from './shadow/controller';
 import { findRemoteRoot, planShadow } from './shadow/service';
 
 const ATTACH_COMMAND = 'airlock.attach';
@@ -51,7 +51,8 @@ function logClaudeKind(): void {
 }
 
 /**
- * airlock 워크스페이스 창에서 프록시 MCP 서버를 시작한다.
+ * airlock 워크스페이스 창에서 세션 파일을 현재 정책으로 갱신한 뒤 프록시 MCP 서버를 시작한다.
+ * 이 순서 때문에 서버가 떠 있으면 메타데이터도 최신이다. wrapper 는 서버 준비를 기다린 뒤 메타데이터를 다시 읽는다.
  * MCP 설정 파일은 내용이 다를 때만 다시 기록한다. 창이 뜨는 동안 CLI 가 같은 파일을 읽을 수 있기 때문이다.
  */
 async function serveProxy(context: vscode.ExtensionContext): Promise<void> {
@@ -61,6 +62,7 @@ async function serveProxy(context: vscode.ExtensionContext): Promise<void> {
         log.warn('airlock workspace without a remote folder; proxy server not started');
         return;
     }
+    await refreshSessionFiles(context, remote);
     const plan = planShadow(remote);
     const remoteContext: RemoteContext = {
         remoteAuthority: plan.remoteAuthority,

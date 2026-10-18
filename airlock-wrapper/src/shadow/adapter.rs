@@ -1,12 +1,26 @@
-//! 세션 메타데이터 파일 입출력과 MCP 서버 준비 확인 어댑터.
+//! 세션 파일 입출력과 MCP 서버 준비 확인 어댑터.
 
+use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::net::TcpStream;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use super::model::SessionMetadata;
 use super::service;
+
+const TEMP_SUFFIX: &str = ".tmp";
+
+/// 세션 표시 파일을 기록한다. 임시 파일에 쓴 뒤 이름을 바꿔 교체하므로 airlock 이 쓰다 만 내용을 읽지 않는다.
+pub fn write_session_marker(cwd: &Path, cli: &Path, final_args: &[OsString]) -> Result<(), String> {
+    let path = service::marker_path(cwd).ok_or_else(|| format!("no marker path for {}", cwd.display()))?;
+    let marker = service::build_marker(cli, final_args, std::process::id(), humantime::format_rfc3339_millis(SystemTime::now()).to_string());
+    let text = serde_json::to_string_pretty(&marker).map_err(|err| format!("failed to serialize marker: {}", err))?;
+    let mut temp = path.clone().into_os_string();
+    temp.push(TEMP_SUFFIX);
+    std::fs::write(&temp, text).map_err(|err| format!("failed to write {}: {}", Path::new(&temp).display(), err))?;
+    std::fs::rename(&temp, &path).map_err(|err| format!("failed to replace {}: {}", path.display(), err))
+}
 
 /// MCP 서버 준비 여부를 다시 확인하는 간격.
 const MCP_POLL_INTERVAL: Duration = Duration::from_millis(200);
@@ -151,6 +165,19 @@ mod tests {
     fn missing_mcp_config_is_not_ready() {
         let temp = TempDir::new("mcp-missing");
         assert!(!wait_for_mcp(&temp.0.join("none.mcp.json"), Duration::from_millis(100)));
+    }
+
+    #[test]
+    fn session_marker_is_written_next_to_the_shadow() {
+        let temp = TempDir::new("marker");
+        let shadow = temp.0.join("abc");
+        std::fs::create_dir_all(&shadow).expect("create shadow");
+        write_session_marker(&shadow, Path::new("/ext/claude"), &[OsString::from("--verbose")]).expect("write marker");
+        let text = std::fs::read_to_string(temp.0.join("abc.session.json")).expect("read marker");
+        let json: serde_json::Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(json["cliPath"], "/ext/claude");
+        assert_eq!(json["finalArgs"][0], "--verbose");
+        assert!(!temp.0.join("abc.session.json.tmp").exists());
     }
 
     #[test]

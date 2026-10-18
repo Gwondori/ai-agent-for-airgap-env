@@ -15,6 +15,7 @@ const REMOTE_SECTION = 'remote';
 const EXTENSION_KIND_KEY = 'extensionKind';
 const OPEN_FOLDER_COMMAND = 'vscode.openFolder';
 const JSON_INDENT = 4;
+const TEMP_SUFFIX = '.tmp';
 
 /** vscode URI 를 FolderRef 로 변환한다. */
 export function toFolderRef(uri: vscode.Uri): FolderRef {
@@ -74,9 +75,11 @@ export async function writeJson(uri: vscode.Uri, value: unknown): Promise<void> 
     await writeText(uri, toJsonText(value));
 }
 
-/** 파일 내용이 다를 때만 JSON 으로 기록한다. 기록했으면 true 를 반환한다. */
-export async function writeJsonIfChanged(uri: vscode.Uri, value: unknown): Promise<boolean> {
-    const text = toJsonText(value);
+/**
+ * 파일 내용이 다를 때만 기록한다. 기록했으면 true 를 반환한다.
+ * 같은 디렉터리의 임시 파일에 쓴 뒤 이름을 바꿔 교체하므로, 동시에 읽는 wrapper 나 CLI 가 쓰다 만 내용을 보지 않는다.
+ */
+export async function writeTextIfChanged(uri: vscode.Uri, text: string): Promise<boolean> {
     try {
         if (Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8') === text) {
             return false;
@@ -84,8 +87,15 @@ export async function writeJsonIfChanged(uri: vscode.Uri, value: unknown): Promi
     } catch {
         // 파일이 없으면 새로 기록한다.
     }
-    await writeText(uri, text);
+    const temp = uri.with({ path: `${uri.path}${TEMP_SUFFIX}` });
+    await writeText(temp, text);
+    await vscode.workspace.fs.rename(temp, uri, { overwrite: true });
     return true;
+}
+
+/** 파일 내용이 다를 때만 JSON 으로 기록한다. 기록했으면 true 를 반환한다. */
+export async function writeJsonIfChanged(uri: vscode.Uri, value: unknown): Promise<boolean> {
+    return writeTextIfChanged(uri, toJsonText(value));
 }
 
 /** 폴더 또는 워크스페이스 파일을 현재 창에서 연다. 창이 다시 로드된다. */

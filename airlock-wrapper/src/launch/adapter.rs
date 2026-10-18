@@ -1,0 +1,139 @@
+//! OS 프로세스 실행 어댑터.
+//!
+//! Unix 는 exec 로 프로세스를 교체하여 시그널과 수명을 CLI 에 그대로 넘긴다.
+//! Windows 는 exec 가 없으므로 Job Object 로 자식 수명을 wrapper 에 묶는다.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use super::model::Invocation;
+use super::service::CLI_STEM;
+
+/// CLI 를 실행하지 못했을 때의 종료 코드 (셸 관례의 command not found).
+pub const EXIT_LAUNCH_FAILURE: i32 = 127;
+
+/// 실행할 CLI 경로를 결정한다. 공식 확장이 넘긴 경로가 없으면 PATH 에서 찾는다.
+pub fn resolve_cli(invocation: &Invocation) -> Result<PathBuf, String> {
+    match &invocation.cli_path
+    {
+        Some(path) => Ok(path.clone()),
+        None => which::which(CLI_STEM).map_err(|err| format!("'{}' not found in PATH: {}", CLI_STEM, err)),
+    }
+}
+
+/// CLI 를 실행하고 종료 코드를 반환한다. Unix 에서는 성공 시 반환하지 않는다.
+#[cfg(unix)]
+pub fn run(cli: &Path, args: &[OsString]) -> i32 {
+    use std::os::unix::process::CommandExt;
+
+    let err = Command::new(cli).args(args).exec();
+    log::error!("exec failed: {}: {}", cli.display(), err);
+    EXIT_LAUNCH_FAILURE
+}
+
+/// CLI 를 실행하고 종료 코드를 반환한다.
+#[cfg(windows)]
+pub fn run(cli: &Path, args: &[OsString]) -> i32 {
+    let job = job::KillOnCloseJob::create();
+    if job.is_none()
+    {
+        log::warn!("job object unavailable; child may outlive the wrapper");
+    }
+
+    let mut child = match Command::new(cli).args(args).spawn()
+    {
+        Ok(child) => child,
+        Err(err) =>
+        {
+            log::error!("spawn failed: {}: {}", cli.display(), err);
+            return EXIT_LAUNCH_FAILURE;
+        }
+    };
+
+    if let Some(job) = &job
+    {
+        if !job.assign(&child)
+        {
+            log::warn!("failed to assign child pid={} to job object", child.id());
+        }
+    }
+
+    match child.wait()
+    {
+        Ok(status) => status.code().unwrap_or(EXIT_LAUNCH_FAILURE),
+        Err(err) =>
+        {
+            log::error!("wait failed: {}", err);
+            EXIT_LAUNCH_FAILURE
+        }
+    }
+}
+
+/// wrapper 가 종료되면(강제 종료 포함) 소속 프로세스를 모두 종료시키는 Job Object.
+#[cfg(windows)]
+mod job {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    pub struct KillOnCloseJob {
+        handle: HANDLE,
+    }
+
+    impl KillOnCloseJob {
+        pub fn create() -> Option<Self> {
+            // SAFETY: 보안 속성과 이름 없이 익명 Job Object 를 생성한다.
+            let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+            if handle.is_null()
+            {
+                return None;
+            }
+
+            // SAFETY: 구조체는 모든 필드가 0 일 때 유효한 POD 이다.
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let size = std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32;
+
+            // SAFETY: handle 은 위에서 생성한 유효한 핸들이며 info 는 size 바이트 크기이다.
+            let ok = unsafe { SetInformationJobObject(handle, JobObjectExtendedLimitInformation, &info as *const _ as *const c_void, size) };
+            if ok == 0
+            {
+                // SAFETY: 생성에 성공한 핸들을 한 번만 닫는다.
+                unsafe { CloseHandle(handle) };
+                return None;
+            }
+            Some(Self { handle })
+        }
+
+        pub fn assign(&self, child: &Child) -> bool {
+            // SAFETY: 두 핸들 모두 이 함수 호출 동안 유효하다.
+            unsafe { AssignProcessToJobObject(self.handle, child.as_raw_handle() as HANDLE) != 0 }
+        }
+    }
+
+    impl Drop for KillOnCloseJob {
+        fn drop(&mut self) {
+            // SAFETY: create() 에서 얻은 핸들을 소유하고 있으며 한 번만 닫는다.
+            unsafe { CloseHandle(self.handle) };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::launch::model::InvocationKind;
+
+    #[test]
+    fn explicit_cli_path_is_used_as_is() {
+        let invocation = Invocation { cli_path: Some(PathBuf::from("/opt/claude")), cli_args: Vec::new(), kind: InvocationKind::Subcommand };
+        assert_eq!(resolve_cli(&invocation), Ok(PathBuf::from("/opt/claude")));
+    }
+}

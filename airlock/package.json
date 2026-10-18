@@ -1,0 +1,70 @@
+{
+    "name": "airlock",
+    "displayName": "Airlock for Claude Code",
+    "description": "Runs the official Claude Code extension locally while working on an air-gapped remote.",
+    "version": "0.0.1",
+    "publisher": "local",
+    "private": true,
+    "engines": {
+        "vscode": "^1.100.0"
+    },
+    "extensionKind": [
+        "ui"
+    ],
+    "main": "./dist/extension.js",
+    "activationEvents": [
+        "onStartupFinished"
+    ],
+    "contributes": {
+        "commands": [
+            {
+                "command": "airlock.attach",
+                "title": "Attach Shadow Folder",
+                "category": "Airlock"
+            },
+            {
+                "command": "airlock.detach",
+                "title": "Detach Shadow Folder",
+                "category": "Airlock"
+            }
+        ],
+        "configuration": {
+            "title": "Airlock",
+            "properties": {
+                "airlock.storageRoot": {
+                    "type": "string",
+                    "default": "",
+                    "scope": "machine",
+                    "description": "Root directory for local shadow folders and generated workspace files. Leave empty to use the extension's global storage."
+                },
+                "airlock.autoAttach": {
+                    "type": "string",
+                    "enum": [
+                        "ask",
+                        "always",
+                        "never"
+                    ],
+                    "enumDescriptions": [
+                        "Ask when a single-folder remote window opens. Choices can be remembered per folder.",
+                        "Attach every single-folder remote window automatically.",
+                        "Never attach automatically. Use the Attach command instead."
+                    ],
+                    "default": "ask",
+                    "scope": "application",
+                    "description": "Whether Airlock attaches single-folder remote windows so that Claude Code runs locally."
+                }
+            }
+        }
+    },
+    "scripts": {
+        "build": "node ../scripts/build-extension.mjs",
+        "watch": "node ../scripts/build-extension.mjs --watch",
+        "typecheck": "tsc --noEmit -p .",
+        "test": "vitest run"
+    },
+    "dependencies": {
+        "@modelcontextprotocol/sdk": "^1.32.1",
+        "airlock-common": "*",
+        "zod": "^4.6.7"
+    }
+}

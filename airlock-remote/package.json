@@ -1,0 +1,43 @@
+{
+    "name": "airlock-remote",
+    "displayName": "Airlock Remote",
+    "description": "Remote side of Airlock for Claude Code. Runs shell commands on the remote host for the local Airlock extension.",
+    "version": "0.0.1",
+    "publisher": "local",
+    "private": true,
+    "engines": {
+        "vscode": "^1.100.0"
+    },
+    "extensionKind": [
+        "workspace"
+    ],
+    "main": "./dist/extension.js",
+    "activationEvents": [],
+    "contributes": {
+        "commands": [
+            {
+                "command": "airlock-remote.exec",
+                "title": "Execute Remote Command (internal)",
+                "category": "Airlock"
+            }
+        ],
+        "menus": {
+            "commandPalette": [
+                {
+                    "command": "airlock-remote.exec",
+                    "when": "false"
+                }
+            ]
+        }
+    },
+    "scripts": {
+        "build": "node ../scripts/build-extension.mjs",
+        "watch": "node ../scripts/build-extension.mjs --watch",
+        "typecheck": "tsc --noEmit -p .",
+        "test": "vitest run",
+        "package": "npm run build && vsce package --no-dependencies --skip-license --allow-missing-repository --out airlock-remote.vsix"
+    },
+    "dependencies": {
+        "airlock-common": "*"
+    }
+}

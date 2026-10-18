@@ -1,0 +1,13 @@
+{
+    "name": "airlock-common",
+    "version": "0.0.1",
+    "description": "Shared code for the Airlock extensions. Consumed as TypeScript source and bundled by each extension.",
+    "private": true,
+    "exports": {
+        "./logger": "./src/core/logger.ts",
+        "./exec": "./src/exec/model.ts"
+    },
+    "scripts": {
+        "typecheck": "tsc --noEmit -p ."
+    }
+}

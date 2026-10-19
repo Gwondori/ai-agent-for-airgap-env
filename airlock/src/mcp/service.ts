@@ -56,8 +56,11 @@ const REMOTE_SETUP_HINT = 'Tell the user to install airlock-remote.vsix in this 
 export const GLOB_RESULT_LIMIT = 100;
 /** Grep head_limit 기본값. 내장 Grep 툴과 같다. */
 export const DEFAULT_GREP_HEAD_LIMIT = 250;
-/** Glob, Grep 의 원격 rg 실행 시간 제한. */
-export const RIPGREP_TIMEOUT_MS = 60_000;
+/**
+ * Glob, Grep 의 원격 rg 실행 시간 제한. Bash 기본 시간 제한과 같다.
+ * 큰 저장소는 OS 파일 캐시가 비어 있으면 첫 내용 검색이 오래 걸린다 (관측: 20GB 저장소 46초, 캐시 후 0.3초).
+ */
+export const RIPGREP_TIMEOUT_MS = DEFAULT_BASH_TIMEOUT_MS;
 
 function failure(error: string): PathResolution {
     return { ok: false, error };

@@ -242,7 +242,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
      - `--restricted`는 쓰지 않는다. 코드 실행 툴을 제거하지만 사용자·프로젝트·로컬 설정 파일을 모두 무시해 공식 확장과 같은 경험을 깨뜨린다.
    - 정책 갱신 전파: 완료. airlock은 창이 열릴 때 세션 파일(메타데이터, `CLAUDE.md`)을 현재 정책으로 갱신한 뒤 프록시 서버를 시작하고, wrapper는 서버 준비 후 메타데이터를 다시 읽는다. airlock 업데이트 후 재 attach 없이, 복원된 대화에도 새 정책이 적용된다 (확인).
    - Windows 실사용 확인: 완료 (Windows 11 VS Code → Remote-SSH → Ubuntu 14.04, "현재 상태" 참고). 세션 시작 시 콘솔 창 미표시, 통합 터미널이 원격 프로젝트 경로에서 시작함도 확인. 남은 것: `airlock.storageRoot` 지정 시 동작
-   - 업데이트 감지·자가 점검: 구현 완료 ("airlock 확장 구조"의 `src/selfcheck/` 참고), 실제 창 확인 전. airlock이 공식 확장 버전 변화를 감지하면 오프라인 init 확인(아래 "개발 시 주의")으로 (1) 현재 내장 툴 중 허용·차단 어느 목록에도 없는 새 툴을 알리고 (2) shadow에서 wrapper를 실행해 로컬 툴이 남지 않았는지, airlock MCP 툴이 있는지 확인해 실패 시 경고한다.
+   - 업데이트 감지·자가 점검: 완료 ("airlock 확장 구조"의 `src/selfcheck/` 참고). 실제 창에서 통과(약 25초)와, wrapper 설정이 사라진 상태의 경고를 확인했다. airlock이 공식 확장 버전 변화를 감지하면 오프라인 init 확인(아래 "개발 시 주의")으로 (1) 현재 내장 툴 중 허용·차단 어느 목록에도 없는 새 툴을 알리고 (2) shadow에서 wrapper를 실행해 로컬 툴이 남지 않았는지, airlock MCP 툴이 있는지 확인해 실패 시 경고한다.
    - 업데이트 후 점검 스크립트: 직접 호출 시험(MCP Read/Bash, wrapper 로그의 `final_args`)을 `scripts/`로 정리한다.
 
 1. ~~탐침으로 실제 호출 확인~~ 완료 ("탐침 기록" 참고)
@@ -259,7 +259,8 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 4. 프록시 MCP 서버
    - 4a `--mcp-config` 적용 확인, 4b airlock 내장 HTTP 서버 + `Read`: 완료 ("프록시 MCP 검증" 참고)
    - 4c `airlock-remote` 확장 + `Bash`: 완료 (직접 호출과 실제 대화 모두 확인)
-   - `Write`, `Edit`, `Glob`, `Grep` 추가: 구현 완료, 실제 대화 확인 전. 툴 이름과 파라미터는 공식 CLI 내장 툴과 같다.
+   - `Write`, `Edit`, `Glob`, `Grep` 추가: 완료. 툴 이름과 파라미터는 공식 CLI 내장 툴과 같다. 실제 대화(Windows 11 → Ubuntu 14.04, 권한 모드 auto)에서 Write → Read → Edit → Glob → Grep → Bash(`rm`) 순서로 원격 파일 생성·수정·검색·삭제를 확인했다.
+     - 관측: 20GB 저장소(파일 약 11만 개)에서 Glob 0.6초, Grep은 OS 캐시가 빈 첫 실행 46초, 이후 0.3초. rg 시간 제한은 120초.
    - 자동 attach: 완료 ("자동 attach 검증" 참고). 남은 것: "Always/Never for This Folder" 실제 UI 확인(판단 로직은 단위 테스트로 확인), 폴더별 선택 초기화 명령, 알림 문구 다국어 지원
    - 검토: airlock 활성화 시점을 앞당겨(`*` 등) 복원된 대화의 MCP 대기 시간(약 6초) 줄이기
 5. wrapper 설정 관리(`claudeProcessWrapper` 자동 지정), SSH 직결 모드

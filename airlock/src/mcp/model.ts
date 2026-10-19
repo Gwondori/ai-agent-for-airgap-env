@@ -29,6 +29,54 @@ export interface BashArgs {
     description?: string;
 }
 
+/** Write 툴 입력. 이름은 공식 CLI 내장 Write 툴의 파라미터와 같다. */
+export interface WriteArgs {
+    file_path: string;
+    content: string;
+}
+
+/** Edit 툴 입력. 이름은 공식 CLI 내장 Edit 툴의 파라미터와 같다. */
+export interface EditArgs {
+    file_path: string;
+    old_string: string;
+    new_string: string;
+    replace_all?: boolean;
+}
+
+/** Glob 툴 입력. 이름은 공식 CLI 내장 Glob 툴의 파라미터와 같다. */
+export interface GlobArgs {
+    pattern: string;
+    /** 검색 기준 디렉터리. 없으면 원격 프로젝트 루트. */
+    path?: string;
+}
+
+/** Grep 결과 형식. 공식 CLI 내장 Grep 툴과 같다. */
+export type GrepOutputMode = 'content' | 'files_with_matches' | 'count';
+
+/** Grep 툴 입력. 이름은 공식 CLI 내장 Grep 툴의 파라미터와 같다. */
+export interface GrepArgs {
+    pattern: string;
+    path?: string;
+    glob?: string;
+    type?: string;
+    output_mode?: GrepOutputMode;
+    '-i'?: boolean;
+    '-n'?: boolean;
+    '-A'?: number;
+    '-B'?: number;
+    '-C'?: number;
+    context?: number;
+    head_limit?: number;
+    offset?: number;
+    multiline?: boolean;
+}
+
+/** Edit 적용 결과. */
+export type EditResult = { ok: true; text: string; count: number } | { ok: false; error: string };
+
+/** 읽은 뒤 쓰기 확인 결과. ok 가 아니면 이유를 담는다. */
+export type ReadCheck = 'ok' | 'not-read' | 'modified';
+
 /** 경로 해석 결과. */
 export type PathResolution = { ok: true; path: string } | { ok: false; error: string };
 

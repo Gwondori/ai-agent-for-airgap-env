@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { FolderRef } from './model';
-import { BUILTIN_TOOL_ALLOWLIST, buildProjectInstructions, buildSessionMetadata, buildWorkspaceConfig, decideAutoAttach, findRemoteRoot, isAutoAttachTarget, isUnderDirectory, LOCAL_TOOLS, mcpConfigFileName, parseAutoAttachMode, planShadow, safeFileName, sessionMetadataFileName, shadowDirName, shadowDisplayName } from './service';
+import { BUILTIN_TOOL_ALLOWLIST, buildProjectInstructions, buildProjectSettings, buildSessionMetadata, buildWorkspaceConfig, decideAutoAttach, findRemoteRoot, isAutoAttachTarget, isUnderDirectory, LOCAL_TOOLS, mcpConfigFileName, parseAutoAttachMode, planShadow, safeFileName, sessionMetadataFileName, shadowDirName, shadowDisplayName } from './service';
 
 const REMOTE: FolderRef = { scheme: 'vscode-remote', authority: 'ssh-remote+host', path: '/home/user/proj' };
 const SHADOW: FolderRef = { scheme: 'file', authority: '', path: '/Users/me/shadows/abc' };
@@ -105,6 +105,13 @@ describe('buildProjectInstructions', () => {
         expect(text).toContain('/home/user/proj');
         expect(text.endsWith('\n')).toBe(true);
     });
+
+    it('names every proxy tool', () => {
+        const text = buildProjectInstructions(planShadow(REMOTE));
+        for (const tool of ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash']) {
+            expect(text).toContain(`mcp__airlock__${tool}`);
+        }
+    });
 });
 
 describe('auto attach', () => {
@@ -144,5 +151,11 @@ describe('isUnderDirectory', () => {
         expect(isUnderDirectory('/root/workspaces', '/root/workspaces')).toBe(false);
         expect(isUnderDirectory('/root/other/proj.code-workspace', '/root/workspaces')).toBe(false);
         expect(isUnderDirectory('/root/workspaces-x/proj.code-workspace', '/root/workspaces')).toBe(false);
+    });
+});
+
+describe('buildProjectSettings', () => {
+    it('denies every local tool so sessions that bypass the wrapper stay restricted', () => {
+        expect(buildProjectSettings()).toEqual({ permissions: { deny: [...LOCAL_TOOLS] } });
     });
 });

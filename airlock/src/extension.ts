@@ -8,13 +8,19 @@ import * as vscode from 'vscode';
 import { startProxyServer } from './mcp/controller';
 import type { RemoteContext } from './mcp/model';
 import { buildMcpConfig } from './mcp/service';
+import { runSelfCheck, watchWrapperSetting } from './selfcheck/controller';
+import type { SelfCheckTarget } from './selfcheck/controller';
 import * as adapter from './shadow/adapter';
-import { attach, autoAttach, CLAUDE_EXTENSION_ID, detach, ensureEndpoint, isAirlockWorkspace, mcpConfigUriFor, refreshSessionFiles, saveEndpoint, shadowUriFor } from './shadow/controller';
+import { attach, autoAttach, CLAUDE_EXTENSION_ID, detach, ensureEndpoint, isAirlockWorkspace, mcpConfigUriFor, refreshSessionFiles, saveEndpoint, sessionMarkerUriFor, shadowUriFor } from './shadow/controller';
 import { findRemoteRoot, planShadow } from './shadow/service';
 
 const ATTACH_COMMAND = 'airlock.attach';
 const DETACH_COMMAND = 'airlock.detach';
+const SELF_CHECK_COMMAND = 'airlock.selfCheck';
 const WINDOWS_PLATFORM = 'win32';
+
+/** 이 창의 자가 점검 대상. airlock 워크스페이스 창에서 프록시 서버가 시작된 뒤에만 정해진다. */
+let selfCheckTarget: SelfCheckTarget | undefined;
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
     initLogger(context);
@@ -23,11 +29,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     context.subscriptions.push(
         vscode.commands.registerCommand(ATTACH_COMMAND, () => attach(context)),
         vscode.commands.registerCommand(DETACH_COMMAND, () => detach(context)),
+        vscode.commands.registerCommand(SELF_CHECK_COMMAND, () => selfCheckCommand(context)),
         vscode.workspace.onDidChangeWorkspaceFolders(() => logWorkspace()),
         vscode.extensions.onDidChange(() => logClaudeKind()),
     );
     if (isAirlockWorkspace(context)) {
+        context.subscriptions.push(watchWrapperSetting());
         await serveProxy(context);
+        if (selfCheckTarget) {
+            // 점검은 CLI 를 두 번 실행하므로 활성화를 늦추지 않도록 기다리지 않는다.
+            runSelfCheck(context, selfCheckTarget, false).catch((err) => logger().error(`self-check failed: ${err}`));
+        }
         return;
     }
     // 알림 응답을 기다리는 동안 활성화가 끝나지 않도록 결과를 기다리지 않는다.
@@ -79,4 +91,14 @@ async function serveProxy(context: vscode.ExtensionContext): Promise<void> {
     if (await adapter.writeJsonIfChanged(mcpConfigUriFor(context, plan), buildMcpConfig(server.endpoint))) {
         log.info(`mcp config written for port ${server.endpoint.port}`);
     }
+    selfCheckTarget = { plan, shadowPath: remoteContext.shadowPath, markerUri: sessionMarkerUriFor(context, plan), claudeExtensionId: CLAUDE_EXTENSION_ID };
+}
+
+/** 자가 점검 명령. airlock 워크스페이스 창에서만 실행하며, 변경 여부와 무관하게 점검한다. */
+async function selfCheckCommand(context: vscode.ExtensionContext): Promise<void> {
+    if (!selfCheckTarget) {
+        vscode.window.showWarningMessage('Airlock: self-check is only available in a window attached by Airlock.');
+        return;
+    }
+    await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Airlock: running self-check...' }, () => runSelfCheck(context, selfCheckTarget as SelfCheckTarget, true));
 }

@@ -34,6 +34,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 4. 프록시 MCP 툴(`mcp__airlock__*`)은 원격 작업을 다음 방법으로 수행한다.
    - 파일 읽기/쓰기: airlock(UI)이 `vscode.workspace.fs`로 `vscode-remote://` URI에 직접 접근 (Remote 파일시스템 프로바이더 사용, 원격 확장 불필요)
    - 명령 실행: `airlock-remote` 확장(extensionKind: workspace)의 `airlock-remote.exec` 명령을 `vscode.commands.executeCommand`로 호출 (원격 VS Code Server 내장 node의 `child_process` 사용). 요청/응답 계약은 `airlock-common/src/exec/model.ts`
+   - 검색(`Glob`, `Grep`): `airlock-remote.ripgrep` 명령이 원격 VS Code Server에 포함된 rg를 셸 없이 인자 배열로 실행한다. 공식 CLI 내장 Grep도 ripgrep이라 동작이 같다. rg 위치는 `<appRoot>/node_modules/@vscode/ripgrep-universal/bin/<platform>-<arch>/rg`(VS Code 1.142 서버에서 확인), 이전 형식 `@vscode/ripgrep/bin/rg`, 각각의 `node_modules.asar.unpacked` 순으로 찾는다
    - SSH 직결 (`ssh2` 등으로 세션 유지. Windows OpenSSH는 ControlMaster 미지원, 구현 예정)
 
 ## 구성 (모노레포)
@@ -44,7 +45,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 | `airlock/` | 로컬(UI) 확장. wrapper 설정 관리, 프록시 MCP 서버, shadow 디렉터리 관리 | TypeScript (시제품) |
 | `airlock-remote/` | 원격(workspace) 확장. 원격 명령 실행 | TypeScript (시제품) |
 | `airlock-common/` | 두 확장이 공유하는 코드(로거, exec 계약). TS 소스로 참조되어 각 확장에 번들된다 | TypeScript |
-| `scripts/` | 확장 빌드(`build-extension.mjs`), airlock-remote 원격 설치(`deploy-remote.sh`), Windows 배포 묶음(`package-windows.sh`) | Node / sh |
+| `scripts/` | 확장 빌드(`build-extension.mjs`), airlock-remote 원격 설치(`deploy-remote.sh`), Windows 배포 묶음(`package-windows.ps1` Windows 직접 빌드 / `package-windows.sh` 크로스 빌드), Windows 설치(`install-windows.ps1`) | Node / sh / PowerShell |
 | `docs/` | 설치 안내(`install-windows.md`) | Markdown |
 
 - TS 패키지는 루트 npm workspaces(`package.json`)로 묶는다. 개발 도구(TypeScript, esbuild, vitest, vsce, 타입)는 루트에만 두고 각 패키지는 런타임 의존성만 가진다. `tsconfig`는 루트 `tsconfig.base.json`을 확장한다.
@@ -53,6 +54,8 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 ## 공식 확장 분석 결과 (v2.1.289, win32-x64 기준)
 
 - `claudeProcessWrapper` 설정은 존재하며 scope는 `machine`이다. 원격 창에서도 로컬 사용자 설정에서 읽힌다.
+  - **단, 창이 열릴 때만이다.** 원격 창이 열린 뒤 사용자 `settings.json`이 다시 저장되면(설정 UI 변경 포함) 이 값이 창 설정에서 사라진다 (VS Code 1.142.0, Windows 11 → Remote-SSH 확인. airlock 자가 점검에서 `wrapper=<none>`). 공식 확장은 세션을 시작할 때마다 설정을 다시 읽으므로, 그 뒤의 새 대화나 이어가기는 wrapper 없이 번들 CLI로 실행된다.
+  - 대응: shadow `.claude/settings.json`의 `permissions.deny`로 로컬 툴을 막는다(wrapper와 무관하게 적용, 권한 모드 auto에서도 툴 목록에서 빠짐 확인). airlock은 설정이 사라지면 창 다시 로드를 안내한다. 원격 툴은 다시 로드 전까지 없다.
 - wrapper 설정 시 `command = wrapper`, `args = [번들 CLI 경로, ...실제 인자]`로 실행된다.
   - **번들 CLI를 못 찾으면 CLI 경로 없이 인자만 넘어온다.** wrapper는 `argv[1]`이 실제 존재하는 `claude`/`claude.exe` 파일일 때만 CLI 경로로 취급하고, 아니면 PATH에서 찾는다.
 - 메인 세션뿐 아니라 `auth status --json`, `auth logout`, `design-login --json`, worktree 정리 호출 등 **모든 서브커맨드가 wrapper를 거친다.** 세션(`--input-format`/`--output-format stream-json`)이 아니면 투명하게 통과시켜야 한다.
@@ -125,6 +128,16 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - 지연: 창을 연 직후에는 원격 확장 호스트가 다른 확장을 활성화하느라 첫 호출이 수 초 대기한다(관측: 실행 0.6초, 전체 9초). 안정된 뒤에는 전체 약 90ms(관측: `git log` 실행 47ms / 전체 88ms).
 - 경쟁 상태: 창을 다시 열 때 복원된 대화의 세션은 airlock 활성화(`onStartupFinished`)보다 2.5~6초 먼저 시작된다. wrapper가 `.mcp.json`의 루프백 서버에 TCP 접속이 될 때까지 기다린 뒤 CLI를 실행하도록 해 해결했다 (관측: 5.9초 대기 후 정상 접속).
 
+### 채팅 파일 링크·diff 분석 (공식 확장 v2.1.301 코드 분석, 실제 창 미확인)
+
+- 링크 클릭: webview가 경로 형태의 href만 `open_file`로 보낸다(스킴이 있는 `vscode-remote://`, `file://` 등은 일반 링크로 처리). 확장은 워크스페이스 폴더 [0]을 cwd로 바꿔 상대경로를 해석하고 `fs.existsSync`로 확인한 뒤 항상 `Uri.file(path)`로 연다.
+  - 원격 폴더는 `fsPath`(`\home\...`)로 비교하므로 일치하지 않는다. 절대경로가 없으면 앞 두 구간을 떼고 cwd에 붙여 다시 시도한다.
+  - 상대경로가 없으면 `findFiles`로 원격 폴더까지 찾지만 결과를 `asRelativePath` 문자열로 바꿔 다시 로컬 경로로 만든다. **원격 파일은 어떤 경로로도 열리지 않는다.** 줄 위치(`:L10`, `#heading`)는 열린 문서에 적용된다.
+  - @-멘션 칩도 같은 경로로 연다. 경로 해석에 영향을 주는 `claudeCode.*` 설정은 없다.
+- diff: 권한 확인 창의 diff는 내장 `Edit`/`Write` 툴 이름일 때만 표시한다(로컬 `Uri.file`, `readFileSync` 사용). MCP 툴은 일반 확인 창만 나온다.
+- 툴 카드: 툴 이름으로 렌더러를 고른다. MCP 툴은 `<서버> [<툴>]` 제목과 정해진 입력 필드(`query`, `path`, `url` 등) 하나를 글자로만 보여준다. `file_path`는 표시하지 않는다.
+- 쓸 수 있는 수단: cwd(shadow) 아래에 실제로 있는 로컬 파일은 열린다. 공식 확장을 수정하지 않고 원격 파일을 열려면 shadow 대리 파일을 연 뒤 airlock이 원격 파일로 넘기는 방식이 필요하다 (검토 중).
+
 ### 자동 attach 검증
 
 - 판단 순서: 직전 detach로 다시 연 창은 한 번 건너뜀 → 전역 `never` → 폴더별 "항상 아니요" → 전역 `always` 또는 폴더별 "항상" → 그 외 알림(Attach / Always for This Folder / Not Now / Never for This Folder).
@@ -139,6 +152,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 - 위치: 저장소 루트(기본 `context.globalStorageUri`) 하위 `shadows/<hash>/`, 워크스페이스 파일은 `workspaces/<hash>/<원격폴더명>.code-workspace`. `<hash>`는 remote authority + remote path의 SHA-256 앞 16자. 경로 하드코딩 금지.
 - NAC 등으로 쓰기 가능 경로가 제한된 환경을 위해 저장소 루트 설정 `airlock.storageRoot`(machine 범위)를 제공한다 (미검증).
 - CLI 시스템 프롬프트에는 shadow 경로가 작업 디렉터리로 표시되므로, 프록시 툴은 원격 절대경로 / 상대경로 / shadow 경로를 모두 받아 원격 POSIX 경로로 정규화한다. 문자열 치환이 아니라 `path.win32`/`path.posix`로 파싱하며, Windows 대소문자 무시와 드라이브 문자를 처리한다.
+- shadow의 `.claude/settings.json`: airlock이 attach 때와 창이 열릴 때 기록하는 프로젝트 설정. `permissions.deny`에 `LOCAL_TOOLS`를 둔다. wrapper를 거치지 않은 세션의 마지막 방어선이다.
 - shadow의 `CLAUDE.md`: airlock이 attach 때마다 다시 생성하는 안내 문서(원격 호스트·프로젝트 경로, 로컬 툴 차단, Airlock MCP 툴 사용, 로컬에서 열라고 안내하지 말 것). 공식 확장이 `--setting-sources=user,project,local`을 넘기므로 CLI가 cwd(shadow)의 프로젝트 지침으로 읽는다.
   - CLI는 실행 중에도 cwd의 `CLAUDE.md` 변경을 감지해 반영한다 (관측: 생성 전에 시작된 대화가 생성 후 원격 경로를 인지). attach를 다시 실행하면 진행 중인 대화에도 반영된다.
   - 원격 `CLAUDE.md`, `.claude/`를 동기화할 때는 이 안내 아래에 이어 붙이는 방식을 검토한다.
@@ -159,6 +173,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 - 환경변수 기록 시 TOKEN/KEY/SECRET/PASSWORD/AUTH가 포함된 이름의 값은 마스킹한다.
 - Windows에서 CLI 자식 프로세스는 wrapper에 콘솔이 없을 때(공식 확장이 창 없이 실행한 경우) `CREATE_NO_WINDOW`로 실행해 새 콘솔 창이 뜨지 않게 한다. 터미널에서 직접 실행한 경우에는 콘솔을 물려준다. 표준 입출력 핸들은 어느 경우에도 상속된다.
 - airlock 세션을 보정하면 실행 직전에 세션 표시 파일 `shadows/<hash>.session.json`(`cliPath`, `finalArgs`, `pid`, `startedAt`)을 임시 파일 교체 방식으로 남긴다. airlock 자가 점검이 실제 세션의 CLI 경로를 알아내는 데 쓴다. 기록 실패는 경고만 남긴다.
+- 실행할 CLI는 `AIRLOCK_CLI_PATH`(존재하는 파일일 때) → `argv[1]` 번들 CLI → PATH의 `claude` 순으로 정한다. `claudeProcessWrapper`로 별도 설치 CLI를 쓰던 사용자가 airlock-wrapper로 바꿔도 같은 CLI를 유지하기 위한 것이다.
 - Windows에서 wrapper는 반드시 `.exe`여야 한다. Node(CVE-2024-27980 패치 이후)는 `shell: true` 없이 `.cmd`/`.bat`을 spawn하면 EINVAL로 거부한다.
 - 모듈 구조: `core/`(logger), `launch/`(`model` → `service`(순수 함수) → `adapter`(OS 프로세스)), `shadow/`(세션 메타데이터 `model` → 인자 보정 `service` → 파일 읽기·MCP 준비 확인 `adapter`), `probe/`(호출 기록).
   - Rust 관례에 따라 모듈 디렉터리는 소문자(`model`/`service`/`adapter`)를 사용한다.
@@ -169,20 +184,39 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 
 ## airlock 확장 구조
 
-- `src/extension.ts`: 진입점. 명령 등록, airlock 워크스페이스 창이면 프록시 MCP 서버 시작, 그 외에는 자동 attach.
+- `src/extension.ts`: 진입점. 명령 등록, airlock 워크스페이스 창이면 프록시 MCP 서버 시작 후 자가 점검(백그라운드), 그 외에는 자동 attach.
 - `src/shadow/`: shadow 워크스페이스 도메인. `model`(타입) → `service`(순수 함수: shadow 이름·해시, 세션 파일 내용, 자동 attach 판단) → `adapter`(설정·파일·창 전환) → `controller`(attach/detach 명령, 자동 attach, 세션 파일 기록).
-- `src/mcp/`: 프록시 MCP 도메인. `model` → `service`(순수 함수: 경로 정규화, Read/Bash 출력 형식, MCP 설정, 토큰 비교) → `adapter`(원격 파일 `vscode.workspace.fs`, airlock-remote 호출, 빈 포트) → `controller`(HTTP 서버, 툴 등록).
+- `src/mcp/`: 프록시 MCP 도메인. `model` → `service`(순수 함수: 경로 정규화, Read/Bash/Glob/Grep 출력 형식, Edit 적용, 읽은 파일 기록, rg 인자, MCP 설정, 토큰 비교) → `adapter`(원격 파일 `vscode.workspace.fs`, airlock-remote 호출, 빈 포트) → `controller`(HTTP 서버, 툴 등록).
+  - 툴: `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`. 이름과 파라미터는 공식 CLI 내장 툴과 같다.
+  - `Write`(기존 파일)와 `Edit`는 내장 툴처럼 `Read`로 읽은 뒤 수정 시각이 바뀌지 않았을 때만 기록한다. 기록은 프록시 서버(창) 단위로 공유된다.
+  - `Edit`는 문자열을 그대로 비교한다(정규식·`$` 치환 없음). 파일이 CRLF이고 `old_string`이 LF면 CRLF로 바꿔 다시 찾는다. BOM은 보존한다.
+  - airlock-remote를 호출하지 못하면 설치 방법(`Install from VSIX...` → `Show Local`, `Reload Window`)을 툴 오류에 담는다.
+- `src/selfcheck/`: 자가 점검 도메인. `model` → `service`(순수 함수: init 해석, 정책 비교, 점검 키) → `adapter`(공식 확장 설정·세션 표시 파일 읽기, 점검 프로세스 실행) → `controller`(점검 실행·알림).
+  - airlock 창이 열릴 때 공식 확장 버전, 실제 CLI(세션 표시 파일의 `cliPath`, 없으면 번들 CLI)의 경로·크기·수정 시각, wrapper 경로·상태, airlock 버전 중 하나라도 바뀌었으면 점검한다. `Airlock: Run Self-Check`로 직접 실행할 수 있다.
+  - (1) wrapper를 공식 확장처럼 shadow에서 실행해 로컬 툴 미노출, 허용 목록 적용, airlock MCP 연결과 툴 존재를 확인하고 (2) 실제 CLI를 제한 없이 실행해 허용·차단 어느 목록에도 없는 새 내장 툴을 알린다.
+  - 오프라인 init 확인을 쓴다. API 주소는 빈 포트를 받아 닫은 루프백 주소이고, `--print --no-session-persistence`로 대화 기록을 남기지 않는다 (CLI 2.1.303에서 확인: 세션 파일 없이 빈 `memory` 디렉터리만 생김). 사용자 설정의 SessionStart 훅은 실행된다.
+  - 점검 프로세스를 실행하지 못하면 다음에 다시 점검한다.
 - 테스트는 순수 함수(`service`)만 vitest로 파일 옆에 둔다(`*.test.ts`). vscode에 의존하는 모듈은 테스트에서 가져오지 않는다.
 - UI 문구는 현재 영어다. 다국어(`vscode.l10n`) 지원은 추후 적용한다.
 
 ## 현재 상태
 
 - `airlock-wrapper`: 호출 정보(argv, cwd, 관련 환경변수)를 기록하고, airlock shadow 세션만 메타데이터에 따라 인자를 보정한다. 그 외 호출은 그대로 전달한다.
-- 단위 테스트 34개 통과, Linux에서 stdout/stdin 통과와 종료 코드 전파 확인. 원격 창 attach 후 세션에서 원격 `--add-dir` 제거, `--disallowedTools`·`--mcp-config` 추가, MCP 서버 준비 대기, CLI 정상 기동, 실제 대화에서 차단 툴(서브에이전트 포함) 미사용을 확인했다.
-- Windows x64(`x86_64-pc-windows-gnu`) 크로스 빌드로 Job Object·콘솔 처리 코드의 컴파일을 확인했다. 실행 파일은 Windows 시스템 DLL에만 의존한다. **Windows에서의 실제 실행은 아직 확인하지 않았다.**
-- 배포 묶음: `scripts/package-windows.sh` → `release/windows-x64/`(wrapper exe, `airlock.vsix`, `airlock-remote.vsix`, `INSTALL.md`)와 zip. 두 확장의 최소 VS Code 버전은 공식 확장과 같은 1.94다.
-- `airlock` 확장 시제품: 로거, `Airlock: Attach Shadow Folder` / `Airlock: Detach Shadow Folder` 명령, 자동 attach, 프록시 MCP 서버(`Read`, `Bash`), 창이 열릴 때 세션 파일 갱신. 단위 테스트 36개 통과. 원격 단일 폴더 창에서 attach(세션 파일 생성 후 워크스페이스 열기) → 공식 확장이 로컬에서 shadow cwd로 실행되고, detach → 단일 폴더 창과 원격 실행으로 돌아옴을 확인했다. 이미 attach된 창에서 attach하면 세션 파일만 다시 기록한다. shadow `CLAUDE.md` 안내가 실제 대화에 반영됨을 확인했다.
-- `airlock-remote` 시제품: `airlock-remote.exec` 명령(요청 검증, `$SHELL -c` 실행, 출력 크기 제한, 시간 제한 시 프로세스 그룹 종료). 단위 테스트 6개 통과. CM3588 VS Code Server에 VSIX로 설치해 동작을 확인했다.
+- 단위 테스트 36개 통과, Linux에서 stdout/stdin 통과와 종료 코드 전파 확인. 원격 창 attach 후 세션에서 원격 `--add-dir` 제거, `--disallowedTools`·`--mcp-config` 추가, MCP 서버 준비 대기, CLI 정상 기동, 실제 대화에서 차단 툴(서브에이전트 포함) 미사용을 확인했다.
+- Windows x64(`x86_64-pc-windows-gnu`) 크로스 빌드로 Job Object·콘솔 처리 코드의 컴파일을 확인했다.
+- Windows 11 직접 빌드(`x86_64-pc-windows-msvc`, C 런타임 정적 링크)와 실행 확인 (공식 확장 v2.1.292 번들 CLI, npm CLI 2.1.303). 실행 파일은 Windows 시스템 DLL에만 의존한다 (`VCRUNTIME140.dll` 없음).
+  - 단위 테스트 36개(Rust), 42개(TS) Windows에서 통과
+  - 공식 확장처럼 Node `spawn(windowsHide: true)`로 shadow cwd에서 실행: Windows 형태 `--add-dir=\home\user\proj` 제거, `--tools`·`--disallowedTools`·`--mcp-config` 추가, 오프라인 init에서 내장 툴이 허용 목록만 남음(`Task`, `WebFetch`, `WebSearch`), 세션 표시 파일 기록
+  - 메타데이터 `shadowPath`가 8.3 짧은 이름(`WINS_G~1`)이고 cwd가 긴 이름이어도 canonicalize로 일치
+  - wrapper 강제 종료 시 Job Object로 `claude.exe`(와 `conhost.exe`)가 함께 종료됨. `windowsHide` 실행에서 wrapper는 숨겨진 콘솔을 받으므로 자식은 그 콘솔을 물려받는다
+  - `auth status --json` 서브커맨드 통과(stdout·종료 코드), `AIRLOCK_CLI_PATH` 지정 시 해당 CLI 실행
+  - 실행 중인 wrapper exe는 이름 변경이 가능하다. `install-windows.ps1`은 기존 파일을 `.old`로 옮긴 뒤 교체한다 (세션 실행 중 교체 확인)
+  - 실사용 확인 (VS Code 1.142.0, 공식 확장 v2.1.301, Remote-SSH 0.128.0, Windows 11 → Ubuntu 14.04 커널 4.4): 자동 attach → 워크스페이스 전환 → 공식 확장 UI 실행 → MCP 서버 기동 → 실제 대화에서 `mcp__airlock__Bash`로 `pwd`/`uname -a`/`ls` 실행(원격 실행 70ms). wrapper는 `--add-dir=\home\...`를 제거했고, `AIRLOCK_CLI_PATH`의 npm CLI로 실행했다
+  - 원격 창의 `Install from VSIX...` 대화상자는 원격 파일시스템을 보여준다. `Show Local` 버튼으로 로컬 vsix를 고른다. airlock-remote가 없으면 Bash 툴이 `command 'airlock-remote.exec' not found` 오류를 반환한다
+  - 격리 테스트: `code --user-data-dir <dir> --extensions-dir <dir>`로 별도 인스턴스를 띄우면 개발 중인 세션의 `claudeProcessWrapper`와 무관하게 시험할 수 있다. Claude Code 세션 셸에서 띄울 때는 `CLAUDE*`, `MCP_*`와 함께 `VSCODE_*`, `ELECTRON_RUN_AS_NODE`도 제거한다 (남아 있으면 `code`가 Node로 실행된다). `CLAUDE_CONFIG_DIR`은 남겨 로그인을 공유한다
+- 배포 묶음: Windows에서 `scripts/package-windows.ps1`, macOS/Linux에서 `scripts/package-windows.sh` → `release/windows-x64/`(wrapper exe, `airlock.vsix`, `airlock-remote.vsix`, `install-windows.ps1`, `INSTALL.md`)와 zip. 두 확장의 최소 VS Code 버전은 공식 확장과 같은 1.94다.
+- `airlock` 확장 시제품: 로거, `Airlock: Attach Shadow Folder` / `Airlock: Detach Shadow Folder` 명령, 자동 attach, 프록시 MCP 서버(`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`), 자가 점검, 창이 열릴 때 세션 파일 갱신. 단위 테스트 62개 통과. 원격 단일 폴더 창에서 attach(세션 파일 생성 후 워크스페이스 열기) → 공식 확장이 로컬에서 shadow cwd로 실행되고, detach → 단일 폴더 창과 원격 실행으로 돌아옴을 확인했다. 이미 attach된 창에서 attach하면 세션 파일만 다시 기록한다. shadow `CLAUDE.md` 안내가 실제 대화에 반영됨을 확인했다.
+- `airlock-remote` 시제품: `airlock-remote.exec` 명령(요청 검증, `$SHELL -c` 실행, 출력 크기 제한, 시간 제한 시 프로세스 그룹 종료), `airlock-remote.ripgrep` 명령(번들 rg를 셸 없이 실행). 단위 테스트 10개 통과. CM3588 VS Code Server에 VSIX로 설치해 동작을 확인했다.
 
 ## 업데이트 위험 요소
 
@@ -191,6 +225,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 | 의존 | 종류 | 바뀌었을 때의 결과 |
 |---|---|---|
 | `claudeCode.claudeProcessWrapper` 설정 | 공개 설정 | airlock 전체 동작 불가. 대체할 연결 지점 없음 |
+| 원격 창에서 machine 범위 사용자 설정 유지 | 관측된 동작 (현재 깨짐) | 사용자 설정 파일이 다시 저장되면 wrapper 설정이 사라지고 공식 확장이 번들 CLI를 직접 실행한다. shadow 거부 규칙으로 로컬 툴은 막히지만 원격 툴이 없다. 창을 다시 로드하면 돌아온다 |
 | 세션 cwd = 첫 번째 워크스페이스 폴더 `fsPath` | 관측된 동작 | wrapper가 메타데이터를 찾지 못해 보정 없이 실행 → 로컬 툴이 켜진 채 shadow에서 실행 (위험) |
 | 세션 판별(`--input-format`/`--output-format stream-json`) | 관측된 동작 | 보정 없이 실행 → 위와 같은 위험 |
 | `--mcp-config`가 SDK `initialize`에 밀리지 않음 | 관측된 동작 | 원격 툴이 사라짐. 로컬 툴은 차단 상태이므로 "원격 접근 불가"로 안내됨 |
@@ -206,8 +241,8 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
      - 확인 사항: 없는 툴 이름은 무시됨, `Agent`는 `Task`의 별칭, MCP 툴은 `--tools ""`에서도 유지, 공식 확장은 SDK `tools` 옵션을 넘기지 않음
      - `--restricted`는 쓰지 않는다. 코드 실행 툴을 제거하지만 사용자·프로젝트·로컬 설정 파일을 모두 무시해 공식 확장과 같은 경험을 깨뜨린다.
    - 정책 갱신 전파: 완료. airlock은 창이 열릴 때 세션 파일(메타데이터, `CLAUDE.md`)을 현재 정책으로 갱신한 뒤 프록시 서버를 시작하고, wrapper는 서버 준비 후 메타데이터를 다시 읽는다. airlock 업데이트 후 재 attach 없이, 복원된 대화에도 새 정책이 적용된다 (확인).
-   - Windows 실사용 확인: Windows 11 VS Code → Remote-SSH → Ubuntu 14.04(폐쇄망). 확인 항목은 `docs/install-windows.md`의 "확인할 항목".
-   - 업데이트 감지·자가 점검 (진행 중: wrapper 세션 표시 파일 완료, airlock 쪽 점검 미구현): airlock이 공식 확장 버전 변화를 감지하면 오프라인 init 확인(아래 "개발 시 주의")으로 (1) 현재 내장 툴 중 허용·차단 어느 목록에도 없는 새 툴을 알리고 (2) shadow에서 wrapper를 실행해 로컬 툴이 남지 않았는지, airlock MCP 툴이 있는지 확인해 실패 시 경고한다.
+   - Windows 실사용 확인: 완료 (Windows 11 VS Code → Remote-SSH → Ubuntu 14.04, "현재 상태" 참고). 세션 시작 시 콘솔 창 미표시, 통합 터미널이 원격 프로젝트 경로에서 시작함도 확인. 남은 것: `airlock.storageRoot` 지정 시 동작
+   - 업데이트 감지·자가 점검: 구현 완료 ("airlock 확장 구조"의 `src/selfcheck/` 참고), 실제 창 확인 전. airlock이 공식 확장 버전 변화를 감지하면 오프라인 init 확인(아래 "개발 시 주의")으로 (1) 현재 내장 툴 중 허용·차단 어느 목록에도 없는 새 툴을 알리고 (2) shadow에서 wrapper를 실행해 로컬 툴이 남지 않았는지, airlock MCP 툴이 있는지 확인해 실패 시 경고한다.
    - 업데이트 후 점검 스크립트: 직접 호출 시험(MCP Read/Bash, wrapper 로그의 `final_args`)을 `scripts/`로 정리한다.
 
 1. ~~탐침으로 실제 호출 확인~~ 완료 ("탐침 기록" 참고)
@@ -224,7 +259,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 4. 프록시 MCP 서버
    - 4a `--mcp-config` 적용 확인, 4b airlock 내장 HTTP 서버 + `Read`: 완료 ("프록시 MCP 검증" 참고)
    - 4c `airlock-remote` 확장 + `Bash`: 완료 (직접 호출과 실제 대화 모두 확인)
-   - 이후 `Write`, `Edit`, `Glob`, `Grep` 추가. 툴 이름과 파라미터는 공식 CLI 내장 툴과 같게 한다.
+   - `Write`, `Edit`, `Glob`, `Grep` 추가: 구현 완료, 실제 대화 확인 전. 툴 이름과 파라미터는 공식 CLI 내장 툴과 같다.
    - 자동 attach: 완료 ("자동 attach 검증" 참고). 남은 것: "Always/Never for This Folder" 실제 UI 확인(판단 로직은 단위 테스트로 확인), 폴더별 선택 초기화 명령, 알림 문구 다국어 지원
    - 검토: airlock 활성화 시점을 앞당겨(`*` 등) 복원된 대화의 MCP 대기 시간(약 6초) 줄이기
 5. wrapper 설정 관리(`claudeProcessWrapper` 자동 지정), SSH 직결 모드
@@ -248,7 +283,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - 대상 파일에 직접 덮어쓰지 않고 같은 디렉터리의 임시 파일에 복사한 뒤 `mv`로 교체한다. 새 세션이나 `auth status` 호출이 복사 도중의 불완전한 파일을 실행하는 것을 막는다.
   - `-p`로 실행 권한과 수정 시각을 유지한다.
   - 이미 실행 중인 세션에는 반영되지 않는다. 교체 후 새 채팅을 열어 세션이 정상 시작되는지, `wrapper.log`에 새 기록이 남는지 확인한다.
-  - Windows는 세션 동안 wrapper 프로세스가 유지되어 exe가 잠긴다. Claude Code 세션을 모두 닫은 뒤 교체한다. (미검증)
+  - Windows는 세션 동안 wrapper 프로세스가 유지되어 exe를 덮어쓸 수 없다. 이름 변경은 가능하므로 `scripts/install-windows.ps1 -SkipExtension -BinDir <배포 디렉터리>`로 교체한다 (확인 완료).
 - 테스트 설정 (VS Code 사용자 `settings.json`). JSON에서는 `~`가 확장되지 않으므로 절대경로를 쓴다. `remote.extensionKind`는 airlock이 창별 워크스페이스 설정으로 관리하므로 사용자 설정에 넣지 않는다. 사용자 설정에 넣으면 airlock이 처리하지 않은 모든 원격 창에서 공식 확장이 "no folder" 오류로 시작되지 않는다.
   ```json
   {
@@ -256,7 +291,9 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   }
   ```
 - TS 패키지 빌드/테스트 (저장소 루트에서 실행): `npm install` 후 `npm run typecheck && npm test && npm run build` (모든 워크스페이스 대상)
-- Windows 배포 묶음: `scripts/package-windows.sh`. 전제는 `rustup target add x86_64-pc-windows-gnu`와 mingw-w64(`x86_64-w64-mingw32-gcc`, Homebrew `mingw-w64`). 결과물 `release/`는 git에 올리지 않는다.
+- Windows 직접 빌드: 저장소 루트 `.cargo/config.toml`이 MSVC 타깃에 `+crt-static`을 지정한다. cargo는 실행 위치에서 상위로 설정을 찾으므로 저장소 안에서 실행해야 적용된다. 배포 묶음은 `scripts/package-windows.ps1`.
+- Windows 11에는 `wmic`이 없다. 프로세스 확인은 PowerShell `Get-CimInstance Win32_Process`를 사용한다.
+- Windows 크로스 빌드 배포 묶음: `scripts/package-windows.sh`. 전제는 `rustup target add x86_64-pc-windows-gnu`와 mingw-w64(`x86_64-w64-mingw32-gcc`, Homebrew `mingw-w64`). 결과물 `release/`는 git에 올리지 않는다.
 - airlock-remote 원격 설치: `scripts/deploy-remote.sh <ssh 호스트>` (빌드 → VSIX 패키징 → 원격 VS Code Server CLI로 설치). 이미 열린 원격 창은 다시 로드해야 반영된다.
   - EDH의 원격 개발 경로(`--extensionDevelopmentPath=vscode-remote://<authority>/...`)는 지정한 authority에만 적용되어 다른 SSH 별칭으로 연 창에는 올라가지 않는다. 원격 VS Code Server에 설치하면 별칭과 무관하게 올라가므로 설치 방식을 쓴다.
 - Extension Development Host 실행: `code --extensionDevelopmentPath=<airlock 절대경로> --remote <authority>` (아래 환경변수 제거와 함께 사용)
@@ -289,4 +326,5 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 
 ## 커밋
 
-- 커밋과 푸시는 항상 사용자가 직접 수행한다. 대행하지 않는다.
+- 커밋과 푸시는 Claude가 판단해서 진행해도 된다 (2026-10-19 사용자 허용). 작업 단위로 나눠 커밋하고 `origin`(`https://git.gwondori.org/Public/airlock-for-claude-code.git`)의 `main`에 푸시한다.
+- 커밋 메시지는 기존처럼 한국어로 요약한다.

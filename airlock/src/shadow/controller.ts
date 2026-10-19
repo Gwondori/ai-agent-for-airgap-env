@@ -15,7 +15,7 @@ import type { ServerEndpoint } from '../mcp/model';
 import { buildMcpConfig } from '../mcp/service';
 import * as adapter from './adapter';
 import type { FolderChoice, FolderRef, ShadowPlan } from './model';
-import { buildProjectInstructions, buildSessionMetadata, buildWorkspaceConfig, decideAutoAttach, findRemoteRoot, isAutoAttachTarget, isUnderDirectory, mcpConfigFileName, parseAutoAttachMode, planShadow, PROJECT_INSTRUCTIONS_FILE, sessionMetadataFileName } from './service';
+import { buildProjectInstructions, buildProjectSettings, buildSessionMetadata, buildWorkspaceConfig, decideAutoAttach, findRemoteRoot, isAutoAttachTarget, isUnderDirectory, mcpConfigFileName, parseAutoAttachMode, planShadow, PROJECT_INSTRUCTIONS_FILE, PROJECT_SETTINGS_DIR, PROJECT_SETTINGS_FILE, sessionMarkerFileName, sessionMetadataFileName } from './service';
 
 /** 공식 Claude Code 확장 ID. */
 export const CLAUDE_EXTENSION_ID = 'anthropic.claude-code';
@@ -47,6 +47,11 @@ export function mcpConfigUriFor(context: vscode.ExtensionContext, plan: ShadowPl
     return vscode.Uri.joinPath(adapter.shadowsRoot(context), mcpConfigFileName(plan.dirName));
 }
 
+/** wrapper 가 남기는 세션 표시 파일 URI. */
+export function sessionMarkerUriFor(context: vscode.ExtensionContext, plan: ShadowPlan): vscode.Uri {
+    return vscode.Uri.joinPath(adapter.shadowsRoot(context), sessionMarkerFileName(plan.dirName));
+}
+
 /** shadow 별 프록시 서버 접속 정보를 가져온다. 없으면 빈 포트와 새 토큰으로 만들어 저장한다. */
 export async function ensureEndpoint(context: vscode.ExtensionContext, plan: ShadowPlan): Promise<ServerEndpoint> {
     const stored = context.globalState.get<ServerEndpoint>(`${ENDPOINT_KEY_PREFIX}${plan.dirName}`);
@@ -63,8 +68,15 @@ export async function saveEndpoint(context: vscode.ExtensionContext, plan: Shado
     await context.globalState.update(`${ENDPOINT_KEY_PREFIX}${plan.dirName}`, endpoint);
 }
 
+/** shadow 의 프로젝트 설정(로컬 툴 거부 규칙)을 내용이 다를 때만 기록한다. 기록했으면 true 를 반환한다. */
+async function writeProjectSettings(shadowUri: vscode.Uri): Promise<boolean> {
+    const settingsDir = vscode.Uri.joinPath(shadowUri, PROJECT_SETTINGS_DIR);
+    await adapter.ensureDirectory(settingsDir);
+    return adapter.writeJsonIfChanged(vscode.Uri.joinPath(settingsDir, PROJECT_SETTINGS_FILE), buildProjectSettings());
+}
+
 /**
- * shadow 디렉터리와 그 안의 프로젝트 지침(CLAUDE.md), MCP 설정, wrapper 용 세션 메타데이터, 워크스페이스 파일을 기록한다.
+ * shadow 디렉터리와 그 안의 프로젝트 지침(CLAUDE.md)·프로젝트 설정, MCP 설정, wrapper 용 세션 메타데이터, 워크스페이스 파일을 기록한다.
  * 기록한 워크스페이스 파일의 URI 를 반환한다.
  */
 async function writeSessionFiles(context: vscode.ExtensionContext, remote: FolderRef): Promise<vscode.Uri> {
@@ -78,6 +90,7 @@ async function writeSessionFiles(context: vscode.ExtensionContext, remote: Folde
     await adapter.ensureDirectory(shadowUri);
     await adapter.ensureDirectory(workspaceDir);
     await adapter.writeText(vscode.Uri.joinPath(shadowUri, PROJECT_INSTRUCTIONS_FILE), buildProjectInstructions(plan));
+    await writeProjectSettings(shadowUri);
     await adapter.writeJson(mcpConfigUri, buildMcpConfig(await ensureEndpoint(context, plan)));
     await adapter.writeJson(metadataUri, buildSessionMetadata(plan, shadowUri.fsPath, [remoteUri.fsPath], mcpConfigUri.fsPath));
     await adapter.writeJson(workspaceUri, buildWorkspaceConfig(plan, shadowUri.toString(), [{ uri: remoteUri.toString() }], CLAUDE_EXTENSION_ID));
@@ -96,9 +109,10 @@ export async function refreshSessionFiles(context: vscode.ExtensionContext, remo
     const metadataUri = vscode.Uri.joinPath(adapter.shadowsRoot(context), sessionMetadataFileName(plan.dirName));
     await adapter.ensureDirectory(shadowUri);
     const instructionsChanged = await adapter.writeTextIfChanged(vscode.Uri.joinPath(shadowUri, PROJECT_INSTRUCTIONS_FILE), buildProjectInstructions(plan));
+    const settingsChanged = await writeProjectSettings(shadowUri);
     const metadataChanged = await adapter.writeJsonIfChanged(metadataUri, buildSessionMetadata(plan, shadowUri.fsPath, [adapter.toUri(remote).fsPath], mcpConfigUriFor(context, plan).fsPath));
-    if (instructionsChanged || metadataChanged) {
-        logger().info(`session files refreshed instructions=${instructionsChanged} metadata=${metadataChanged}`);
+    if (instructionsChanged || settingsChanged || metadataChanged) {
+        logger().info(`session files refreshed instructions=${instructionsChanged} settings=${settingsChanged} metadata=${metadataChanged}`);
     }
 }
 

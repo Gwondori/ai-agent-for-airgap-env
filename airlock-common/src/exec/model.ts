@@ -6,7 +6,7 @@
  * 이 모듈은 vscode 에 의존하지 않는다.
  */
 
-/** airlock-remote 가 등록하는 명령 실행 명령 ID. */
+/** airlock-remote 가 등록하는 셸 명령 실행 명령 ID. Bash 툴이 사용한다. */
 export const EXEC_COMMAND = 'airlock-remote.exec';
 /** 계약 버전. 필드 의미가 바뀌면 올리고 양쪽 확장을 함께 배포한다. */
 export const EXEC_PROTOCOL_VERSION = 1;
@@ -21,6 +21,23 @@ export interface ExecRequest {
     /** 이 시간을 넘기면 프로세스 그룹을 종료한다. */
     timeoutMs: number;
     /** stdout, stderr 각각 보관할 최대 바이트 수. 넘는 부분은 버린다. */
+    maxOutputBytes: number;
+}
+
+/** airlock-remote 가 등록하는 ripgrep 실행 명령 ID. Glob, Grep 툴이 사용한다. */
+export const RIPGREP_COMMAND = 'airlock-remote.ripgrep';
+
+/**
+ * ripgrep 실행 요청. 셸을 거치지 않고 원격 VS Code Server 에 포함된 rg 를 인자 배열 그대로 실행한다.
+ * 결과는 ExecResult 로 반환한다. rg 종료 코드 1 은 일치 항목 없음을 뜻한다.
+ */
+export interface RipgrepRequest {
+    version: number;
+    /** rg 에 넘길 인자. 셸 해석 없이 그대로 전달된다. */
+    args: string[];
+    /** 원격 작업 디렉터리 (POSIX 절대경로). */
+    cwd: string;
+    timeoutMs: number;
     maxOutputBytes: number;
 }
 

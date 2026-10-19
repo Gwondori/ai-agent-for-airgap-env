@@ -35,6 +35,9 @@ export const BUILTIN_TOOL_ALLOWLIST: readonly string[] = [
 export const LOCAL_TOOLS: readonly string[] = ['Bash', 'PowerShell', 'Read', 'Write', 'Edit', 'NotebookEdit', 'Glob', 'Grep', 'LSP', 'Monitor', 'EnterWorktree', 'ExitWorktree', 'DesignSync'];
 /** shadow 에 생성하는 프로젝트 메모리 파일. CLI 는 cwd 의 이 파일을 프로젝트 지침으로 읽는다. */
 export const PROJECT_INSTRUCTIONS_FILE = 'CLAUDE.md';
+/** shadow 의 프로젝트 설정 디렉터리와 파일. CLI 는 cwd 의 이 파일을 프로젝트 설정으로 읽는다 (--setting-sources 에 project 포함). */
+export const PROJECT_SETTINGS_DIR = '.claude';
+export const PROJECT_SETTINGS_FILE = 'settings.json';
 /** airlock.autoAttach 기본값. */
 export const DEFAULT_AUTO_ATTACH_MODE: AutoAttachMode = 'ask';
 
@@ -46,6 +49,7 @@ const DISPLAY_SUFFIX = ' (Claude)';
 const WORKSPACE_EXTENSION = '.code-workspace';
 const METADATA_EXTENSION = '.json';
 const MCP_CONFIG_EXTENSION = '.mcp.json';
+const SESSION_MARKER_EXTENSION = '.session.json';
 const INVALID_FILE_NAME_CHARS = /[<>:"/\\|?*\u0000-\u001f]/g;
 const FILE_NAME_REPLACEMENT = '_';
 const PARENT_DIR = '..';
@@ -109,6 +113,11 @@ export function mcpConfigFileName(dirName: string): string {
     return `${dirName}${MCP_CONFIG_EXTENSION}`;
 }
 
+/** wrapper 가 shadow 디렉터리 옆에 남기는 세션 표시 파일 이름. airlock-wrapper 의 marker_path 와 같아야 한다. */
+export function sessionMarkerFileName(dirName: string): string {
+    return `${dirName}${SESSION_MARKER_EXTENSION}`;
+}
+
 /** shadow 의 CLAUDE.md 에 기록할 안내 문서를 만든다. 원격 프로젝트 위치와 파일 작업 방법을 Claude 에게 알린다. */
 export function buildProjectInstructions(plan: ShadowPlan): string {
     return [
@@ -121,11 +130,23 @@ export function buildProjectInstructions(plan: ShadowPlan): string {
         `- Remote host: ${plan.remoteAuthority}`,
         `- Remote project root: ${plan.remotePath} (POSIX path on the remote host)`,
         '- The local working directory is a placeholder created by Airlock and does not contain the project files.',
-        '- Built-in local file and shell tools are disabled. Use the Airlock MCP tools (`mcp__airlock__*`, for example `mcp__airlock__Read`) with remote POSIX paths for every file read, write, search and shell command.',
+        '- Built-in local file and shell tools are disabled. Use the Airlock MCP tools with remote POSIX paths instead. They take the same parameters as the built-in tools:',
+        '  - `mcp__airlock__Read`, `mcp__airlock__Write`, `mcp__airlock__Edit` for files. Read a file before writing or editing it.',
+        '  - `mcp__airlock__Glob` (file names) and `mcp__airlock__Grep` (file contents, ripgrep) for searching.',
+        '  - `mcp__airlock__Bash` for shell commands. Prefer the dedicated file and search tools over `cat`, `sed`, `find` and `grep` in Bash.',
         '- `mcp__airlock__Bash` starts every command in the remote project root. `cd` does not persist between calls; chain commands with `cd dir && ...` instead.',
         '- If no Airlock MCP tools are available, tell the user that remote file access is not available in this session. Do not guess file contents and do not suggest opening the project locally.',
         '',
     ].join('\n');
+}
+
+/**
+ * shadow 의 프로젝트 설정을 만든다. 로컬 툴을 거부 규칙으로 막는다.
+ * wrapper 를 거치지 않고 실행된 세션(공식 확장이 wrapper 설정을 읽지 못한 경우)에서도 cwd 가 shadow 이면 적용된다.
+ * 거부된 툴은 권한 모드와 무관하게 툴 목록에서 빠진다 (CLI 2.1.301 확인).
+ */
+export function buildProjectSettings(): object {
+    return { permissions: { deny: [...LOCAL_TOOLS] } };
 }
 
 /**

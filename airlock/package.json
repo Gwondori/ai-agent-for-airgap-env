@@ -2,7 +2,7 @@
     "name": "airlock",
     "displayName": "Airlock for Claude Code",
     "description": "Runs the official Claude Code extension locally while working on an air-gapped remote.",
-    "version": "0.0.1",
+    "version": "0.0.3",
     "publisher": "local",
     "private": true,
     "engines": {
@@ -25,6 +25,11 @@
             {
                 "command": "airlock.detach",
                 "title": "Detach Shadow Folder",
+                "category": "Airlock"
+            },
+            {
+                "command": "airlock.selfCheck",
+                "title": "Run Self-Check",
                 "category": "Airlock"
             }
         ],

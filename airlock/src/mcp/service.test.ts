@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { failedExecResult } from 'airlock-common/exec';
 
 import type { RemoteContext } from './model';
-import { buildExecRequest, buildMcpConfig, DEFAULT_BASH_TIMEOUT_MS, isAuthorized, isBinary, MAX_BASH_TIMEOUT_MS, MAX_LINE_LENGTH, MAX_TOOL_OUTPUT_CHARS, renderExec, renderRead, resolveRemotePath } from './service';
+import { applyEdit, buildExecRequest, buildGlobArgs, buildGrepArgs, buildMcpConfig, DEFAULT_BASH_TIMEOUT_MS, DEFAULT_GREP_HEAD_LIMIT, GLOB_RESULT_LIMIT, isAuthorized, isBinary, MAX_BASH_TIMEOUT_MS, MAX_LINE_LENGTH, MAX_TOOL_OUTPUT_CHARS, paginate, ReadTracker, remoteUnavailableMessage, renderExec, renderGlob, renderGrep, renderRead, resolveRemotePath } from './service';
 
 const OK_RESULT = { stdout: '', stderr: '', exitCode: 0, signal: null, timedOut: false, truncated: false };
 
@@ -112,5 +112,105 @@ describe('mcp config and auth', () => {
         expect(isAuthorized('Bearer wrong!', 'secret')).toBe(false);
         expect(isAuthorized('Basic secret', 'secret')).toBe(false);
         expect(isAuthorized(undefined, 'secret')).toBe(false);
+    });
+});
+
+describe('applyEdit', () => {
+    it('replaces a unique occurrence literally', () => {
+        expect(applyEdit('a $1 b', '$1', '$&x', false)).toEqual({ ok: true, text: 'a $&x b', count: 1 });
+    });
+
+    it('rejects missing, ambiguous and no-op edits', () => {
+        expect(applyEdit('abc', 'z', 'y', false).ok).toBe(false);
+        const ambiguous = applyEdit('x x', 'x', 'y', false);
+        expect(ambiguous.ok === false && ambiguous.error).toContain('Found 2 matches');
+        expect(applyEdit('abc', 'a', 'a', false).ok).toBe(false);
+        expect(applyEdit('abc', '', 'y', false).ok).toBe(false);
+    });
+
+    it('replaces every occurrence with replace_all', () => {
+        expect(applyEdit('x x x', 'x', 'y', true)).toEqual({ ok: true, text: 'y y y', count: 3 });
+    });
+
+    it('matches LF input against CRLF files and keeps CRLF', () => {
+        expect(applyEdit('one\r\ntwo\r\n', 'one\ntwo', 'uno\ndos', false)).toEqual({ ok: true, text: 'uno\r\ndos\r\n', count: 1 });
+    });
+
+    it('keeps a leading BOM untouched', () => {
+        expect(applyEdit('\uFEFFkey=1', 'key=1', 'key=2', false)).toEqual({ ok: true, text: '\uFEFFkey=2', count: 1 });
+    });
+});
+
+describe('ReadTracker', () => {
+    it('requires a read and an unchanged modification time', () => {
+        const tracker = new ReadTracker();
+        expect(tracker.check('/p/a', 10)).toBe('not-read');
+        tracker.record('/p/a', 10);
+        expect(tracker.check('/p/a', 10)).toBe('ok');
+        expect(tracker.check('/p/a', 11)).toBe('modified');
+    });
+});
+
+describe('remoteUnavailableMessage', () => {
+    it('explains how to install airlock-remote', () => {
+        const message = remoteUnavailableMessage("command 'airlock-remote.exec' not found");
+        expect(message).toContain("command 'airlock-remote.exec' not found");
+        expect(message).toContain('Install from VSIX');
+        expect(message).toContain('Show Local');
+        expect(message).toContain('Reload Window');
+    });
+});
+
+describe('ripgrep arguments', () => {
+    it('lists files for Glob newest first and ends with the base path', () => {
+        const args = buildGlobArgs('**/*.c', '/home/user/proj');
+        expect(args).toEqual(expect.arrayContaining(['--files', '--sortr', 'modified', '--no-config']));
+        expect(args.slice(-4)).toEqual(['--glob', '**/*.c', '--', '/home/user/proj']);
+    });
+
+    it('defaults Grep to files_with_matches and passes the pattern safely', () => {
+        const args = buildGrepArgs({ pattern: '-foo' }, '/home/user/proj');
+        expect(args).toContain('--files-with-matches');
+        expect(args.slice(-4)).toEqual(['--regexp', '-foo', '--', '/home/user/proj']);
+    });
+
+    it('maps content options', () => {
+        const args = buildGrepArgs({ pattern: 'x', output_mode: 'content', '-i': true, '-A': 2, glob: '*.h', type: 'c', multiline: true }, '/p');
+        expect(args).toEqual(expect.arrayContaining(['--with-filename', '--line-number', '--after-context', '2', '--ignore-case', '--glob', '*.h', '--type', 'c', '--multiline', '--multiline-dotall']));
+        expect(buildGrepArgs({ pattern: 'x', output_mode: 'content', '-n': false, '-C': 1, '-A': 3 }, '/p')).toEqual(expect.not.arrayContaining(['--line-number', '--after-context']));
+        expect(buildGrepArgs({ pattern: 'x', output_mode: 'count' }, '/p')).toContain('--count');
+    });
+});
+
+describe('renderGlob and renderGrep', () => {
+    const rg = (stdout: string, exitCode = 0, stderr = '') => ({ ...OK_RESULT, stdout, exitCode, stderr });
+
+    it('reports no results for exit code 1', () => {
+        expect(renderGlob(rg('', 1))).toEqual({ text: 'No files found', isError: false });
+        expect(renderGrep(rg('', 1), { pattern: 'x', output_mode: 'content' })).toEqual({ text: 'No matches found', isError: false });
+    });
+
+    it('treats ripgrep errors without output as tool errors', () => {
+        expect(renderGrep(rg('', 2, 'regex parse error'), { pattern: '(' }).text).toContain('regex parse error');
+        expect(renderGlob(failedExecResult('not available')).isError).toBe(true);
+    });
+
+    it('truncates Glob to the result limit', () => {
+        const files = Array.from({ length: GLOB_RESULT_LIMIT + 5 }, (_, index) => `/p/${index}.c`).join('\n');
+        const text = renderGlob(rg(files)).text;
+        expect(text.split('\n').filter((line) => line.startsWith('/p/'))).toHaveLength(GLOB_RESULT_LIMIT);
+        expect(text).toContain('truncated');
+    });
+
+    it('formats files, counts and paginated content', () => {
+        expect(renderGrep(rg('/p/a.c\n/p/b.c\n'), { pattern: 'x' }).text).toBe('Found 2 files\n/p/a.c\n/p/b.c');
+        expect(renderGrep(rg('/p/a:b.c:2\n/p/c.c:3\n'), { pattern: 'x', output_mode: 'count' }).text).toContain('Found 5 total occurrences across 2 files.');
+        const lines = Array.from({ length: DEFAULT_GREP_HEAD_LIMIT + 1 }, (_, index) => `/p/a.c:${index}:x`).join('\n');
+        expect(renderGrep(rg(lines), { pattern: 'x', output_mode: 'content' }).text).toContain(`limit: ${DEFAULT_GREP_HEAD_LIMIT}, offset: 0`);
+    });
+
+    it('paginates with offset and unlimited head_limit', () => {
+        expect(paginate([1, 2, 3, 4], 1, 2)).toEqual({ items: [2, 3], truncated: true });
+        expect(paginate([1, 2, 3], 0, 0)).toEqual({ items: [1, 2, 3], truncated: false });
     });
 });

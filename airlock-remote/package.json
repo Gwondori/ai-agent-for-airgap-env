@@ -2,7 +2,7 @@
     "name": "airlock-remote",
     "displayName": "Airlock Remote",
     "description": "Remote side of Airlock for Claude Code. Runs shell commands on the remote host for the local Airlock extension.",
-    "version": "0.0.1",
+    "version": "0.0.2",
     "publisher": "local",
     "private": true,
     "engines": {
@@ -19,12 +19,21 @@
                 "command": "airlock-remote.exec",
                 "title": "Execute Remote Command (internal)",
                 "category": "Airlock"
+            },
+            {
+                "command": "airlock-remote.ripgrep",
+                "title": "Run Remote Ripgrep (internal)",
+                "category": "Airlock"
             }
         ],
         "menus": {
             "commandPalette": [
                 {
                     "command": "airlock-remote.exec",
+                    "when": "false"
+                },
+                {
+                    "command": "airlock-remote.ripgrep",
                     "when": "false"
                 }
             ]

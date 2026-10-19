@@ -155,14 +155,12 @@ describe('isUnderDirectory', () => {
 });
 
 describe('buildProjectSettings', () => {
-    it('denies every local tool so sessions that bypass the wrapper stay restricted', () => {
-        expect(buildProjectSettings()).toEqual({ permissions: { deny: [...LOCAL_TOOLS] } });
+    it('denies every local tool and approves the project Airlock MCP server so sessions that bypass the wrapper stay usable', () => {
+        expect(buildProjectSettings('airlock')).toEqual({ permissions: { deny: [...LOCAL_TOOLS] }, enabledMcpjsonServers: ['airlock'] });
     });
-});
 
-describe('buildProjectSettings with hooks', () => {
     it('adds airlock HTTP hooks next to the deny rules', () => {
         const hooks = { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:1/hook/stop', headers: {}, timeout: 5 }] }] };
-        expect(buildProjectSettings(hooks)).toEqual({ permissions: { deny: [...LOCAL_TOOLS] }, hooks });
+        expect(buildProjectSettings('airlock', hooks)).toEqual({ permissions: { deny: [...LOCAL_TOOLS] }, enabledMcpjsonServers: ['airlock'], hooks });
     });
 });

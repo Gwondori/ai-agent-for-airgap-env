@@ -39,6 +39,8 @@ export const PROJECT_INSTRUCTIONS_FILE = 'CLAUDE.md';
 /** shadow 의 프로젝트 설정 디렉터리와 파일. CLI 는 cwd 의 이 파일을 프로젝트 설정으로 읽는다 (--setting-sources 에 project 포함). */
 export const PROJECT_SETTINGS_DIR = '.claude';
 export const PROJECT_SETTINGS_FILE = 'settings.json';
+/** shadow 의 프로젝트 MCP 설정 파일. CLI 는 cwd 의 이 파일을 프로젝트 MCP 서버로 읽는다. */
+export const PROJECT_MCP_CONFIG_FILE = '.mcp.json';
 /** airlock.autoAttach 기본값. */
 export const DEFAULT_AUTO_ATTACH_MODE: AutoAttachMode = 'ask';
 
@@ -146,10 +148,12 @@ export function buildProjectInstructions(plan: ShadowPlan): string {
  * shadow 의 프로젝트 설정을 만든다. 로컬 툴을 거부 규칙으로 막는다.
  * wrapper 를 거치지 않고 실행된 세션(공식 확장이 wrapper 설정을 읽지 못한 경우)에서도 cwd 가 shadow 이면 적용된다.
  * 거부된 툴은 권한 모드와 무관하게 툴 목록에서 빠진다 (CLI 2.1.301 확인).
+ * shadow 의 프로젝트 MCP 설정(.mcp.json)에 둔 airlock 서버를 승인해, wrapper 없이 시작된 세션에서도 원격 툴을 쓸 수 있게 한다.
  * hooks 가 있으면 airlock HTTP 훅(편집 미리보기, 링크 대리 파일)을 함께 등록한다.
  */
-export function buildProjectSettings(hooks?: HookSettings): object {
-    return hooks ? { permissions: { deny: [...LOCAL_TOOLS] }, hooks } : { permissions: { deny: [...LOCAL_TOOLS] } };
+export function buildProjectSettings(mcpServerName: string, hooks?: HookSettings): object {
+    const settings = { permissions: { deny: [...LOCAL_TOOLS] }, enabledMcpjsonServers: [mcpServerName] };
+    return hooks ? { ...settings, hooks } : settings;
 }
 
 /**

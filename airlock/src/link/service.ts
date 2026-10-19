@@ -8,6 +8,7 @@
 import { posix } from 'node:path';
 
 import type { GrepOutputMode } from '../mcp/model';
+import { PROJECT_INSTRUCTIONS_FILE, PROJECT_MCP_CONFIG_FILE, PROJECT_SETTINGS_DIR } from '../shadow/service';
 import type { RemoteFileHint } from './model';
 
 /** 줄 수를 모르는 파일의 대리 파일 줄 수. 링크의 줄 위치(#L120)가 대리 파일에서 잘리지 않게 한다. */
@@ -20,7 +21,7 @@ export const MAX_HINTS_PER_CALL = 250;
 export const PLACEHOLDER_PREFIX = 'Airlock placeholder for the remote file';
 
 /** shadow 루트에서 airlock 이 쓰거나 CLI 가 설정으로 읽는 항목. 대리 파일을 만들지 않는다. */
-const RESERVED_ROOT_ENTRIES: readonly string[] = ['CLAUDE.md', '.claude', '.mcp.json'];
+const RESERVED_ROOT_ENTRIES: readonly string[] = [PROJECT_INSTRUCTIONS_FILE, PROJECT_SETTINGS_DIR, PROJECT_MCP_CONFIG_FILE];
 /** CLI 가 지침으로 읽을 수 있는 파일 이름. 대리 파일을 빈 파일로 만들어 지침에 섞이지 않게 한다. */
 const INSTRUCTION_FILE_NAMES: readonly string[] = ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md'];
 const PARENT_DIR = '..';

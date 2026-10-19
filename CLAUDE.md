@@ -55,7 +55,10 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 
 - `claudeProcessWrapper` 설정은 존재하며 scope는 `machine`이다. 원격 창에서도 로컬 사용자 설정에서 읽힌다.
   - **단, 창이 열릴 때만이다.** 원격 창이 열린 뒤 사용자 `settings.json`이 다시 저장되면(설정 UI 변경 포함) 이 값이 창 설정에서 사라진다 (VS Code 1.142.0, Windows 11 → Remote-SSH 확인. airlock 자가 점검에서 `wrapper=<none>`). 공식 확장은 세션을 시작할 때마다 설정을 다시 읽으므로, 그 뒤의 새 대화나 이어가기는 wrapper 없이 번들 CLI로 실행된다.
-  - 대응: shadow `.claude/settings.json`의 `permissions.deny`로 로컬 툴을 막는다(wrapper와 무관하게 적용, 권한 모드 auto에서도 툴 목록에서 빠짐 확인). airlock은 설정이 사라지면 창 다시 로드를 안내한다. 원격 툴은 다시 로드 전까지 없다.
+  - 재현: 설정 UI로 아무 사용자 설정이나 바꾸면(예: Font Size 14 → 15) 바로 사라진다. 외부에서 `settings.json` 파일을 고치면 사라지지 않았다. 저장된 값은 그대로라 `affectsConfiguration('claudeCode.claudeProcessWrapper')` 이벤트가 오지 않는다.
+  - VS Code 설계상 원격 창의 machine 범위 설정은 원격 설정을 따르므로, 창이 열릴 때 로컬 값이 보이는 쪽이 예외일 수 있다. 이 동작이 바뀌면 wrapper는 항상 빠진다. 그래서 wrapper가 없어도 동작하게 한다.
+  - 대응: shadow `.claude/settings.json`의 `permissions.deny`로 로컬 툴을 막고(권한 모드 auto에서도 툴 목록에서 빠짐 확인), shadow `.mcp.json`(프로젝트 MCP 설정)과 `enabledMcpjsonServers`로 airlock MCP를 연결한다. wrapper가 있으면 `--mcp-config`의 같은 이름 서버가 우선하고 하나로 합쳐진다 (확인). wrapper 없이 잃는 것은 `--tools` 허용 목록(모르는 새 내장 툴 차단)뿐이며, 자가 점검이 새 내장 툴을 알린다.
+  - airlock은 모든 설정 변경 때 wrapper가 보이는지 다시 확인해, 사라지면 창 다시 로드를 안내한다 (확인).
 - wrapper 설정 시 `command = wrapper`, `args = [번들 CLI 경로, ...실제 인자]`로 실행된다.
   - **번들 CLI를 못 찾으면 CLI 경로 없이 인자만 넘어온다.** wrapper는 `argv[1]`이 실제 존재하는 `claude`/`claude.exe` 파일일 때만 CLI 경로로 취급하고, 아니면 PATH에서 찾는다.
 - 메인 세션뿐 아니라 `auth status --json`, `auth logout`, `design-login --json`, worktree 정리 호출 등 **모든 서브커맨드가 wrapper를 거친다.** 세션(`--input-format`/`--output-format stream-json`)이 아니면 투명하게 통과시켜야 한다.
@@ -157,7 +160,8 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 - 위치: 저장소 루트(기본 `context.globalStorageUri`) 하위 `shadows/<hash>/`, 워크스페이스 파일은 `workspaces/<hash>/<원격폴더명>.code-workspace`. `<hash>`는 remote authority + remote path의 SHA-256 앞 16자. 경로 하드코딩 금지.
 - NAC 등으로 쓰기 가능 경로가 제한된 환경을 위해 저장소 루트 설정 `airlock.storageRoot`(machine 범위)를 제공한다 (미검증).
 - CLI 시스템 프롬프트에는 shadow 경로가 작업 디렉터리로 표시되므로, 프록시 툴은 원격 절대경로 / 상대경로 / shadow 경로를 모두 받아 원격 POSIX 경로로 정규화한다. 문자열 치환이 아니라 `path.win32`/`path.posix`로 파싱하며, Windows 대소문자 무시와 드라이브 문자를 처리한다.
-- shadow의 `.claude/settings.json`: airlock이 attach 때와 창이 열릴 때 기록하는 프로젝트 설정. `permissions.deny`에 `LOCAL_TOOLS`를 둔다. wrapper를 거치지 않은 세션의 마지막 방어선이다.
+- shadow의 `.claude/settings.json`: airlock이 attach 때와 창이 열릴 때 기록하는 프로젝트 설정. `permissions.deny`에 `LOCAL_TOOLS`, `enabledMcpjsonServers`에 `airlock`, `hooks`에 airlock HTTP 훅을 둔다. wrapper를 거치지 않은 세션도 이 설정으로 보호된다.
+- shadow의 `.mcp.json`: `--mcp-config` 파일과 같은 내용(airlock 서버 주소와 MCP 토큰)의 프로젝트 MCP 설정. wrapper 없이 시작된 세션도 원격 툴을 쓰게 한다. MCP 토큰이 shadow 안에 있지만 로컬 파일 툴은 막혀 있다.
 - shadow의 `CLAUDE.md`: airlock이 attach 때마다 다시 생성하는 안내 문서(원격 호스트·프로젝트 경로, 로컬 툴 차단, Airlock MCP 툴 사용, 로컬에서 열라고 안내하지 말 것). 공식 확장이 `--setting-sources=user,project,local`을 넘기므로 CLI가 cwd(shadow)의 프로젝트 지침으로 읽는다.
   - CLI는 실행 중에도 cwd의 `CLAUDE.md` 변경을 감지해 반영한다 (관측: 생성 전에 시작된 대화가 생성 후 원격 경로를 인지). attach를 다시 실행하면 진행 중인 대화에도 반영된다.
   - 원격 `CLAUDE.md`, `.claude/`를 동기화할 때는 이 안내 아래에 이어 붙이는 방식을 검토한다.
@@ -229,7 +233,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - 원격 창의 `Install from VSIX...` 대화상자는 원격 파일시스템을 보여준다. `Show Local` 버튼으로 로컬 vsix를 고른다. airlock-remote가 없으면 Bash 툴이 `command 'airlock-remote.exec' not found` 오류를 반환한다
   - 격리 테스트: `code --user-data-dir <dir> --extensions-dir <dir>`로 별도 인스턴스를 띄우면 개발 중인 세션의 `claudeProcessWrapper`와 무관하게 시험할 수 있다. Claude Code 세션 셸에서 띄울 때는 `CLAUDE*`, `MCP_*`와 함께 `VSCODE_*`, `ELECTRON_RUN_AS_NODE`도 제거한다 (남아 있으면 `code`가 Node로 실행된다). `CLAUDE_CONFIG_DIR`은 남겨 로그인을 공유한다
 - 배포 묶음: Windows에서 `scripts/package-windows.ps1`, macOS/Linux에서 `scripts/package-windows.sh` → `release/windows-x64/`(wrapper exe, `airlock.vsix`, `airlock-remote.vsix`, `install-windows.ps1`, `INSTALL.md`)와 zip. 두 확장의 최소 VS Code 버전은 공식 확장과 같은 1.94다.
-- `airlock` 확장 시제품: 로거, `Airlock: Attach Shadow Folder` / `Airlock: Detach Shadow Folder` 명령, 자동 attach, 프록시 MCP 서버(`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`), 자가 점검, 창이 열릴 때 세션 파일 갱신. 단위 테스트 81개 통과. 원격 단일 폴더 창에서 attach(세션 파일 생성 후 워크스페이스 열기) → 공식 확장이 로컬에서 shadow cwd로 실행되고, detach → 단일 폴더 창과 원격 실행으로 돌아옴을 확인했다. 이미 attach된 창에서 attach하면 세션 파일만 다시 기록한다. shadow `CLAUDE.md` 안내가 실제 대화에 반영됨을 확인했다.
+- `airlock` 확장 시제품: 로거, `Airlock: Attach Shadow Folder` / `Airlock: Detach Shadow Folder` 명령, 자동 attach, 프록시 MCP 서버(`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`), 자가 점검, 창이 열릴 때 세션 파일 갱신. 단위 테스트 82개 통과. 원격 단일 폴더 창에서 attach(세션 파일 생성 후 워크스페이스 열기) → 공식 확장이 로컬에서 shadow cwd로 실행되고, detach → 단일 폴더 창과 원격 실행으로 돌아옴을 확인했다. 이미 attach된 창에서 attach하면 세션 파일만 다시 기록한다. shadow `CLAUDE.md` 안내가 실제 대화에 반영됨을 확인했다.
 - `airlock-remote` 시제품: `airlock-remote.exec` 명령(요청 검증, `$SHELL -c` 실행, 출력 크기 제한, 시간 제한 시 프로세스 그룹 종료), `airlock-remote.ripgrep` 명령(번들 rg를 셸 없이 실행). 단위 테스트 10개 통과. CM3588 VS Code Server에 VSIX로 설치해 동작을 확인했다.
 
 ## 업데이트 위험 요소
@@ -239,7 +243,8 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 | 의존 | 종류 | 바뀌었을 때의 결과 |
 |---|---|---|
 | `claudeCode.claudeProcessWrapper` 설정 | 공개 설정 | airlock 전체 동작 불가. 대체할 연결 지점 없음 |
-| 원격 창에서 machine 범위 사용자 설정 유지 | 관측된 동작 (현재 깨짐) | 사용자 설정 파일이 다시 저장되면 wrapper 설정이 사라지고 공식 확장이 번들 CLI를 직접 실행한다. shadow 거부 규칙으로 로컬 툴은 막히지만 원격 툴이 없다. 창을 다시 로드하면 돌아온다 |
+| 원격 창에서 machine 범위 사용자 설정 유지 | 관측된 동작 (현재 깨짐) | 설정 UI로 사용자 설정을 바꾸면 wrapper 설정이 사라지고 공식 확장이 번들 CLI를 직접 실행한다. shadow 거부 규칙과 `.mcp.json`으로 로컬 툴 차단과 원격 툴은 유지되고, `--tools` 허용 목록만 빠진다. 창을 다시 로드하면 돌아온다 |
+| shadow 프로젝트 MCP 설정(`.mcp.json`, `enabledMcpjsonServers`) | 문서화된 동작 | wrapper가 빠진 세션에서 원격 툴이 없다 |
 | 세션 cwd = 첫 번째 워크스페이스 폴더 `fsPath` | 관측된 동작 | wrapper가 메타데이터를 찾지 못해 보정 없이 실행 → 로컬 툴이 켜진 채 shadow에서 실행 (위험) |
 | 세션 판별(`--input-format`/`--output-format stream-json`) | 관측된 동작 | 보정 없이 실행 → 위와 같은 위험 |
 | `--mcp-config`가 SDK `initialize`에 밀리지 않음 | 관측된 동작 | 원격 툴이 사라짐. 로컬 툴은 차단 상태이므로 "원격 접근 불가"로 안내됨 |

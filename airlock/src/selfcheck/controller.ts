@@ -19,10 +19,9 @@ import { buildProbeEnv, combineResults, evaluateSession, findNewBuiltinTools, PR
 
 const SELF_CHECK_KEY_PREFIX = 'airlock.selfCheck.';
 const SHOW_LOG_ACTION = 'Show Log';
-const WRAPPER_SETTING = 'claudeCode.claudeProcessWrapper';
 const RELOAD_ACTION = 'Reload Window';
 const RELOAD_COMMAND = 'workbench.action.reloadWindow';
-const WRAPPER_MISSING_MESSAGE = 'Airlock: claudeCode.claudeProcessWrapper is no longer visible in this window (VS Code drops machine-scoped user settings in remote windows after the settings file changes). New Claude sessions start without Airlock: remote tools are missing, local tools stay blocked. Reload the window before starting a new conversation.';
+const WRAPPER_MISSING_MESSAGE = 'Airlock: claudeCode.claudeProcessWrapper is no longer visible in this window (VS Code drops machine-scoped user settings in remote windows after the settings file changes). New Claude sessions still get the remote tools and keep local tools blocked, but new built-in tools are not filtered. Reload the window to restore the wrapper.';
 
 /** 점검 대상 정보. */
 export interface SelfCheckTarget {
@@ -50,7 +49,7 @@ async function check(target: SelfCheckTarget, wrapper: string | undefined, claud
     // 빈 포트를 받아 바로 닫았으므로 이 주소로의 API 요청은 즉시 거부된다.
     const env = buildProbeEnv(process.env, adapter.environmentSetting(), `http://${LOOPBACK_HOST}:${await findFreePort()}`);
     if (!wrapper) {
-        problems.push('claudeCode.claudeProcessWrapper is not set, so local tools are not restricted in Airlock sessions');
+        problems.push('claudeCode.claudeProcessWrapper is not visible in this window, so the built-in tool allowlist is not applied (known local tools stay blocked by the shadow settings)');
     } else {
         const session = await adapter.runInitProbe(wrapper, [adapter.bundledCliPath(claude.extensionPath), ...PROBE_ARGS], target.shadowPath, env, PROBE_TIMEOUT_MS);
         if (typeof session === 'string') {
@@ -99,12 +98,16 @@ function report(result: SelfCheckResult, manual: boolean): void {
 
 /**
  * wrapper 설정이 사라지면 경고한다.
- * 원격 창에서는 사용자 설정 파일이 다시 저장되면 machine 범위인 claudeProcessWrapper 가 보이지 않게 되고,
+ * 원격 창에서는 설정 UI 로 아무 사용자 설정이나 바꾸면 machine 범위인 claudeProcessWrapper 가 보이지 않게 되고,
  * 그 뒤 공식 확장은 wrapper 없이 번들 CLI 를 실행한다 (VS Code 1.142.0, 공식 확장 v2.1.301 확인). 창을 다시 로드하면 돌아온다.
+ * 저장된 값은 그대로라 이 설정에 대한 변경 이벤트가 오지 않으므로, 모든 설정 변경 때 보이는지 다시 확인한다.
  */
 export function watchWrapperSetting(): vscode.Disposable {
-    return vscode.workspace.onDidChangeConfiguration((event) => {
-        if (!event.affectsConfiguration(WRAPPER_SETTING) || adapter.wrapperSetting()) {
+    let visible = adapter.wrapperSetting() !== undefined;
+    return vscode.workspace.onDidChangeConfiguration(() => {
+        const wasVisible = visible;
+        visible = adapter.wrapperSetting() !== undefined;
+        if (!wasVisible || visible) {
             return;
         }
         logger().warn('claudeCode.claudeProcessWrapper disappeared from the window configuration');

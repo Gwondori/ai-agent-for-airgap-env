@@ -2,7 +2,7 @@
     "name": "airlock",
     "displayName": "Airlock for Claude Code",
     "description": "Runs the official Claude Code extension locally while working on an air-gapped remote.",
-    "version": "0.0.6",
+    "version": "0.0.8",
     "publisher": "local",
     "private": true,
     "engines": {

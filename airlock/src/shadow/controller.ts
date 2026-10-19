@@ -13,10 +13,10 @@ import * as vscode from 'vscode';
 import { buildHookSettings } from '../hook/service';
 import * as mcpAdapter from '../mcp/adapter';
 import type { ServerEndpoint } from '../mcp/model';
-import { buildMcpConfig, serverBaseUrl } from '../mcp/service';
+import { buildMcpConfig, SERVER_NAME, serverBaseUrl } from '../mcp/service';
 import * as adapter from './adapter';
 import type { FolderChoice, FolderRef, ShadowPlan } from './model';
-import { buildProjectInstructions, buildProjectSettings, buildSessionMetadata, buildWorkspaceConfig, decideAutoAttach, findRemoteRoot, isAutoAttachTarget, isUnderDirectory, mcpConfigFileName, parseAutoAttachMode, planShadow, PROJECT_INSTRUCTIONS_FILE, PROJECT_SETTINGS_DIR, PROJECT_SETTINGS_FILE, sessionMarkerFileName, sessionMetadataFileName } from './service';
+import { buildProjectInstructions, buildProjectSettings, buildSessionMetadata, buildWorkspaceConfig, decideAutoAttach, findRemoteRoot, isAutoAttachTarget, isUnderDirectory, mcpConfigFileName, parseAutoAttachMode, planShadow, PROJECT_INSTRUCTIONS_FILE, PROJECT_MCP_CONFIG_FILE, PROJECT_SETTINGS_DIR, PROJECT_SETTINGS_FILE, sessionMarkerFileName, sessionMetadataFileName } from './service';
 
 /** 공식 Claude Code 확장 ID. */
 export const CLAUDE_EXTENSION_ID = 'anthropic.claude-code';
@@ -81,10 +81,14 @@ export async function saveEndpoint(context: vscode.ExtensionContext, plan: Shado
  * 훅 주소에는 접속 정보의 포트가 들어가므로, 프록시 서버가 다른 포트로 시작하면 다시 기록해야 한다.
  */
 export async function writeProjectSettings(context: vscode.ExtensionContext, plan: ShadowPlan, endpoint: ServerEndpoint): Promise<boolean> {
-    const settingsDir = vscode.Uri.joinPath(shadowUriFor(context, plan), PROJECT_SETTINGS_DIR);
+    const shadowUri = shadowUriFor(context, plan);
+    const settingsDir = vscode.Uri.joinPath(shadowUri, PROJECT_SETTINGS_DIR);
     const hooks = endpoint.hookToken ? buildHookSettings(serverBaseUrl(endpoint.port), endpoint.hookToken) : undefined;
     await adapter.ensureDirectory(settingsDir);
-    return adapter.writeJsonIfChanged(vscode.Uri.joinPath(settingsDir, PROJECT_SETTINGS_FILE), buildProjectSettings(hooks));
+    // wrapper 가 --mcp-config 로 같은 이름의 서버를 넘기면 CLI 는 그쪽을 쓰고 하나로 합친다 (CLI 2.1.301 확인).
+    const mcpChanged = await adapter.writeJsonIfChanged(vscode.Uri.joinPath(shadowUri, PROJECT_MCP_CONFIG_FILE), buildMcpConfig(endpoint));
+    const settingsChanged = await adapter.writeJsonIfChanged(vscode.Uri.joinPath(settingsDir, PROJECT_SETTINGS_FILE), buildProjectSettings(SERVER_NAME, hooks));
+    return mcpChanged || settingsChanged;
 }
 
 /**

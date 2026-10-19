@@ -87,12 +87,20 @@ export function findNewBuiltinTools(report: InitReport, allowlist: readonly stri
 }
 
 /**
- * wrapper 없이 shadow 에서 실행한 CLI 에 로컬 툴이 남아 있으면 문제로 보고한다.
- * shadow 프로젝트 설정의 거부 규칙은 공식 확장이 wrapper 를 건너뛴 경우의 마지막 방어선이다.
+ * wrapper 없이 shadow 에서 실행한 CLI 를 점검한다. 공식 확장이 wrapper 를 건너뛴 경우에 대비한 shadow 프로젝트 설정이 대상이다.
+ * 로컬 툴은 거부 규칙으로 막혀야 하고, airlock MCP 서버는 프로젝트 MCP 설정으로 연결되어야 한다.
  */
 export function unwrappedProblems(report: InitReport, localTools: readonly string[]): string[] {
+    const problems: string[] = [];
     const leaked = report.tools.filter((tool) => localTools.includes(tool));
-    return leaked.length > 0 ? [`local tools are not blocked by the shadow project settings when the wrapper is bypassed: ${leaked.join(', ')}`] : [];
+    if (leaked.length > 0) {
+        problems.push(`local tools are not blocked by the shadow project settings when the wrapper is bypassed: ${leaked.join(', ')}`);
+    }
+    const status = report.mcpServers.find((server) => server.name === AIRLOCK_SERVER_NAME)?.status;
+    if (status !== CONNECTED_STATUS) {
+        problems.push(`the Airlock MCP server is ${status ?? 'missing'} when the wrapper is bypassed (shadow .mcp.json may be ignored)`);
+    }
+    return problems;
 }
 
 /** 세션 점검 결과를 사용자에게 보여줄 문제 목록으로 바꾼다. */

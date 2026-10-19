@@ -64,12 +64,18 @@ describe('evaluateSession and sessionProblems', () => {
 });
 
 describe('unwrappedProblems', () => {
-    it('passes when the deny rules removed every local tool', () => {
-        expect(unwrappedProblems({ tools: ['Task', 'WebFetch', 'mcp__x__y'], mcpServers: [] }, LOCAL)).toEqual([]);
+    const AIRLOCK = [{ name: 'airlock', status: 'connected' }];
+
+    it('passes when the deny rules removed every local tool and the project MCP server is connected', () => {
+        expect(unwrappedProblems({ tools: ['Task', 'WebFetch', 'mcp__airlock__Read'], mcpServers: AIRLOCK }, LOCAL)).toEqual([]);
     });
 
     it('reports local tools that survive without the wrapper', () => {
-        expect(unwrappedProblems({ tools: ['Task', 'Read'], mcpServers: [] }, LOCAL)).toEqual([expect.stringContaining('Read')]);
+        expect(unwrappedProblems({ tools: ['Task', 'Read'], mcpServers: AIRLOCK }, LOCAL)).toEqual([expect.stringContaining('Read')]);
+    });
+
+    it('reports a missing project MCP server without the wrapper', () => {
+        expect(unwrappedProblems({ tools: ['Task'], mcpServers: [] }, LOCAL)).toEqual([expect.stringContaining('missing')]);
     });
 });
 

@@ -119,10 +119,20 @@ NAC 때문에 `%APPDATA%\Code\User\globalStorage`에 쓸 수 없으면 사용자
    원격에서 pwd; uname -a; ls 를 실행해서 결과를 알려줘
    ```
 
+## 사용하면서 알아둘 것
+
+- Claude는 원격 파일을 `mcp__airlock__Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`로 다룬다. 로컬 파일·셸 툴은 막혀 있다.
+- `Edit`/`Write`를 승인하기 전에 diff 편집기(`<파일> (proposed by Claude)`)가 열린다. 왼쪽이 현재 원격 파일, 오른쪽이 바뀔 내용이다. 끄려면 설정 `airlock.editPreview`를 `never`로 둔다.
+- 채팅의 파일 링크를 누르면 원격 파일의 해당 줄이 열린다. 이를 위해 탐색기의 `(Claude)` 폴더에 빈 대리 파일이 쌓인다. 대리 파일을 열어도 원격 파일로 바뀌어 열린다. 끄려면 설정 `airlock.linkPlaceholders`를 `false`로 둔다.
+- 설정 UI에서 사용자 설정을 바꾸면 "claudeProcessWrapper is no longer visible" 경고가 뜰 수 있다 (VS Code 원격 창 동작). 그래도 원격 툴과 로컬 툴 차단은 유지된다. 경고의 `Reload Window`를 누르면 완전히 돌아온다.
+- 공식 Claude Code 확장이나 CLI가 업데이트되면 창이 열릴 때 자가 점검이 자동으로 돈다. 직접 실행하려면 명령 팔레트 → `Airlock: Run Self-Check`.
+- 탐색기 `(Claude)` 폴더의 `CLAUDE.md`, `.claude/`, `.mcp.json`은 airlock이 관리한다. 지우거나 고치지 않는다.
+
 ## 확인할 항목
 
 - 로컬 창의 Claude가 그대로 동작하는가
-- attach 후 Claude가 `mcp__airlock__Bash` / `mcp__airlock__Read`로 원격 결과를 가져오는가
+- attach 후 Claude가 `mcp__airlock__*` 툴로 원격 결과를 가져오는가
+- 출력 패널 `Airlock for Claude Code`에 `self-check passed`가 남는가
 - Claude 세션 시작 시 검은 콘솔 창이 뜨지 않는가
 - `wrapper.log`의 `airlock session ... final_args`에 `--tools=`, `--disallowedTools=`, `--mcp-config=`가 있고 `airlock mcp ready=true`가 남는가
 - 통합 터미널이 원격 프로젝트 경로에서 열리는가
@@ -150,6 +160,10 @@ NAC 때문에 `%APPDATA%\Code\User\globalStorage`에 쓸 수 없으면 사용자
 | "Claude Code could not be started because there is no folder at ..." | 사용자 설정에 `remote.extensionKind`가 남아 있는지. 있으면 제거한다 |
 | Claude가 시작되지 않음 | `claudeProcessWrapper` 경로 오타, NAC/백신 차단. `wrapper.log`가 새로 기록되는지 |
 | "airlock-remote is not available on the remote host" | 원격에 airlock-remote가 설치되었는지, 원격 창을 다시 열었는지 |
+| `Glob`/`Grep`이 "ripgrep was not found" 오류 | 원격 VS Code Server 버전과 airlock-remote 버전. 출력 패널 `Airlock Remote`의 `rg=` 값을 보고한다 |
+| 첫 `Grep`이 오래 걸림 | 큰 저장소에서 처음 검색할 때는 디스크를 읽느라 수십 초 걸릴 수 있다 (제한 120초). 이후에는 빨라진다 |
+| `Airlock self-check: ...` 경고 | 출력 패널 `Airlock for Claude Code`의 `self-check` 줄과 함께 보고한다. 공식 확장 업데이트로 airlock 정책이 적용되지 않는 경우다 |
+| 파일 링크가 "Couldn't open that file" | 링크가 원격 프로젝트 밖이거나 절대경로인 경우다. 원격 프로젝트 기준 상대경로로 다시 써 달라고 한다 |
 | airlock MCP 연결 실패 | 출력 패널 `Airlock for Claude Code`에 `mcp server listening`이 있는지 |
 | 검은 콘솔 창이 뜸 | `wrapper.log`와 함께 보고한다 |
 | CLI 버전이 예상과 다름 | `wrapper.log`의 `launching <경로>`. 별도 설치한 CLI를 쓰려면 `AIRLOCK_CLI_PATH`를 지정한다 |

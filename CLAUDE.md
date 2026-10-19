@@ -59,6 +59,8 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - VS Code 설계상 원격 창의 machine 범위 설정은 원격 설정을 따르므로, 창이 열릴 때 로컬 값이 보이는 쪽이 예외일 수 있다. 이 동작이 바뀌면 wrapper는 항상 빠진다. 그래서 wrapper가 없어도 동작하게 한다.
   - 대응: shadow `.claude/settings.json`의 `permissions.deny`로 로컬 툴을 막고(권한 모드 auto에서도 툴 목록에서 빠짐 확인), shadow `.mcp.json`(프로젝트 MCP 설정)과 `enabledMcpjsonServers`로 airlock MCP를 연결한다. wrapper가 있으면 `--mcp-config`의 같은 이름 서버가 우선하고 하나로 합쳐진다 (확인). wrapper 없이 잃는 것은 `--tools` 허용 목록(모르는 새 내장 툴 차단)뿐이며, 자가 점검이 새 내장 툴을 알린다.
   - airlock은 모든 설정 변경 때 wrapper가 보이는지 다시 확인해, 사라지면 창 다시 로드를 안내한다 (확인).
+  - 실제 창 확인: wrapper 설정이 사라진 뒤 공식 확장이 번들 `claude.exe`로 직접 시작한 대화에서 shadow `.mcp.json`으로 airlock MCP가 연결되고 `mcp__airlock__Bash`로 원격 명령이 실행됐다.
+  - 공식 확장은 패널을 열 때 세션 프로세스를 미리 띄워 다음 새 대화에 쓴다. 설정이 바뀐 직후 첫 새 대화는 이전에 띄운 프로세스를 쓰므로, 실험할 때는 새 대화를 두 번 연다.
 - wrapper 설정 시 `command = wrapper`, `args = [번들 CLI 경로, ...실제 인자]`로 실행된다.
   - **번들 CLI를 못 찾으면 CLI 경로 없이 인자만 넘어온다.** wrapper는 `argv[1]`이 실제 존재하는 `claude`/`claude.exe` 파일일 때만 CLI 경로로 취급하고, 아니면 PATH에서 찾는다.
 - 메인 세션뿐 아니라 `auth status --json`, `auth logout`, `design-login --json`, worktree 정리 호출 등 **모든 서브커맨드가 wrapper를 거친다.** 세션(`--input-format`/`--output-format stream-json`)이 아니면 투명하게 통과시켜야 한다.

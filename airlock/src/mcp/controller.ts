@@ -12,9 +12,11 @@ import { logger } from 'airlock-common/logger';
 import * as vscode from 'vscode';
 import { z } from 'zod';
 
+import type { RemoteFileHint } from '../link/model';
+import { countLines, hintsFromGrepOutput, hintsFromPaths } from '../link/service';
 import * as adapter from './adapter';
 import type { EditArgs, GlobArgs, GrepArgs, PathResolution, ReadArgs, RemoteContext, ServerEndpoint, ToolOutput, WriteArgs } from './model';
-import { applyEdit, buildExecRequest, buildGlobArgs, buildGrepArgs, buildRipgrepRequest, DEFAULT_BASH_TIMEOUT_MS, DEFAULT_GREP_HEAD_LIMIT, editResultText, GLOB_RESULT_LIMIT, isAuthorized, isBinary, LOOPBACK_HOST, MAX_BASH_TIMEOUT_MS, MAX_TOOL_OUTPUT_CHARS, MCP_PATH, readCheckMessage, ReadTracker, renderExec, renderGlob, renderGrep, renderRead, resolveRemotePath, SERVER_NAME, writeResultText } from './service';
+import { applyEdit, buildExecRequest, buildGlobArgs, buildGrepArgs, buildRipgrepRequest, DEFAULT_BASH_TIMEOUT_MS, DEFAULT_GREP_HEAD_LIMIT, DEFAULT_GREP_MODE, editResultText, GLOB_RESULT_LIMIT, isAuthorized, isBinary, LOOPBACK_HOST, MAX_BASH_TIMEOUT_MS, MAX_TOOL_OUTPUT_CHARS, MCP_PATH, outputLines, readCheckMessage, ReadTracker, renderExec, renderGlob, renderGrep, renderRead, resolveRemotePath, SERVER_NAME, writeResultText } from './service';
 
 const READ_TOOL = 'Read';
 const BASH_TOOL = 'Bash';
@@ -84,7 +86,7 @@ function toolError(text: string): ToolOutput {
 }
 
 /** Read 툴을 실행한다. 원격 파일 오류는 툴 오류로 변환한다. 읽은 파일은 수정 시각과 함께 기록한다. */
-async function readTool(context: RemoteContext, tracker: ReadTracker, args: ReadArgs): Promise<ToolOutput> {
+async function readTool(context: RemoteContext, tools: ToolState, args: ReadArgs): Promise<ToolOutput> {
     const resolved = resolveRemotePath(args.file_path, context);
     if (!resolved.ok) {
         return toolError(resolved.error);
@@ -97,9 +99,11 @@ async function readTool(context: RemoteContext, tracker: ReadTracker, args: Read
         if (stat.size > adapter.MAX_READ_BYTES) {
             return toolError(`${resolved.path} is too large to read (${stat.size} bytes).`);
         }
-        const result = renderRead(await adapter.readRemote(context, resolved.path), args.offset, args.limit);
+        const bytes = await adapter.readRemote(context, resolved.path);
+        const result = renderRead(bytes, args.offset, args.limit);
         if (!result.isError) {
-            tracker.record(resolved.path, stat.mtime);
+            tools.tracker.record(resolved.path, stat.mtime);
+            tools.onRemoteFiles([{ path: resolved.path, lines: countLines(Buffer.from(bytes).toString(TEXT_ENCODING)) }]);
         }
         return result;
     } catch (err) {
@@ -107,13 +111,24 @@ async function readTool(context: RemoteContext, tracker: ReadTracker, args: Read
     }
 }
 
-/** 기록한 파일의 새 수정 시각을 기록한다. 연속된 Edit 가 다시 읽지 않아도 되게 한다. */
-async function recordWrite(context: RemoteContext, tracker: ReadTracker, remotePath: string): Promise<void> {
-    tracker.record(remotePath, (await adapter.statRemote(context, remotePath)).mtime);
+/** 프록시 툴이 공유하는 상태. 읽은 파일 기록과, 다룬 원격 파일을 알릴 곳. */
+interface ToolState {
+    tracker: ReadTracker;
+    onRemoteFiles: RemoteFilesListener;
+}
+
+/** 프록시 툴이 다룬 원격 파일을 받는 함수. 채팅 링크용 대리 파일을 만드는 데 쓴다. */
+export type RemoteFilesListener = (hints: RemoteFileHint[]) => void;
+
+/** 원격 파일을 원격 경로로 기록한다. 기록한 파일의 새 수정 시각을 남겨 연속된 Edit 가 다시 읽지 않아도 되게 한다. */
+async function writeAndRecord(context: RemoteContext, tools: ToolState, remotePath: string, text: string): Promise<void> {
+    await adapter.writeRemote(context, remotePath, Buffer.from(text, TEXT_ENCODING));
+    tools.tracker.record(remotePath, (await adapter.statRemote(context, remotePath)).mtime);
+    tools.onRemoteFiles([{ path: remotePath, lines: countLines(text) }]);
 }
 
 /** Write 툴을 실행한다. 기존 파일은 Read 로 읽은 뒤 바뀌지 않았을 때만 덮어쓴다. */
-async function writeTool(context: RemoteContext, tracker: ReadTracker, args: WriteArgs): Promise<ToolOutput> {
+async function writeTool(context: RemoteContext, tools: ToolState, args: WriteArgs): Promise<ToolOutput> {
     const resolved = resolveRemotePath(args.file_path, context);
     if (!resolved.ok) {
         return toolError(resolved.error);
@@ -124,13 +139,12 @@ async function writeTool(context: RemoteContext, tracker: ReadTracker, args: Wri
             return toolError(`${resolved.path} is a directory.`);
         }
         if (stat) {
-            const check = tracker.check(resolved.path, stat.mtime);
+            const check = tools.tracker.check(resolved.path, stat.mtime);
             if (check !== 'ok') {
                 return toolError(readCheckMessage(check));
             }
         }
-        await adapter.writeRemote(context, resolved.path, Buffer.from(args.content, TEXT_ENCODING));
-        await recordWrite(context, tracker, resolved.path);
+        await writeAndRecord(context, tools, resolved.path, args.content);
         return { text: writeResultText(resolved.path, stat === undefined), isError: false };
     } catch (err) {
         return toolError(`Failed to write ${resolved.path}: ${errorText(err)}`);
@@ -141,7 +155,7 @@ async function writeTool(context: RemoteContext, tracker: ReadTracker, args: Wri
  * Edit 툴을 실행한다. 파일은 Read 로 읽은 뒤 바뀌지 않았어야 한다.
  * 내장 툴처럼 없는 파일에 빈 old_string 을 주면 new_string 으로 새 파일을 만든다.
  */
-async function editTool(context: RemoteContext, tracker: ReadTracker, args: EditArgs): Promise<ToolOutput> {
+async function editTool(context: RemoteContext, tools: ToolState, args: EditArgs): Promise<ToolOutput> {
     const resolved = resolveRemotePath(args.file_path, context);
     if (!resolved.ok) {
         return toolError(resolved.error);
@@ -152,8 +166,7 @@ async function editTool(context: RemoteContext, tracker: ReadTracker, args: Edit
             if (args.old_string !== '') {
                 return toolError(`File does not exist: ${resolved.path}`);
             }
-            await adapter.writeRemote(context, resolved.path, Buffer.from(args.new_string, TEXT_ENCODING));
-            await recordWrite(context, tracker, resolved.path);
+            await writeAndRecord(context, tools, resolved.path, args.new_string);
             return { text: writeResultText(resolved.path, true), isError: false };
         }
         if (stat.type & vscode.FileType.Directory) {
@@ -162,7 +175,7 @@ async function editTool(context: RemoteContext, tracker: ReadTracker, args: Edit
         if (stat.size > adapter.MAX_READ_BYTES) {
             return toolError(`${resolved.path} is too large to edit (${stat.size} bytes).`);
         }
-        const check = tracker.check(resolved.path, stat.mtime);
+        const check = tools.tracker.check(resolved.path, stat.mtime);
         if (check !== 'ok') {
             return toolError(readCheckMessage(check));
         }
@@ -175,8 +188,7 @@ async function editTool(context: RemoteContext, tracker: ReadTracker, args: Edit
         if (!edited.ok) {
             return toolError(edited.error);
         }
-        await adapter.writeRemote(context, resolved.path, Buffer.from(edited.text, TEXT_ENCODING));
-        await recordWrite(context, tracker, resolved.path);
+        await writeAndRecord(context, tools, resolved.path, edited.text);
         return { text: editResultText(resolved.path, edited.count), isError: false };
     } catch (err) {
         return toolError(`Failed to edit ${resolved.path}: ${errorText(err)}`);
@@ -188,23 +200,33 @@ function searchPath(context: RemoteContext, path: string | undefined): PathResol
     return path === undefined || path.trim() === '' ? { ok: true, path: context.remoteRoot } : resolveRemotePath(path, context);
 }
 
-async function globTool(context: RemoteContext, args: GlobArgs): Promise<ToolOutput> {
+async function globTool(context: RemoteContext, tools: ToolState, args: GlobArgs): Promise<ToolOutput> {
     const base = searchPath(context, args.path);
     if (!base.ok) {
         return toolError(base.error);
     }
-    return renderGlob(await adapter.ripgrepRemote(buildRipgrepRequest(buildGlobArgs(args.pattern, base.path), context.remoteRoot)));
+    const result = await adapter.ripgrepRemote(buildRipgrepRequest(buildGlobArgs(args.pattern, base.path), context.remoteRoot));
+    const output = renderGlob(result);
+    if (!output.isError) {
+        tools.onRemoteFiles(hintsFromPaths(outputLines(result.stdout)));
+    }
+    return output;
 }
 
-async function grepTool(context: RemoteContext, args: GrepArgs): Promise<ToolOutput> {
+async function grepTool(context: RemoteContext, tools: ToolState, args: GrepArgs): Promise<ToolOutput> {
     const target = searchPath(context, args.path);
     if (!target.ok) {
         return toolError(target.error);
     }
-    return renderGrep(await adapter.ripgrepRemote(buildRipgrepRequest(buildGrepArgs(args, target.path), context.remoteRoot)), args);
+    const result = await adapter.ripgrepRemote(buildRipgrepRequest(buildGrepArgs(args, target.path), context.remoteRoot));
+    const output = renderGrep(result, args);
+    if (!output.isError) {
+        tools.onRemoteFiles(hintsFromGrepOutput(outputLines(result.stdout), args.output_mode ?? DEFAULT_GREP_MODE));
+    }
+    return output;
 }
 
-function createMcpServer(context: RemoteContext, tracker: ReadTracker, version: string): McpServer {
+function createMcpServer(context: RemoteContext, tools: ToolState, version: string): McpServer {
     const server = new McpServer({ name: SERVER_NAME, version });
     server.registerTool(READ_TOOL, {
         description: READ_DESCRIPTION,
@@ -215,7 +237,7 @@ function createMcpServer(context: RemoteContext, tracker: ReadTracker, version: 
         },
         annotations: { readOnlyHint: true },
     }, async (args) => {
-        const result = await readTool(context, tracker, args);
+        const result = await readTool(context, tools, args);
         logger().info(`tool ${READ_TOOL} file_path=${args.file_path} error=${result.isError}`);
         return output(result);
     });
@@ -227,7 +249,7 @@ function createMcpServer(context: RemoteContext, tracker: ReadTracker, version: 
         },
         annotations: { destructiveHint: true },
     }, async (args) => {
-        const result = await writeTool(context, tracker, args);
+        const result = await writeTool(context, tools, args);
         logger().info(`tool ${WRITE_TOOL} file_path=${args.file_path} error=${result.isError}`);
         return output(result);
     });
@@ -241,7 +263,7 @@ function createMcpServer(context: RemoteContext, tracker: ReadTracker, version: 
         },
         annotations: { destructiveHint: true },
     }, async (args) => {
-        const result = await editTool(context, tracker, args);
+        const result = await editTool(context, tools, args);
         logger().info(`tool ${EDIT_TOOL} file_path=${args.file_path} replace_all=${args.replace_all ?? false} error=${result.isError}`);
         return output(result);
     });
@@ -254,7 +276,7 @@ function createMcpServer(context: RemoteContext, tracker: ReadTracker, version: 
         annotations: { readOnlyHint: true },
     }, async (args) => {
         const started = Date.now();
-        const result = await globTool(context, args);
+        const result = await globTool(context, tools, args);
         logger().info(`tool ${GLOB_TOOL} pattern=${args.pattern} error=${result.isError} ms=${Date.now() - started}`);
         return output(result);
     });
@@ -279,7 +301,7 @@ function createMcpServer(context: RemoteContext, tracker: ReadTracker, version: 
         annotations: { readOnlyHint: true },
     }, async (args) => {
         const started = Date.now();
-        const result = await grepTool(context, args);
+        const result = await grepTool(context, tools, args);
         logger().info(`tool ${GREP_TOOL} mode=${args.output_mode ?? 'files_with_matches'} error=${result.isError} ms=${Date.now() - started}`);
         return output(result);
     });
@@ -320,10 +342,10 @@ function listen(server: http.Server, port: number): Promise<number> {
  * 프록시 서버를 시작한다. 선호 포트가 사용 중이면 OS 가 배정한 포트로 바꾼다.
  * 실제 사용한 포트는 반환값의 endpoint 로 확인한다.
  */
-export async function startProxyServer(context: RemoteContext, preferred: ServerEndpoint, version: string): Promise<ProxyServer> {
+export async function startProxyServer(context: RemoteContext, preferred: ServerEndpoint, version: string, onRemoteFiles: RemoteFilesListener): Promise<ProxyServer> {
     const log = logger();
     // 요청마다 MCP 서버를 새로 만들지만 읽은 파일 기록은 서버가 살아 있는 동안 유지한다.
-    const tracker = new ReadTracker();
+    const tools: ToolState = { tracker: new ReadTracker(), onRemoteFiles };
     const httpServer = http.createServer((req, res) => {
         void handleRequest(req, res).catch((err) => {
             log.error(`mcp request failed: ${err}`);
@@ -343,7 +365,7 @@ export async function startProxyServer(context: RemoteContext, preferred: Server
             res.writeHead(HTTP_UNAUTHORIZED).end();
             return;
         }
-        const server = createMcpServer(context, tracker, version);
+        const server = createMcpServer(context, tools, version);
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
         res.on('close', () => {
             void transport.close();

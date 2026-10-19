@@ -134,6 +134,7 @@ export function buildProjectInstructions(plan: ShadowPlan): string {
         '  - `mcp__airlock__Read`, `mcp__airlock__Write`, `mcp__airlock__Edit` for files. Read a file before writing or editing it.',
         '  - `mcp__airlock__Glob` (file names) and `mcp__airlock__Grep` (file contents, ripgrep) for searching.',
         '  - `mcp__airlock__Bash` for shell commands. Prefer the dedicated file and search tools over `cat`, `sed`, `find` and `grep` in Bash.',
+        '- When you mention project files in chat, link them with paths relative to the remote project root, for example `[src/main.c](src/main.c#L10)`. Links with absolute remote paths cannot be opened from the chat.',
         '- `mcp__airlock__Bash` starts every command in the remote project root. `cd` does not persist between calls; chain commands with `cd dir && ...` instead.',
         '- If no Airlock MCP tools are available, tell the user that remote file access is not available in this session. Do not guess file contents and do not suggest opening the project locally.',
         '',

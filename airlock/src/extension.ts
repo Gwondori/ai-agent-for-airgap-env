@@ -5,6 +5,7 @@
 import { initLogger, logger } from 'airlock-common/logger';
 import * as vscode from 'vscode';
 
+import { LinkPlaceholders } from './link/controller';
 import { startProxyServer } from './mcp/controller';
 import type { RemoteContext } from './mcp/model';
 import { buildMcpConfig } from './mcp/service';
@@ -83,8 +84,10 @@ async function serveProxy(context: vscode.ExtensionContext): Promise<void> {
         windows: process.platform === WINDOWS_PLATFORM,
     };
     const preferred = await ensureEndpoint(context, plan);
-    const server = await startProxyServer(remoteContext, preferred, context.extension.packageJSON.version);
-    context.subscriptions.push(server);
+    const links = new LinkPlaceholders(remoteContext, shadowUriFor(context, plan));
+    // 대리 파일 기록은 툴 응답을 늦추지 않도록 기다리지 않는다.
+    const server = await startProxyServer(remoteContext, preferred, context.extension.packageJSON.version, (hints) => void links.record(hints));
+    context.subscriptions.push(links, server);
     if (server.endpoint.port !== preferred.port) {
         await saveEndpoint(context, plan, server.endpoint);
     }

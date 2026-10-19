@@ -136,7 +136,10 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - @-멘션 칩도 같은 경로로 연다. 경로 해석에 영향을 주는 `claudeCode.*` 설정은 없다.
 - diff: 권한 확인 창의 diff는 내장 `Edit`/`Write` 툴 이름일 때만 표시한다(로컬 `Uri.file`, `readFileSync` 사용). MCP 툴은 일반 확인 창만 나온다.
 - 툴 카드: 툴 이름으로 렌더러를 고른다. MCP 툴은 `<서버> [<툴>]` 제목과 정해진 입력 필드(`query`, `path`, `url` 등) 하나를 글자로만 보여준다. `file_path`는 표시하지 않는다.
-- 쓸 수 있는 수단: cwd(shadow) 아래에 실제로 있는 로컬 파일은 열린다. 공식 확장을 수정하지 않고 원격 파일을 열려면 shadow 대리 파일을 연 뒤 airlock이 원격 파일로 넘기는 방식이 필요하다 (검토 중).
+- 쓸 수 있는 수단: cwd(shadow) 아래에 실제로 있는 로컬 파일은 열린다.
+- 실제 창 확인: 대리 파일이 없을 때 Claude가 쓴 `[README.md](README.md#L25-L51)`를 누르면 `findFiles`가 엉뚱한 `buildroot/.../Python-3.11.5/.../README.md`를 골라 "Couldn't open that file" 경고가 났다.
+- 대응(구현·확인 완료): 링크용 대리 파일. "airlock 확장 구조"의 `src/link/` 참고. 실제 창에서 링크 8개가 모두 원격 파일의 해당 줄로 열렸다. 대리 파일은 Claude가 그 파일을 airlock 툴로 다룬 뒤에만 생기므로, 다루지 않은 파일의 링크나 절대경로 링크는 여전히 열리지 않는다.
+- diff 미리보기(B안)는 보류.
 
 ### 자동 attach 검증
 
@@ -191,6 +194,11 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - `Write`(기존 파일)와 `Edit`는 내장 툴처럼 `Read`로 읽은 뒤 수정 시각이 바뀌지 않았을 때만 기록한다. 기록은 프록시 서버(창) 단위로 공유된다.
   - `Edit`는 문자열을 그대로 비교한다(정규식·`$` 치환 없음). 파일이 CRLF이고 `old_string`이 LF면 CRLF로 바꿔 다시 찾는다. BOM은 보존한다.
   - airlock-remote를 호출하지 못하면 설치 방법(`Install from VSIX...` → `Show Local`, `Reload Window`)을 툴 오류에 담는다.
+- `src/link/`: 채팅 파일 링크 도메인. `model` → `service`(순수 함수: 대리 파일 경로·내용, 검색 결과에서 파일 추출) → `adapter`(대리 파일 기록, 탭 닫기, 설정) → `controller`(`LinkPlaceholders`).
+  - 프록시 툴(Read/Write/Edit/Glob/Grep)이 다룬 원격 프로젝트 안 파일마다 shadow 같은 상대경로에 대리 파일을 둔다. 첫 줄은 안내 문구, 나머지는 빈 줄(알면 실제 줄 수, 최소 1만 줄)이라 공식 확장이 링크의 줄 위치를 선택할 수 있다.
+  - 대리 파일이 활성 편집기가 되면 250ms 뒤 선택 영역을 읽어 같은 위치로 원격 파일을 열고 대리 파일 탭을 닫는다. 탐색기에서 열어도 같다.
+  - shadow 루트의 `CLAUDE.md`, `.claude/`, `.mcp.json`은 만들지 않는다. CLI가 지침으로 읽는 `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`는 빈 파일로 둔다(줄 위치는 유지되지 않음).
+  - shadow `CLAUDE.md` 안내문으로 링크를 원격 루트 기준 상대경로로 쓰게 한다. 설정 `airlock.linkPlaceholders`(기본 켜짐)로 끈다.
 - `src/selfcheck/`: 자가 점검 도메인. `model` → `service`(순수 함수: init 해석, 정책 비교, 점검 키) → `adapter`(공식 확장 설정·세션 표시 파일 읽기, 점검 프로세스 실행) → `controller`(점검 실행·알림).
   - airlock 창이 열릴 때 공식 확장 버전, 실제 CLI(세션 표시 파일의 `cliPath`, 없으면 번들 CLI)의 경로·크기·수정 시각, wrapper 경로·상태, airlock 버전 중 하나라도 바뀌었으면 점검한다. `Airlock: Run Self-Check`로 직접 실행할 수 있다.
   - (1) wrapper를 공식 확장처럼 shadow에서 실행해 로컬 툴 미노출, 허용 목록 적용, airlock MCP 연결과 툴 존재를 확인하고 (2) 실제 CLI를 제한 없이 실행해 허용·차단 어느 목록에도 없는 새 내장 툴을 알린다.
@@ -215,7 +223,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - 원격 창의 `Install from VSIX...` 대화상자는 원격 파일시스템을 보여준다. `Show Local` 버튼으로 로컬 vsix를 고른다. airlock-remote가 없으면 Bash 툴이 `command 'airlock-remote.exec' not found` 오류를 반환한다
   - 격리 테스트: `code --user-data-dir <dir> --extensions-dir <dir>`로 별도 인스턴스를 띄우면 개발 중인 세션의 `claudeProcessWrapper`와 무관하게 시험할 수 있다. Claude Code 세션 셸에서 띄울 때는 `CLAUDE*`, `MCP_*`와 함께 `VSCODE_*`, `ELECTRON_RUN_AS_NODE`도 제거한다 (남아 있으면 `code`가 Node로 실행된다). `CLAUDE_CONFIG_DIR`은 남겨 로그인을 공유한다
 - 배포 묶음: Windows에서 `scripts/package-windows.ps1`, macOS/Linux에서 `scripts/package-windows.sh` → `release/windows-x64/`(wrapper exe, `airlock.vsix`, `airlock-remote.vsix`, `install-windows.ps1`, `INSTALL.md`)와 zip. 두 확장의 최소 VS Code 버전은 공식 확장과 같은 1.94다.
-- `airlock` 확장 시제품: 로거, `Airlock: Attach Shadow Folder` / `Airlock: Detach Shadow Folder` 명령, 자동 attach, 프록시 MCP 서버(`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`), 자가 점검, 창이 열릴 때 세션 파일 갱신. 단위 테스트 62개 통과. 원격 단일 폴더 창에서 attach(세션 파일 생성 후 워크스페이스 열기) → 공식 확장이 로컬에서 shadow cwd로 실행되고, detach → 단일 폴더 창과 원격 실행으로 돌아옴을 확인했다. 이미 attach된 창에서 attach하면 세션 파일만 다시 기록한다. shadow `CLAUDE.md` 안내가 실제 대화에 반영됨을 확인했다.
+- `airlock` 확장 시제품: 로거, `Airlock: Attach Shadow Folder` / `Airlock: Detach Shadow Folder` 명령, 자동 attach, 프록시 MCP 서버(`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`), 자가 점검, 창이 열릴 때 세션 파일 갱신. 단위 테스트 74개 통과. 원격 단일 폴더 창에서 attach(세션 파일 생성 후 워크스페이스 열기) → 공식 확장이 로컬에서 shadow cwd로 실행되고, detach → 단일 폴더 창과 원격 실행으로 돌아옴을 확인했다. 이미 attach된 창에서 attach하면 세션 파일만 다시 기록한다. shadow `CLAUDE.md` 안내가 실제 대화에 반영됨을 확인했다.
 - `airlock-remote` 시제품: `airlock-remote.exec` 명령(요청 검증, `$SHELL -c` 실행, 출력 크기 제한, 시간 제한 시 프로세스 그룹 종료), `airlock-remote.ripgrep` 명령(번들 rg를 셸 없이 실행). 단위 테스트 10개 통과. CM3588 VS Code Server에 VSIX로 설치해 동작을 확인했다.
 
 ## 업데이트 위험 요소

@@ -44,7 +44,8 @@ const NO_OUTPUT_NOTE = '(no output)';
 const CRLF = '\r\n';
 const LINE_BREAK_GLOBAL = /\r?\n/g;
 const COUNT_SEPARATOR = ':';
-const DEFAULT_GREP_MODE: GrepOutputMode = 'files_with_matches';
+/** Grep output_mode 기본값. 내장 Grep 툴과 같다. */
+export const DEFAULT_GREP_MODE: GrepOutputMode = 'files_with_matches';
 /** rg 공통 인자. 사용자 rg 설정을 무시하고, 숨김 파일은 포함하되 .git 은 제외한다. .gitignore 는 따른다. */
 const RG_COMMON_ARGS: readonly string[] = ['--no-config', '--hidden', '--glob', '!.git'];
 /** Grep 이 한 줄에서 보여주는 최대 문자 수. 내장 Grep 툴과 같다. */
@@ -340,7 +341,7 @@ function ripgrepFailure(result: ExecResult): ToolOutput | undefined {
     return undefined;
 }
 
-function outputLines(stdout: string): string[] {
+export function outputLines(stdout: string): string[] {
     return stdout.split(LINE_BREAK).filter((line) => line !== '');
 }
 

@@ -2,7 +2,7 @@
     "name": "airlock",
     "displayName": "Airlock for Claude Code",
     "description": "Runs the official Claude Code extension locally while working on an air-gapped remote.",
-    "version": "0.0.3",
+    "version": "0.0.4",
     "publisher": "local",
     "private": true,
     "engines": {
@@ -57,6 +57,12 @@
                     "default": "ask",
                     "scope": "application",
                     "description": "Whether Airlock attaches single-folder remote windows so that Claude Code runs locally."
+                },
+                "airlock.linkPlaceholders": {
+                    "type": "boolean",
+                    "default": true,
+                    "scope": "application",
+                    "description": "Create placeholder files in the shadow folder for remote files that Airlock tools touch, so that file links in the Claude chat open the remote file."
                 }
             }
         }

@@ -10,9 +10,10 @@ import { randomBytes } from 'node:crypto';
 import { logger } from 'airlock-common/logger';
 import * as vscode from 'vscode';
 
+import { buildHookSettings } from '../hook/service';
 import * as mcpAdapter from '../mcp/adapter';
 import type { ServerEndpoint } from '../mcp/model';
-import { buildMcpConfig } from '../mcp/service';
+import { buildMcpConfig, serverBaseUrl } from '../mcp/service';
 import * as adapter from './adapter';
 import type { FolderChoice, FolderRef, ShadowPlan } from './model';
 import { buildProjectInstructions, buildProjectSettings, buildSessionMetadata, buildWorkspaceConfig, decideAutoAttach, findRemoteRoot, isAutoAttachTarget, isUnderDirectory, mcpConfigFileName, parseAutoAttachMode, planShadow, PROJECT_INSTRUCTIONS_FILE, PROJECT_SETTINGS_DIR, PROJECT_SETTINGS_FILE, sessionMarkerFileName, sessionMetadataFileName } from './service';
@@ -52,15 +53,22 @@ export function sessionMarkerUriFor(context: vscode.ExtensionContext, plan: Shad
     return vscode.Uri.joinPath(adapter.shadowsRoot(context), sessionMarkerFileName(plan.dirName));
 }
 
-/** shadow 별 프록시 서버 접속 정보를 가져온다. 없으면 빈 포트와 새 토큰으로 만들어 저장한다. */
+function newToken(): string {
+    return randomBytes(TOKEN_BYTES).toString('hex');
+}
+
+/**
+ * shadow 별 프록시 서버 접속 정보를 가져온다. 없으면 빈 포트와 새 토큰으로 만들어 저장한다.
+ * 훅 토큰이 생기기 전에 저장된 정보에는 훅 토큰을 추가해 저장한다.
+ */
 export async function ensureEndpoint(context: vscode.ExtensionContext, plan: ShadowPlan): Promise<ServerEndpoint> {
     const stored = context.globalState.get<ServerEndpoint>(`${ENDPOINT_KEY_PREFIX}${plan.dirName}`);
-    if (stored) {
+    if (stored?.hookToken) {
         return stored;
     }
-    const created: ServerEndpoint = { port: await mcpAdapter.findFreePort(), token: randomBytes(TOKEN_BYTES).toString('hex') };
-    await saveEndpoint(context, plan, created);
-    return created;
+    const endpoint: ServerEndpoint = stored ? { ...stored, hookToken: newToken() } : { port: await mcpAdapter.findFreePort(), token: newToken(), hookToken: newToken() };
+    await saveEndpoint(context, plan, endpoint);
+    return endpoint;
 }
 
 /** shadow 별 프록시 서버 접속 정보를 저장한다. */
@@ -68,11 +76,15 @@ export async function saveEndpoint(context: vscode.ExtensionContext, plan: Shado
     await context.globalState.update(`${ENDPOINT_KEY_PREFIX}${plan.dirName}`, endpoint);
 }
 
-/** shadow 의 프로젝트 설정(로컬 툴 거부 규칙)을 내용이 다를 때만 기록한다. 기록했으면 true 를 반환한다. */
-async function writeProjectSettings(shadowUri: vscode.Uri): Promise<boolean> {
-    const settingsDir = vscode.Uri.joinPath(shadowUri, PROJECT_SETTINGS_DIR);
+/**
+ * shadow 의 프로젝트 설정(로컬 툴 거부 규칙, airlock HTTP 훅)을 내용이 다를 때만 기록한다. 기록했으면 true 를 반환한다.
+ * 훅 주소에는 접속 정보의 포트가 들어가므로, 프록시 서버가 다른 포트로 시작하면 다시 기록해야 한다.
+ */
+export async function writeProjectSettings(context: vscode.ExtensionContext, plan: ShadowPlan, endpoint: ServerEndpoint): Promise<boolean> {
+    const settingsDir = vscode.Uri.joinPath(shadowUriFor(context, plan), PROJECT_SETTINGS_DIR);
+    const hooks = endpoint.hookToken ? buildHookSettings(serverBaseUrl(endpoint.port), endpoint.hookToken) : undefined;
     await adapter.ensureDirectory(settingsDir);
-    return adapter.writeJsonIfChanged(vscode.Uri.joinPath(settingsDir, PROJECT_SETTINGS_FILE), buildProjectSettings());
+    return adapter.writeJsonIfChanged(vscode.Uri.joinPath(settingsDir, PROJECT_SETTINGS_FILE), buildProjectSettings(hooks));
 }
 
 /**
@@ -89,9 +101,10 @@ async function writeSessionFiles(context: vscode.ExtensionContext, remote: Folde
     const workspaceUri = vscode.Uri.joinPath(workspaceDir, plan.workspaceFileName);
     await adapter.ensureDirectory(shadowUri);
     await adapter.ensureDirectory(workspaceDir);
+    const endpoint = await ensureEndpoint(context, plan);
     await adapter.writeText(vscode.Uri.joinPath(shadowUri, PROJECT_INSTRUCTIONS_FILE), buildProjectInstructions(plan));
-    await writeProjectSettings(shadowUri);
-    await adapter.writeJson(mcpConfigUri, buildMcpConfig(await ensureEndpoint(context, plan)));
+    await writeProjectSettings(context, plan, endpoint);
+    await adapter.writeJson(mcpConfigUri, buildMcpConfig(endpoint));
     await adapter.writeJson(metadataUri, buildSessionMetadata(plan, shadowUri.fsPath, [remoteUri.fsPath], mcpConfigUri.fsPath));
     await adapter.writeJson(workspaceUri, buildWorkspaceConfig(plan, shadowUri.toString(), [{ uri: remoteUri.toString() }], CLAUDE_EXTENSION_ID));
     logger().info(`session files remote=${plan.remoteAuthority}${plan.remotePath} shadow=${shadowUri.fsPath} metadata=${metadataUri.fsPath} workspace=${workspaceUri.fsPath}`);
@@ -103,13 +116,13 @@ async function writeSessionFiles(context: vscode.ExtensionContext, remote: Folde
  * 내용이 다를 때만 교체하므로 airlock 이 업데이트된 경우에만 실제로 기록된다.
  * 프록시 서버를 시작하기 전에 호출해야 한다. wrapper 는 서버가 준비된 뒤 메타데이터를 다시 읽는다.
  */
-export async function refreshSessionFiles(context: vscode.ExtensionContext, remote: FolderRef): Promise<void> {
+export async function refreshSessionFiles(context: vscode.ExtensionContext, remote: FolderRef, endpoint: ServerEndpoint): Promise<void> {
     const plan = planShadow(remote);
     const shadowUri = shadowUriFor(context, plan);
     const metadataUri = vscode.Uri.joinPath(adapter.shadowsRoot(context), sessionMetadataFileName(plan.dirName));
     await adapter.ensureDirectory(shadowUri);
     const instructionsChanged = await adapter.writeTextIfChanged(vscode.Uri.joinPath(shadowUri, PROJECT_INSTRUCTIONS_FILE), buildProjectInstructions(plan));
-    const settingsChanged = await writeProjectSettings(shadowUri);
+    const settingsChanged = await writeProjectSettings(context, plan, endpoint);
     const metadataChanged = await adapter.writeJsonIfChanged(metadataUri, buildSessionMetadata(plan, shadowUri.fsPath, [adapter.toUri(remote).fsPath], mcpConfigUriFor(context, plan).fsPath));
     if (instructionsChanged || settingsChanged || metadataChanged) {
         logger().info(`session files refreshed instructions=${instructionsChanged} settings=${settingsChanged} metadata=${metadataChanged}`);

@@ -400,14 +400,24 @@ export function renderGrep(result: ExecResult, args: GrepArgs): ToolOutput {
     return { text: withTruncationNote(`${text}${pagination}`, result), isError: false };
 }
 
+/** 프록시 서버의 기준 URL. MCP 와 훅이 같은 서버를 쓴다. */
+export function serverBaseUrl(port: number): string {
+    return `http://${LOOPBACK_HOST}:${port}`;
+}
+
+/** Authorization 헤더 값. */
+export function bearerHeader(token: string): string {
+    return `${BEARER_PREFIX}${token}`;
+}
+
 /** --mcp-config 로 넘길 MCP 설정을 만든다. 토큰은 Authorization 헤더로 전달된다. */
 export function buildMcpConfig(endpoint: ServerEndpoint): object {
     return {
         mcpServers: {
             [SERVER_NAME]: {
                 type: 'http',
-                url: `http://${LOOPBACK_HOST}:${endpoint.port}${MCP_PATH}`,
-                headers: { Authorization: `${BEARER_PREFIX}${endpoint.token}` },
+                url: `${serverBaseUrl(endpoint.port)}${MCP_PATH}`,
+                headers: { Authorization: bearerHeader(endpoint.token) },
             },
         },
     };

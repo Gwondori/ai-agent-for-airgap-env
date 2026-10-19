@@ -16,7 +16,7 @@ import type { RemoteFileHint } from '../link/model';
 import { countLines, hintsFromGrepOutput, hintsFromPaths } from '../link/service';
 import * as adapter from './adapter';
 import type { EditArgs, GlobArgs, GrepArgs, PathResolution, ReadArgs, RemoteContext, ServerEndpoint, ToolOutput, WriteArgs } from './model';
-import { applyEdit, buildExecRequest, buildGlobArgs, buildGrepArgs, buildRipgrepRequest, DEFAULT_BASH_TIMEOUT_MS, DEFAULT_GREP_HEAD_LIMIT, DEFAULT_GREP_MODE, editResultText, GLOB_RESULT_LIMIT, isAuthorized, isBinary, LOOPBACK_HOST, MAX_BASH_TIMEOUT_MS, MAX_TOOL_OUTPUT_CHARS, MCP_PATH, outputLines, readCheckMessage, ReadTracker, renderExec, renderGlob, renderGrep, renderRead, resolveRemotePath, SERVER_NAME, writeResultText } from './service';
+import { applyEdit, buildExecRequest, buildGlobArgs, buildGrepArgs, buildRipgrepRequest, DEFAULT_BASH_TIMEOUT_MS, DEFAULT_GREP_HEAD_LIMIT, DEFAULT_GREP_MODE, editResultText, GLOB_RESULT_LIMIT, isAuthorized, isBinary, LOOPBACK_HOST, MAX_BASH_TIMEOUT_MS, MAX_TOOL_OUTPUT_CHARS, MCP_PATH, outputLines, readCheckMessage, ReadTracker, renderExec, renderGlob, renderGrep, renderRead, resolveRemotePath, SERVER_NAME, serverBaseUrl, writeResultText } from './service';
 
 const READ_TOOL = 'Read';
 const BASH_TOOL = 'Bash';
@@ -25,10 +25,18 @@ const EDIT_TOOL = 'Edit';
 const GLOB_TOOL = 'Glob';
 const GREP_TOOL = 'Grep';
 const TEXT_ENCODING = 'utf8';
+const HTTP_OK = 200;
+const HTTP_BAD_REQUEST = 400;
 const HTTP_NOT_FOUND = 404;
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_SERVER_ERROR = 500;
 const ADDRESS_IN_USE = 'EADDRINUSE';
+const JSON_CONTENT_TYPE = 'application/json';
+const EMPTY_JSON = '{}';
+/** 훅 요청 경로 접두어. 이 아래 경로는 MCP 대신 훅 처리기로 보낸다. */
+const HOOK_PATH_PREFIX = '/hook/';
+/** 훅 요청 본문 최대 크기. Write 툴 입력 전체가 담길 수 있다. */
+const MAX_HOOK_BODY_BYTES = 32 * 1024 * 1024;
 
 const PATH_NOTE = 'file_path may be a remote absolute POSIX path, a path relative to the remote project root, or a path under the local working directory (mapped onto the remote project root).';
 
@@ -119,6 +127,13 @@ interface ToolState {
 
 /** 프록시 툴이 다룬 원격 파일을 받는 함수. 채팅 링크용 대리 파일을 만드는 데 쓴다. */
 export type RemoteFilesListener = (hints: RemoteFileHint[]) => void;
+
+/** 프록시 서버가 다른 도메인에 넘기는 일. */
+export interface ProxyHandlers {
+    onRemoteFiles: RemoteFilesListener;
+    /** CLI 훅 요청. 경로와 해석한 JSON 본문을 받는다. 응답은 이미 보낸 뒤다. */
+    onHook: (path: string, payload: unknown) => void;
+}
 
 /** 원격 파일을 원격 경로로 기록한다. 기록한 파일의 새 수정 시각을 남겨 연속된 Edit 가 다시 읽지 않아도 되게 한다. */
 async function writeAndRecord(context: RemoteContext, tools: ToolState, remotePath: string, text: string): Promise<void> {
@@ -342,10 +357,10 @@ function listen(server: http.Server, port: number): Promise<number> {
  * 프록시 서버를 시작한다. 선호 포트가 사용 중이면 OS 가 배정한 포트로 바꾼다.
  * 실제 사용한 포트는 반환값의 endpoint 로 확인한다.
  */
-export async function startProxyServer(context: RemoteContext, preferred: ServerEndpoint, version: string, onRemoteFiles: RemoteFilesListener): Promise<ProxyServer> {
+export async function startProxyServer(context: RemoteContext, preferred: ServerEndpoint, version: string, handlers: ProxyHandlers): Promise<ProxyServer> {
     const log = logger();
     // 요청마다 MCP 서버를 새로 만들지만 읽은 파일 기록은 서버가 살아 있는 동안 유지한다.
-    const tools: ToolState = { tracker: new ReadTracker(), onRemoteFiles };
+    const tools: ToolState = { tracker: new ReadTracker(), onRemoteFiles: handlers.onRemoteFiles };
     const httpServer = http.createServer((req, res) => {
         void handleRequest(req, res).catch((err) => {
             log.error(`mcp request failed: ${err}`);
@@ -356,7 +371,12 @@ export async function startProxyServer(context: RemoteContext, preferred: Server
     });
 
     async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-        if (new URL(req.url ?? MCP_PATH, `http://${LOOPBACK_HOST}`).pathname !== MCP_PATH) {
+        const pathname = new URL(req.url ?? MCP_PATH, serverBaseUrl(preferred.port)).pathname;
+        if (pathname.startsWith(HOOK_PATH_PREFIX)) {
+            await handleHook(pathname, req, res);
+            return;
+        }
+        if (pathname !== MCP_PATH) {
             res.writeHead(HTTP_NOT_FOUND).end();
             return;
         }
@@ -375,6 +395,28 @@ export async function startProxyServer(context: RemoteContext, preferred: Server
         await transport.handleRequest(req, res);
     }
 
+    /**
+     * CLI 훅 요청을 처리한다. 훅 토큰을 확인하고 빈 JSON 으로 바로 응답한 뒤 처리기를 실행한다.
+     * 응답에 결정을 담지 않으므로 CLI 의 권한 확인 흐름은 그대로 진행된다.
+     */
+    async function handleHook(pathname: string, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+        if (preferred.hookToken === undefined || !isAuthorized(req.headers.authorization, preferred.hookToken)) {
+            log.warn('hook request rejected: invalid token');
+            res.writeHead(HTTP_UNAUTHORIZED).end();
+            return;
+        }
+        let payload: unknown;
+        try {
+            payload = JSON.parse((await readBody(req)).toString(TEXT_ENCODING));
+        } catch (err) {
+            log.warn(`hook request rejected: ${err}`);
+            res.writeHead(HTTP_BAD_REQUEST).end();
+            return;
+        }
+        res.writeHead(HTTP_OK, { 'Content-Type': JSON_CONTENT_TYPE }).end(EMPTY_JSON);
+        handlers.onHook(pathname, payload);
+    }
+
     let port: number;
     try {
         port = await listen(httpServer, preferred.port);
@@ -387,7 +429,26 @@ export async function startProxyServer(context: RemoteContext, preferred: Server
     }
     log.info(`mcp server listening on ${LOOPBACK_HOST}:${port}`);
     return {
-        endpoint: { port, token: preferred.token },
+        endpoint: { ...preferred, port },
         dispose: () => httpServer.close(),
     };
+}
+
+/** 요청 본문을 읽는다. 최대 크기를 넘으면 실패한다. */
+function readBody(req: http.IncomingMessage): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        req.on('data', (chunk: Buffer) => {
+            size += chunk.length;
+            if (size > MAX_HOOK_BODY_BYTES) {
+                reject(new Error(`body larger than ${MAX_HOOK_BODY_BYTES} bytes`));
+                req.destroy();
+                return;
+            }
+            chunks.push(chunk);
+        });
+        req.on('end', () => resolve(Buffer.concat(chunks)));
+        req.on('error', reject);
+    });
 }

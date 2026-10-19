@@ -2,7 +2,7 @@
     "name": "airlock",
     "displayName": "Airlock for Claude Code",
     "description": "Runs the official Claude Code extension locally while working on an air-gapped remote.",
-    "version": "0.0.4",
+    "version": "0.0.6",
     "publisher": "local",
     "private": true,
     "engines": {
@@ -62,7 +62,23 @@
                     "type": "boolean",
                     "default": true,
                     "scope": "application",
-                    "description": "Create placeholder files in the shadow folder for remote files that Airlock tools touch, so that file links in the Claude chat open the remote file."
+                    "description": "Create placeholder files in the shadow folder for remote files that Airlock tools touch or that Claude links in its replies, so that file links in the Claude chat open the remote file."
+                },
+                "airlock.editPreview": {
+                    "type": "string",
+                    "enum": [
+                        "whenAsked",
+                        "always",
+                        "never"
+                    ],
+                    "enumDescriptions": [
+                        "Show the diff before Airlock Edit/Write runs unless the permission mode skips all approvals (bypassPermissions).",
+                        "Show the diff before every Airlock Edit/Write.",
+                        "Never show the diff."
+                    ],
+                    "default": "whenAsked",
+                    "scope": "application",
+                    "description": "Show a diff of the proposed change before an Airlock Edit or Write runs on the remote file."
                 }
             }
         }

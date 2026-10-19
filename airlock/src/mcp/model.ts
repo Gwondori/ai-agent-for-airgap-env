@@ -89,5 +89,11 @@ export interface ToolOutput {
 /** 프록시 MCP 서버 접속 정보. */
 export interface ServerEndpoint {
     port: number;
+    /** MCP 접속 토큰. 원격 명령 실행 권한이 있으므로 shadow 밖(--mcp-config 파일)에만 둔다. */
     token: string;
+    /**
+     * 훅 접속 토큰. 훅 엔드포인트만 호출할 수 있다. shadow 프로젝트 설정에 그대로 기록된다.
+     * 이 필드가 생기기 전에 저장된 접속 정보에는 없을 수 있다.
+     */
+    hookToken?: string;
 }

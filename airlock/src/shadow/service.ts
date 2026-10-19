@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, posix, relative, sep } from 'node:path';
 
+import type { HookSettings } from '../hook/model';
 import type { AutoAttachDecision, AutoAttachMode, FolderChoice, FolderRef, SessionMetadata, ShadowPlan, WorkspaceConfig, WorkspaceFolderEntry } from './model';
 
 /** 원격 워크스페이스 폴더 URI 스킴. */
@@ -145,9 +146,10 @@ export function buildProjectInstructions(plan: ShadowPlan): string {
  * shadow 의 프로젝트 설정을 만든다. 로컬 툴을 거부 규칙으로 막는다.
  * wrapper 를 거치지 않고 실행된 세션(공식 확장이 wrapper 설정을 읽지 못한 경우)에서도 cwd 가 shadow 이면 적용된다.
  * 거부된 툴은 권한 모드와 무관하게 툴 목록에서 빠진다 (CLI 2.1.301 확인).
+ * hooks 가 있으면 airlock HTTP 훅(편집 미리보기, 링크 대리 파일)을 함께 등록한다.
  */
-export function buildProjectSettings(): object {
-    return { permissions: { deny: [...LOCAL_TOOLS] } };
+export function buildProjectSettings(hooks?: HookSettings): object {
+    return hooks ? { permissions: { deny: [...LOCAL_TOOLS] }, hooks } : { permissions: { deny: [...LOCAL_TOOLS] } };
 }
 
 /**

@@ -159,3 +159,10 @@ describe('buildProjectSettings', () => {
         expect(buildProjectSettings()).toEqual({ permissions: { deny: [...LOCAL_TOOLS] } });
     });
 });
+
+describe('buildProjectSettings with hooks', () => {
+    it('adds airlock HTTP hooks next to the deny rules', () => {
+        const hooks = { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:1/hook/stop', headers: {}, timeout: 5 }] }] };
+        expect(buildProjectSettings(hooks)).toEqual({ permissions: { deny: [...LOCAL_TOOLS] }, hooks });
+    });
+});

@@ -138,8 +138,10 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 - 툴 카드: 툴 이름으로 렌더러를 고른다. MCP 툴은 `<서버> [<툴>]` 제목과 정해진 입력 필드(`query`, `path`, `url` 등) 하나를 글자로만 보여준다. `file_path`는 표시하지 않는다.
 - 쓸 수 있는 수단: cwd(shadow) 아래에 실제로 있는 로컬 파일은 열린다.
 - 실제 창 확인: 대리 파일이 없을 때 Claude가 쓴 `[README.md](README.md#L25-L51)`를 누르면 `findFiles`가 엉뚱한 `buildroot/.../Python-3.11.5/.../README.md`를 골라 "Couldn't open that file" 경고가 났다.
-- 대응(구현·확인 완료): 링크용 대리 파일. "airlock 확장 구조"의 `src/link/` 참고. 실제 창에서 링크 8개가 모두 원격 파일의 해당 줄로 열렸다. 대리 파일은 Claude가 그 파일을 airlock 툴로 다룬 뒤에만 생기므로, 다루지 않은 파일의 링크나 절대경로 링크는 여전히 열리지 않는다.
-- diff 미리보기(B안)는 보류.
+- 대응(구현·확인 완료): 링크용 대리 파일. "airlock 확장 구조"의 `src/link/` 참고. 실제 창에서 링크 8개가 모두 원격 파일의 해당 줄로 열렸다.
+  - 툴로 다루지 않은 파일: Stop HTTP 훅이 마지막 응답의 링크를 airlock에 보내고, 원격에 있는 파일마다 대리 파일을 미리 만든다 (확인: 읽지 않은 Makefile 등 11개). 원격 프로젝트 밖 절대경로 링크는 열리지 않는다.
+- 승인 전 diff(구현·확인 완료): PreToolUse HTTP 훅으로 airlock Edit/Write 직전에 diff 편집기(왼쪽 원격 파일, 오른쪽 제안 내용)를 연다. 권한 모드 `auto`에서도 MCP 툴은 확인 창이 뜬다(관측). `acceptEdits`는 내장 편집 툴만 자동 승인한다. 그래서 `bypassPermissions`, `dontAsk`일 때만 건너뛴다.
+- HTTP 훅 검증 (CLI 2.1.301·2.1.303): shadow 프로젝트 설정의 `type: "http"` 훅이 SDK 세션에서 호출된다. 헤더 값은 그대로 전달된다(환경변수 치환은 `allowedEnvVars`만, 자격 증명으로 보이는 변수는 치환 안 함). 루프백 주소만 허용된다. 요청 본문에 `permission_mode`, `tool_name`, `tool_input`(PreToolUse), `last_assistant_message`(Stop)가 있다.
 
 ### 자동 attach 검증
 
@@ -194,6 +196,10 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - `Write`(기존 파일)와 `Edit`는 내장 툴처럼 `Read`로 읽은 뒤 수정 시각이 바뀌지 않았을 때만 기록한다. 기록은 프록시 서버(창) 단위로 공유된다.
   - `Edit`는 문자열을 그대로 비교한다(정규식·`$` 치환 없음). 파일이 CRLF이고 `old_string`이 LF면 CRLF로 바꿔 다시 찾는다. BOM은 보존한다.
   - airlock-remote를 호출하지 못하면 설치 방법(`Install from VSIX...` → `Show Local`, `Reload Window`)을 툴 오류에 담는다.
+- `src/hook/`: CLI 훅 도메인. `model` → `service`(순수 함수: 훅 설정, 링크 추출, 미리보기 판단) → `controller`(`HookHandler`: 편집 미리보기, 링크 대리 파일 미리 만들기).
+  - 훅은 shadow `.claude/settings.json`에 `permissions.deny`와 함께 기록한다. 프록시 서버의 `/hook/*` 경로로 받는다. 훅 토큰(`ServerEndpoint.hookToken`)은 MCP 토큰과 별도이며 훅 경로만 호출할 수 있어 shadow 설정에 그대로 둔다. 훅 주소에 포트가 들어가므로 서버가 다른 포트로 시작하면 설정을 다시 기록한다.
+  - airlock은 빈 JSON으로 바로 응답한다. 결정을 담지 않으므로 권한 확인 흐름은 바뀌지 않는다.
+  - 설정 `airlock.editPreview`(`whenAsked` 기본, `always`, `never`)와 `airlock.linkPlaceholders`.
 - `src/link/`: 채팅 파일 링크 도메인. `model` → `service`(순수 함수: 대리 파일 경로·내용, 검색 결과에서 파일 추출) → `adapter`(대리 파일 기록, 탭 닫기, 설정) → `controller`(`LinkPlaceholders`).
   - 프록시 툴(Read/Write/Edit/Glob/Grep)이 다룬 원격 프로젝트 안 파일마다 shadow 같은 상대경로에 대리 파일을 둔다. 첫 줄은 안내 문구, 나머지는 빈 줄(알면 실제 줄 수, 최소 1만 줄)이라 공식 확장이 링크의 줄 위치를 선택할 수 있다.
   - 대리 파일이 활성 편집기가 되면 250ms 뒤 선택 영역을 읽어 같은 위치로 원격 파일을 열고 대리 파일 탭을 닫는다. 탐색기에서 열어도 같다.
@@ -223,7 +229,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - 원격 창의 `Install from VSIX...` 대화상자는 원격 파일시스템을 보여준다. `Show Local` 버튼으로 로컬 vsix를 고른다. airlock-remote가 없으면 Bash 툴이 `command 'airlock-remote.exec' not found` 오류를 반환한다
   - 격리 테스트: `code --user-data-dir <dir> --extensions-dir <dir>`로 별도 인스턴스를 띄우면 개발 중인 세션의 `claudeProcessWrapper`와 무관하게 시험할 수 있다. Claude Code 세션 셸에서 띄울 때는 `CLAUDE*`, `MCP_*`와 함께 `VSCODE_*`, `ELECTRON_RUN_AS_NODE`도 제거한다 (남아 있으면 `code`가 Node로 실행된다). `CLAUDE_CONFIG_DIR`은 남겨 로그인을 공유한다
 - 배포 묶음: Windows에서 `scripts/package-windows.ps1`, macOS/Linux에서 `scripts/package-windows.sh` → `release/windows-x64/`(wrapper exe, `airlock.vsix`, `airlock-remote.vsix`, `install-windows.ps1`, `INSTALL.md`)와 zip. 두 확장의 최소 VS Code 버전은 공식 확장과 같은 1.94다.
-- `airlock` 확장 시제품: 로거, `Airlock: Attach Shadow Folder` / `Airlock: Detach Shadow Folder` 명령, 자동 attach, 프록시 MCP 서버(`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`), 자가 점검, 창이 열릴 때 세션 파일 갱신. 단위 테스트 74개 통과. 원격 단일 폴더 창에서 attach(세션 파일 생성 후 워크스페이스 열기) → 공식 확장이 로컬에서 shadow cwd로 실행되고, detach → 단일 폴더 창과 원격 실행으로 돌아옴을 확인했다. 이미 attach된 창에서 attach하면 세션 파일만 다시 기록한다. shadow `CLAUDE.md` 안내가 실제 대화에 반영됨을 확인했다.
+- `airlock` 확장 시제품: 로거, `Airlock: Attach Shadow Folder` / `Airlock: Detach Shadow Folder` 명령, 자동 attach, 프록시 MCP 서버(`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`), 자가 점검, 창이 열릴 때 세션 파일 갱신. 단위 테스트 81개 통과. 원격 단일 폴더 창에서 attach(세션 파일 생성 후 워크스페이스 열기) → 공식 확장이 로컬에서 shadow cwd로 실행되고, detach → 단일 폴더 창과 원격 실행으로 돌아옴을 확인했다. 이미 attach된 창에서 attach하면 세션 파일만 다시 기록한다. shadow `CLAUDE.md` 안내가 실제 대화에 반영됨을 확인했다.
 - `airlock-remote` 시제품: `airlock-remote.exec` 명령(요청 검증, `$SHELL -c` 실행, 출력 크기 제한, 시간 제한 시 프로세스 그룹 종료), `airlock-remote.ripgrep` 명령(번들 rg를 셸 없이 실행). 단위 테스트 10개 통과. CM3588 VS Code Server에 VSIX로 설치해 동작을 확인했다.
 
 ## 업데이트 위험 요소
@@ -240,6 +246,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 | `--tools`가 SDK에 밀리지 않음 (공식 확장이 SDK `tools` 옵션을 쓰지 않아 SDK가 `--tools`를 넘기지 않음) | 관측된 동작 | 허용 목록이 무시됨 → `LOCAL_TOOLS` 이중 차단만 남음. 새 로컬 툴은 차단되지 않음 (위험) |
 | 내장 툴 허용 목록 `BUILTIN_TOOL_ALLOWLIST` | 버전별 목록 | 새 내장 툴은 기본으로 꺼짐 (안전). 쓸모 있는 새 툴은 목록에 추가해야 쓸 수 있음. 없는 이름은 CLI가 무시함 (확인) |
 | `--add-dir=<fsPath>` 형식 | 관측된 동작 | 원격 경로가 그대로 넘어감 (무해, CLI 디버그 경고만 발생) |
+| shadow 프로젝트 설정의 HTTP 훅(PreToolUse, Stop) | 문서화된 동작 | 승인 전 diff와 응답 링크 대리 파일이 사라짐. 툴 차단과 MCP는 유지 |
 | cwd의 `CLAUDE.md` 로드 (`--setting-sources`에 `project` 포함) | 문서화된 동작 | 원격 위치 안내가 사라짐. 툴 차단과 MCP는 유지 |
 
 ## 다음 단계

@@ -5,6 +5,7 @@
 import { initLogger, logger } from 'airlock-common/logger';
 import * as vscode from 'vscode';
 
+import { HookHandler } from './hook/controller';
 import { LinkPlaceholders } from './link/controller';
 import { startProxyServer } from './mcp/controller';
 import type { RemoteContext } from './mcp/model';
@@ -12,7 +13,7 @@ import { buildMcpConfig } from './mcp/service';
 import { runSelfCheck, watchWrapperSetting } from './selfcheck/controller';
 import type { SelfCheckTarget } from './selfcheck/controller';
 import * as adapter from './shadow/adapter';
-import { attach, autoAttach, CLAUDE_EXTENSION_ID, detach, ensureEndpoint, isAirlockWorkspace, mcpConfigUriFor, refreshSessionFiles, saveEndpoint, sessionMarkerUriFor, shadowUriFor } from './shadow/controller';
+import { attach, autoAttach, CLAUDE_EXTENSION_ID, detach, ensureEndpoint, isAirlockWorkspace, mcpConfigUriFor, refreshSessionFiles, saveEndpoint, sessionMarkerUriFor, shadowUriFor, writeProjectSettings } from './shadow/controller';
 import { findRemoteRoot, planShadow } from './shadow/service';
 
 const ATTACH_COMMAND = 'airlock.attach';
@@ -75,21 +76,26 @@ async function serveProxy(context: vscode.ExtensionContext): Promise<void> {
         log.warn('airlock workspace without a remote folder; proxy server not started');
         return;
     }
-    await refreshSessionFiles(context, remote);
     const plan = planShadow(remote);
+    const preferred = await ensureEndpoint(context, plan);
+    await refreshSessionFiles(context, remote, preferred);
     const remoteContext: RemoteContext = {
         remoteAuthority: plan.remoteAuthority,
         remoteRoot: plan.remotePath,
         shadowPath: shadowUriFor(context, plan).fsPath,
         windows: process.platform === WINDOWS_PLATFORM,
     };
-    const preferred = await ensureEndpoint(context, plan);
     const links = new LinkPlaceholders(remoteContext, shadowUriFor(context, plan));
-    // 대리 파일 기록은 툴 응답을 늦추지 않도록 기다리지 않는다.
-    const server = await startProxyServer(remoteContext, preferred, context.extension.packageJSON.version, (hints) => void links.record(hints));
-    context.subscriptions.push(links, server);
+    const hooks = new HookHandler(remoteContext, links);
+    // 대리 파일 기록과 훅 처리는 툴 응답을 늦추지 않도록 기다리지 않는다.
+    const server = await startProxyServer(remoteContext, preferred, context.extension.packageJSON.version, {
+        onRemoteFiles: (hints) => void links.record(hints),
+        onHook: (path, payload) => hooks.handle(path, payload),
+    });
+    context.subscriptions.push(links, hooks, server);
     if (server.endpoint.port !== preferred.port) {
         await saveEndpoint(context, plan, server.endpoint);
+        await writeProjectSettings(context, plan, server.endpoint);
     }
     if (await adapter.writeJsonIfChanged(mcpConfigUriFor(context, plan), buildMcpConfig(server.endpoint))) {
         log.info(`mcp config written for port ${server.endpoint.port}`);

@@ -10,7 +10,7 @@ mod probe;
 mod shadow;
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::launch::adapter::{self, EXIT_LAUNCH_FAILURE};
@@ -95,7 +95,7 @@ fn main() {
     let is_shadow_session = shadow_args.is_some();
     let cli_args = shadow_args.unwrap_or_else(|| invocation.cli_args.clone());
 
-    let cli = match adapter::resolve_cli(&invocation)
+    let cli = match adapter::resolve_cli(&invocation, std::env::var_os(adapter::CLI_PATH_ENV).map(PathBuf::from))
     {
         Ok(path) => path,
         Err(err) =>

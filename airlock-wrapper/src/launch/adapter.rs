@@ -13,8 +13,22 @@ use super::service::CLI_STEM;
 /// CLI 를 실행하지 못했을 때의 종료 코드 (셸 관례의 command not found).
 pub const EXIT_LAUNCH_FAILURE: i32 = 127;
 
-/// 실행할 CLI 경로를 결정한다. 공식 확장이 넘긴 경로가 없으면 PATH 에서 찾는다.
-pub fn resolve_cli(invocation: &Invocation) -> Result<PathBuf, String> {
+/// 실행할 CLI 경로를 지정하는 환경변수 이름. 공식 확장이 넘긴 번들 CLI 대신 별도 설치한 CLI 를 쓸 때 지정한다.
+pub const CLI_PATH_ENV: &str = "AIRLOCK_CLI_PATH";
+
+/// 실행할 CLI 경로를 결정한다.
+///
+/// 우선순위는 환경변수 지정 경로, 공식 확장이 넘긴 번들 CLI 경로, PATH 검색 순이다.
+/// 환경변수 경로가 파일이 아니면 경고만 남기고 다음 순위를 사용한다.
+pub fn resolve_cli(invocation: &Invocation, override_path: Option<PathBuf>) -> Result<PathBuf, String> {
+    if let Some(path) = override_path.filter(|path| !path.as_os_str().is_empty())
+    {
+        if path.is_file()
+        {
+            return Ok(path);
+        }
+        log::warn!("{}={} is not a file; ignored", CLI_PATH_ENV, path.display());
+    }
     match &invocation.cli_path
     {
         Some(path) => Ok(path.clone()),
@@ -160,6 +174,20 @@ mod tests {
     #[test]
     fn explicit_cli_path_is_used_as_is() {
         let invocation = Invocation { cli_path: Some(PathBuf::from("/opt/claude")), cli_args: Vec::new(), kind: InvocationKind::Subcommand };
-        assert_eq!(resolve_cli(&invocation), Ok(PathBuf::from("/opt/claude")));
+        assert_eq!(resolve_cli(&invocation, None), Ok(PathBuf::from("/opt/claude")));
+    }
+
+    #[test]
+    fn existing_override_path_takes_precedence() {
+        let invocation = Invocation { cli_path: Some(PathBuf::from("/opt/claude")), cli_args: Vec::new(), kind: InvocationKind::Subcommand };
+        let override_path = std::env::current_exe().expect("current exe");
+        assert_eq!(resolve_cli(&invocation, Some(override_path.clone())), Ok(override_path));
+    }
+
+    #[test]
+    fn missing_or_empty_override_path_is_ignored() {
+        let invocation = Invocation { cli_path: Some(PathBuf::from("/opt/claude")), cli_args: Vec::new(), kind: InvocationKind::Subcommand };
+        assert_eq!(resolve_cli(&invocation, Some(PathBuf::from("/missing/claude"))), Ok(PathBuf::from("/opt/claude")));
+        assert_eq!(resolve_cli(&invocation, Some(PathBuf::new())), Ok(PathBuf::from("/opt/claude")));
     }
 }

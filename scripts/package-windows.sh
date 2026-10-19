@@ -1,5 +1,5 @@
 #!/bin/sh
-# Windows x64 배포 묶음을 만든다: airlock-wrapper.exe(크로스 빌드), airlock.vsix, airlock-remote.vsix, 설치 안내.
+# Windows x64 배포 묶음을 만든다: airlock-wrapper.exe(크로스 빌드), airlock.vsix, airlock-remote.vsix, 설치 스크립트와 안내.
 #
 # 사용법: scripts/package-windows.sh
 # 결과: release/windows-x64/ 와 release/airlock-windows-x64.zip
@@ -19,6 +19,7 @@ rm -rf "$OUT" "$ZIP"
 mkdir -p "$OUT"
 cp "$ROOT/airlock-wrapper/target/$TARGET/release/airlock-wrapper.exe" "$OUT/"
 cp "$ROOT/airlock/airlock.vsix" "$ROOT/airlock-remote/airlock-remote.vsix" "$OUT/"
+cp "$ROOT/scripts/install-windows.ps1" "$OUT/"
 cp "$ROOT/docs/install-windows.md" "$OUT/INSTALL.md"
 (cd "$ROOT/release" && zip -qr "$ZIP" windows-x64)
 echo "packaged: $OUT"

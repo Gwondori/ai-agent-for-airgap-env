@@ -4,7 +4,7 @@
     "description": "Runs the official Claude Code extension locally while working on an air-gapped remote.",
     "version": "0.0.12",
     "license": "MIT",
-    "publisher": "gwondori",
+    "publisher": "local",
     "icon": "media/icon.png",
     "galleryBanner": {
         "color": "#0A1A2B",

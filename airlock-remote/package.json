@@ -2,8 +2,13 @@
     "name": "airlock-remote",
     "displayName": "Airlock Remote",
     "description": "Remote side of Airlock for Claude Code. Runs shell commands on the remote host for the local Airlock extension.",
-    "version": "0.0.3",
+    "version": "0.0.4",
     "publisher": "local",
+    "icon": "media/icon.png",
+    "galleryBanner": {
+        "color": "#0A1A2B",
+        "theme": "dark"
+    },
     "private": true,
     "engines": {
         "vscode": "^1.94.0"

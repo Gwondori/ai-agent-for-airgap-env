@@ -45,7 +45,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 | `airlock/` | 로컬(UI) 확장. wrapper 설정 관리, 프록시 MCP 서버, shadow 디렉터리 관리 | TypeScript (시제품) |
 | `airlock-remote/` | 원격(workspace) 확장. 원격 명령 실행 | TypeScript (시제품) |
 | `airlock-common/` | 두 확장이 공유하는 코드(로거, exec 계약). TS 소스로 참조되어 각 확장에 번들된다 | TypeScript |
-| `scripts/` | 확장 빌드(`build-extension.mjs`), airlock-remote 원격 설치(`deploy-remote.sh`), airlock.vsix 통합 패키징(`bundle-airlock.mjs`: wrapper 실행 파일과 airlock-remote.vsix를 넣음), Windows 배포 묶음(`package-windows.ps1` Windows 직접 빌드 / `package-windows.sh` 크로스 빌드) | Node / sh / PowerShell |
+| `scripts/` | 확장 빌드(`build-extension.mjs`), airlock-remote 원격 설치(`deploy-remote.sh`), airlock.vsix 통합 패키징(`bundle-airlock.mjs`: wrapper 실행 파일과 airlock-remote.vsix를 넣음), 확장 아이콘 변환(`render-icons.mjs`: `media/icon.svg` → `icon.png`), Windows 배포 묶음(`package-windows.ps1` Windows 직접 빌드 / `package-windows.sh` 크로스 빌드) | Node / sh / PowerShell |
 | `docs/` | 설치 안내(`install-windows.md`) | Markdown |
 
 - TS 패키지는 루트 npm workspaces(`package.json`)로 묶는다. 개발 도구(TypeScript, esbuild, vitest, vsce, 타입)는 루트에만 두고 각 패키지는 런타임 의존성만 가진다. `tsconfig`는 루트 `tsconfig.base.json`을 확장한다.
@@ -320,6 +320,9 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   }
   ```
 - TS 패키지 빌드/테스트 (저장소 루트에서 실행): `npm install` 후 `npm run typecheck && npm test && npm run build` (모든 워크스페이스 대상)
+- 확장 아이콘: 원본은 각 패키지의 `media/icon.svg`이고, `npm run icons`로 256px `media/icon.png`를 만들어 함께 커밋한다(VS Code 확장 아이콘은 PNG만 허용, 최소 128px). SVG는 `.vscodeignore`로 패키지에서 뺀다.
+  - 모티프는 에어록 해치(이중 미닫이문)이며, airlock-remote는 서버 배지를 붙인 변형이다. Claude·Anthropic 브랜드 색(주황 계열)과 로고는 쓰지 않는다.
+- 테스트 인스턴스에 설치할 vsix도 `scripts/package-windows.ps1`로 만든 `release/` 것을 쓴다. 따로 만들면 release가 오래된 채로 남는다.
 - Windows 직접 빌드: 저장소 루트 `.cargo/config.toml`이 MSVC 타깃에 `+crt-static`을 지정한다. cargo는 실행 위치에서 상위로 설정을 찾으므로 저장소 안에서 실행해야 적용된다. 배포 묶음은 `scripts/package-windows.ps1`.
 - Windows 11에는 `wmic`이 없다. 프로세스 확인은 PowerShell `Get-CimInstance Win32_Process`를 사용한다.
 - Windows 크로스 빌드 배포 묶음: `scripts/package-windows.sh`. 전제는 `rustup target add x86_64-pc-windows-gnu`와 mingw-w64(`x86_64-w64-mingw32-gcc`, Homebrew `mingw-w64`). 결과물 `release/`는 git에 올리지 않는다.

@@ -3,3 +3,4 @@ tsconfig.json
 **/*.map
 *.vsix
 !resources/airlock-remote.vsix
+media/*.svg

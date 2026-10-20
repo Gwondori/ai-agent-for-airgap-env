@@ -9,9 +9,11 @@
     "scripts": {
         "typecheck": "npm run typecheck --workspaces --if-present",
         "test": "npm test --workspaces --if-present",
-        "build": "npm run build --workspaces --if-present"
+        "build": "npm run build --workspaces --if-present",
+        "icons": "node scripts/render-icons.mjs"
     },
     "devDependencies": {
+        "@resvg/resvg-js": "^2.6.2",
         "@types/node": "^26.6.5",
         "@types/vscode": "~1.94.0",
         "@vscode/vsce": "^4.0.0",

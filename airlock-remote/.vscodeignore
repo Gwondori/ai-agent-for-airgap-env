@@ -1,3 +1,4 @@
 src/**
 tsconfig.json
 *.vsix
+media/*.svg

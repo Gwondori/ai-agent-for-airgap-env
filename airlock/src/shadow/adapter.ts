@@ -37,8 +37,13 @@ export function currentFolders(): FolderRef[] {
  * globalStorageUri 는 vscode-userdata 스킴으로 주어질 수 있으므로 워크스페이스 파일에 쓰기 전에 file 스킴으로 맞춘다.
  */
 export function storageRoot(context: vscode.ExtensionContext): vscode.Uri {
-    const override = vscode.workspace.getConfiguration(CONFIG_SECTION).get<string>(STORAGE_ROOT_KEY, '').trim();
-    return vscode.Uri.file(override || context.globalStorageUri.fsPath);
+    return vscode.Uri.file(storageRootOverride() ?? context.globalStorageUri.fsPath);
+}
+
+/** airlock.storageRoot 설정 값. 비어 있으면 undefined. */
+export function storageRootOverride(): string | undefined {
+    const value = vscode.workspace.getConfiguration(CONFIG_SECTION).get<string>(STORAGE_ROOT_KEY, '').trim();
+    return value === '' ? undefined : value;
 }
 
 /** airlock.autoAttach 설정의 원시 값을 읽는다. 해석은 service 의 parseAutoAttachMode 가 담당한다. */

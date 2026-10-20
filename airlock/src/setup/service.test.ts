@@ -1,13 +1,34 @@
 import { describe, expect, it } from 'vitest';
 
-import { compareVersions, decideWrapperSetting, mergeEnvironmentVariables, needsRemoteInstall, wrapperFileName } from './service';
+import { compareVersions, decideWrapperSetting, localDataDir, mergeEnvironmentVariables, needsRemoteInstall, wrapperBaseDir, wrapperFileName } from './service';
 
-const TARGET = 'C:\\Users\\me\\AppData\\Roaming\\Code\\User\\globalStorage\\local.airlock\\bin\\airlock-wrapper.exe';
+const TARGET = 'C:\\Users\\me\\AppData\\Local\\airlock\\bin\\airlock-wrapper.exe';
 
 describe('wrapperFileName', () => {
     it('adds .exe only on Windows', () => {
         expect(wrapperFileName('win32')).toBe('airlock-wrapper.exe');
         expect(wrapperFileName('linux')).toBe('airlock-wrapper');
+    });
+});
+
+describe('wrapper location', () => {
+    it('follows the dirs::data_local_dir() rules of airlock-wrapper', () => {
+        expect(localDataDir('win32', { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' }, 'C:\\Users\\me')).toBe('C:\\Users\\me\\AppData\\Local');
+        expect(localDataDir('win32', {}, 'C:\\Users\\me')).toBe('C:\\Users\\me\\AppData\\Local');
+        expect(localDataDir('darwin', {}, '/Users/me')).toBe('/Users/me/Library/Application Support');
+        expect(localDataDir('linux', { XDG_DATA_HOME: '/data/me' }, '/home/me')).toBe('/data/me');
+        expect(localDataDir('linux', { XDG_DATA_HOME: 'relative' }, '/home/me')).toBe('/home/me/.local/share');
+    });
+
+    it('uses airlock.storageRoot when set and never the extension storage', () => {
+        expect(wrapperBaseDir(undefined, 'win32', { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' }, 'C:\\Users\\me')).toBe('C:\\Users\\me\\AppData\\Local\\airlock');
+        expect(wrapperBaseDir('D:\\airlock', 'win32', {}, 'C:\\Users\\me')).toBe('D:\\airlock');
+        expect(wrapperBaseDir(undefined, 'linux', {}, '/home/me')).toBe('/home/me/.local/share/airlock');
+    });
+
+    it('moves a wrapper from the old extension storage location to the new one', () => {
+        const old = 'C:\\Users\\me\\AppData\\Roaming\\Code\\User\\globalStorage\\local.airlock\\bin\\airlock-wrapper.exe';
+        expect(decideWrapperSetting(old, 'C:\\Users\\me\\AppData\\Local\\airlock\\bin\\airlock-wrapper.exe', true)).toEqual({ action: 'set' });
     });
 });
 

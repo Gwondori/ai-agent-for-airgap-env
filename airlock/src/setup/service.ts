@@ -19,9 +19,47 @@ export const CLI_PATH_ENV = 'AIRLOCK_CLI_PATH';
 export const LOG_DIR_ENV = 'AIRLOCK_LOG_DIR';
 
 const WINDOWS_PLATFORM = 'win32';
+const MACOS_PLATFORM = 'darwin';
 const WINDOWS_EXE_SUFFIX = '.exe';
+/** 사용자 로컬 데이터 디렉터리 아래 airlock 디렉터리 이름. airlock-wrapper 의 로그 위치(<로컬 데이터>/airlock/logs)와 같은 루트다. */
+const APP_DIR_NAME = 'airlock';
+const LOCAL_APP_DATA_ENV = 'LOCALAPPDATA';
+const XDG_DATA_HOME_ENV = 'XDG_DATA_HOME';
+const WINDOWS_LOCAL_DATA_DIRS: readonly string[] = ['AppData', 'Local'];
+const MACOS_LOCAL_DATA_DIRS: readonly string[] = ['Library', 'Application Support'];
+const LINUX_LOCAL_DATA_DIRS: readonly string[] = ['.local', 'share'];
 const CLI_STEM = 'claude';
 const VERSION_SEPARATOR = '.';
+
+/**
+ * 사용자 로컬 데이터 디렉터리. airlock-wrapper 가 쓰는 dirs::data_local_dir() 와 같은 규칙이다.
+ * Windows 는 %LOCALAPPDATA%, macOS 는 ~/Library/Application Support, 그 외는 $XDG_DATA_HOME 또는 ~/.local/share.
+ */
+export function localDataDir(platform: string, env: NodeJS.ProcessEnv, home: string): string {
+    if (platform === WINDOWS_PLATFORM) {
+        const localAppData = env[LOCAL_APP_DATA_ENV]?.trim();
+        return localAppData ? localAppData : win32.join(home, ...WINDOWS_LOCAL_DATA_DIRS);
+    }
+    if (platform === MACOS_PLATFORM) {
+        return posix.join(home, ...MACOS_LOCAL_DATA_DIRS);
+    }
+    const xdg = env[XDG_DATA_HOME_ENV]?.trim();
+    return xdg && posix.isAbsolute(xdg) ? xdg : posix.join(home, ...LINUX_LOCAL_DATA_DIRS);
+}
+
+/**
+ * wrapper 를 둘 기준 디렉터리. airlock.storageRoot 가 있으면 그 경로, 없으면 사용자 로컬 데이터 디렉터리 아래 airlock 이다.
+ * 확장 저장소(globalStorage)는 확장을 제거할 때 VS Code 가 지우므로 쓰지 않는다. 지워지면 claudeProcessWrapper 가 없는 파일을
+ * 가리켜 모든 창에서 Claude Code 가 시작되지 않는다 (VS Code 1.142.0 확인). 이 위치의 wrapper 는 airlock 을 제거해도 남고,
+ * airlock 과 무관한 세션은 그대로 통과시키므로 Claude Code 는 계속 동작한다.
+ */
+export function wrapperBaseDir(storageRootOverride: string | undefined, platform: string, env: NodeJS.ProcessEnv, home: string): string {
+    if (storageRootOverride !== undefined) {
+        return storageRootOverride;
+    }
+    const pathApi = platform === WINDOWS_PLATFORM ? win32 : posix;
+    return pathApi.join(localDataDir(platform, env, home), APP_DIR_NAME);
+}
 
 /** 플랫폼별 wrapper 실행 파일 이름. */
 export function wrapperFileName(platform: string): string {

@@ -33,15 +33,16 @@ powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1
 
 설치하면 airlock이 로컬 창에서 다음을 자동으로 처리하고 알림(`Airlock: Claude Code now runs through the Airlock wrapper...`)을 띄운다. 사용자 설정을 직접 고칠 필요는 없다.
 
-- wrapper를 저장소의 고정 위치(`<저장소>\bin\airlock-wrapper.exe`, 기본 `%APPDATA%\Code\User\globalStorage\local.airlock\bin`)에 복사한다. airlock을 업데이트하면 새 wrapper로 바꾼다. 실행 중인 세션이 있어도 바꿀 수 있다.
+- wrapper를 고정 위치 `%LOCALAPPDATA%\airlock\bin\airlock-wrapper.exe`에 복사한다. airlock을 업데이트하면 새 wrapper로 바꾼다. 실행 중인 세션이 있어도 바꿀 수 있다.
+  - 확장 저장소(`globalStorage`)에 두지 않는다. VS Code는 확장을 제거할 때 확장 저장소를 지우므로, 그 안에 두면 airlock 제거 후 모든 창에서 Claude Code가 시작되지 않는다. 이 위치의 wrapper는 airlock을 제거해도 남고 airlock과 무관한 세션을 그대로 통과시킨다 (확인).
 - `claudeCode.claudeProcessWrapper`를 그 wrapper로 지정한다. wrapper는 airlock이 attach하지 않은 창의 세션은 그대로 통과시키므로 다른 창에는 영향이 없다.
 - 기존 값이 Claude CLI(예: npm으로 설치한 `claude.exe`)였으면 그 경로를 `AIRLOCK_CLI_PATH`로 옮겨 같은 CLI를 계속 쓴다 (아래 "CLI 선택").
 - 기존 값이 다른 wrapper면 바꿀지 묻는다. 바꾸지 않아도 airlock은 동작한다(로컬 툴 차단, 원격 툴 제공). 다만 모르는 새 내장 툴은 막지 못한다.
-- `claudeCode.environmentVariables`에 wrapper 로그 위치 `AIRLOCK_LOG_DIR`(`<저장소>\logs`)가 없으면 추가한다.
+- wrapper 로그는 `%LOCALAPPDATA%\airlock\logs\wrapper.log`에 남는다.
 
 사용자 설정은 로컬 창에서만 바꾼다. 원격 창에서 airlock을 처음 설치했다면 로컬 창을 한 번 열어 설정을 마친다 (그 전에도 airlock 창은 wrapper 없이 동작한다).
 
-NAC 때문에 `%APPDATA%\Code\User\globalStorage`에 쓸 수 없으면 사용자 설정에 저장소 위치를 지정한다.
+NAC 때문에 `%LOCALAPPDATA%\airlock`이나 `%APPDATA%\Code\User\globalStorage`에 쓸 수 없으면 사용자 설정에 저장소 위치를 지정한다. 지정하면 wrapper(`<저장소>\bin`), 로그(`<저장소>\logs`, `AIRLOCK_LOG_DIR`로 자동 지정), shadow 폴더가 모두 그 아래에 놓인다. `%LOCALAPPDATA%\airlock`에 쓸 수 없으면 airlock은 wrapper를 확장 저장소에 두고 경고를 띄운다. 이 경우 airlock을 제거하기 전에 `claudeProcessWrapper`를 먼저 지운다.
 
 ```json
 {
@@ -110,7 +111,7 @@ airlock 창(attach한 창)이 열리면 airlock이 원격에 airlock-remote가 �
 원래대로 되돌리기:
 
 - 현재 창만: 명령 팔레트 → `Airlock: Detach Shadow Folder`
-- 전체: airlock 확장을 제거한 뒤 사용자 설정에서 `claudeCode.claudeProcessWrapper`를 제거한다. airlock이 설치되어 있으면 로컬 창이 열릴 때 다시 지정한다. 원래 CLI를 쓰려면 `AIRLOCK_CLI_PATH` 값을 `claudeProcessWrapper`로 되돌린다.
+- 전체: airlock 확장을 제거한다. 제거해도 wrapper(`%LOCALAPPDATA%\airlock\bin`)는 남아 Claude Code는 그대로 동작한다. 흔적까지 없애려면 사용자 설정에서 `claudeCode.claudeProcessWrapper`를 제거하거나(원래 CLI를 쓰려면 `AIRLOCK_CLI_PATH` 값을 `claudeProcessWrapper`로 되돌린다) `%LOCALAPPDATA%\airlock` 폴더를 지운다. airlock이 설치된 상태에서 설정만 지우면 로컬 창이 열릴 때 다시 지정한다.
 
 로그 위치:
 

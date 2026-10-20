@@ -27,6 +27,11 @@ const targetPlatform = target.split('-')[0];
 const wrapperName = targetPlatform === WINDOWS ? 'airlock-wrapper.exe' : 'airlock-wrapper';
 const wrapper = resolve(option('wrapper', join(ROOT, 'airlock-wrapper', 'target', 'release', process.platform === WINDOWS ? 'airlock-wrapper.exe' : 'airlock-wrapper')));
 
+// MIT 라이선스는 배포본에 고지를 포함해야 하므로 루트 LICENSE 를 두 확장 패키지에 복사한다. 복사본은 git 에 올리지 않는다.
+for (const dir of [AIRLOCK, REMOTE]) {
+    copyFileSync(join(ROOT, 'LICENSE'), join(dir, 'LICENSE'));
+}
+
 run('npm run package -w airlock-remote', ROOT);
 
 // 패키지에 넣을 파일은 매번 새로 만든다. 이전 target 의 wrapper 가 섞이지 않게 한다.

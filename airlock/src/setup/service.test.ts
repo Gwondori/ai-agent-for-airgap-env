@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { compareVersions, decideWrapperSetting, mergeEnvironmentVariables, needsRemoteInstall, wrapperFileName } from './service';
 
-const TARGET = 'C:\\Users\\me\\AppData\\Roaming\\Code\\User\\globalStorage\\local.airlock\\bin\\airlock-wrapper.exe';
+const TARGET = 'C:\\Users\\me\\AppData\\Roaming\\Code\\User\\globalStorage\\gwondori.airlock\\bin\\airlock-wrapper.exe';
 
 describe('wrapperFileName', () => {
     it('adds .exe only on Windows', () => {

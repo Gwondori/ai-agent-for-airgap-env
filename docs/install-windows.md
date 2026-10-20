@@ -33,7 +33,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1
 
 설치하면 airlock이 로컬 창에서 다음을 자동으로 처리하고 알림(`Airlock: Claude Code now runs through the Airlock wrapper...`)을 띄운다. 사용자 설정을 직접 고칠 필요는 없다.
 
-- wrapper를 저장소의 고정 위치(`<저장소>\bin\airlock-wrapper.exe`, 기본 `%APPDATA%\Code\User\globalStorage\local.airlock\bin`)에 복사한다. airlock을 업데이트하면 새 wrapper로 바꾼다. 실행 중인 세션이 있어도 바꿀 수 있다.
+- wrapper를 저장소의 고정 위치(`<저장소>\bin\airlock-wrapper.exe`, 기본 `%APPDATA%\Code\User\globalStorage\gwondori.airlock\bin`)에 복사한다. airlock을 업데이트하면 새 wrapper로 바꾼다. 실행 중인 세션이 있어도 바꿀 수 있다.
 - `claudeCode.claudeProcessWrapper`를 그 wrapper로 지정한다. wrapper는 airlock이 attach하지 않은 창의 세션은 그대로 통과시키므로 다른 창에는 영향이 없다.
 - 기존 값이 Claude CLI(예: npm으로 설치한 `claude.exe`)였으면 그 경로를 `AIRLOCK_CLI_PATH`로 옮겨 같은 CLI를 계속 쓴다 (아래 "CLI 선택").
 - 기존 값이 다른 wrapper면 바꿀지 묻는다. 바꾸지 않아도 airlock은 동작한다(로컬 툴 차단, 원격 툴 제공). 다만 모르는 새 내장 툴은 막지 못한다.

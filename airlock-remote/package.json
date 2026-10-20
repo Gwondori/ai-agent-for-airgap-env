@@ -3,7 +3,8 @@
     "displayName": "Airlock Remote",
     "description": "Remote side of Airlock for Claude Code. Runs shell commands on the remote host for the local Airlock extension.",
     "version": "0.0.4",
-    "publisher": "local",
+    "license": "MIT",
+    "publisher": "gwondori",
     "icon": "media/icon.png",
     "galleryBanner": {
         "color": "#0A1A2B",

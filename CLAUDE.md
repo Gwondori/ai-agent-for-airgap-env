@@ -331,7 +331,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 - Extension Development Host 실행: `code --extensionDevelopmentPath=<airlock 절대경로> --remote <authority>` (아래 환경변수 제거와 함께 사용)
   - CLI로 띄운 Extension Development Host는 폴더 인자(`--folder-uri`, `--remote <authority> <경로>`의 경로)를 무시한다. `--remote`만 적용되어 빈 원격 창이 열리므로, 창이 뜬 뒤 원격 폴더를 연다.
   - 이미 열린 Extension Development Host가 있으면 새 창을 열지 않고 그 창을 리로드하며, 새로 넘긴 인자(개발 경로 포함)는 무시된다. 인자를 바꾸려면 창을 닫고 다시 띄운다.
-  - 로그는 출력 패널 "Airlock for Claude Code"에 남는다. 파일은 VS Code 로그 디렉터리의 `windowN/exthost/local.airlock/` 아래에 있다.
+  - 로그는 출력 패널 "Airlock for Claude Code"에 남는다. 파일은 VS Code 로그 디렉터리의 `windowN/exthost/gwondori.airlock/` 아래에 있다.
   - TypeScript 6 이후 `@types` 자동 포함이 꺼졌으므로 `tsconfig.json`의 `types`에 `node`를 명시한다.
 - 회사 Windows 환경은 NAC로 쓰기 가능 경로가 제한된다. 로그는 `AIRLOCK_LOG_DIR`을 `%LOCALAPPDATA%\Temp\Home` 하위로 지정한다.
 - macOS에서 Xcode 업데이트 후 라이선스에 동의하지 않으면 `cargo build`가 링크 단계에서 `cc` exit 69로 실패한다. 사용자가 `sudo xcodebuild -license`로 직접 동의해야 한다.

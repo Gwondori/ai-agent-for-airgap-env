@@ -5,3 +5,5 @@ dist/
 release/
 airlock/bin/
 airlock/resources/
+airlock/LICENSE
+airlock-remote/LICENSE

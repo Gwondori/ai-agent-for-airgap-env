@@ -1,6 +1,7 @@
 {
     "name": "airlock-for-claude-code",
     "private": true,
+    "license": "MIT",
     "workspaces": [
         "airlock-common",
         "airlock",

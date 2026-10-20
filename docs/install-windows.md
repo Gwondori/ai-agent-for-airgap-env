@@ -1,25 +1,23 @@
 # Airlock for Claude Code - Windows 설치 (시제품)
 
-Windows의 VS Code에서 Remote-SSH로 폐쇄망 원격 서버를 열었을 때, Claude Code를 Windows(로컬)에서 실행하고 파일·명령 작업만 원격에서 수행하도록 설정한다.
+Windows의 VS Code에서 Remote-SSH로 폐쇄망 원격 서버를 열었을 때, Claude Code를 Windows(로컬)에서 실행하고 파일·명령 작업만 원격에서 수행하도록 한다.
 
 ## 구성 파일
 
-| 파일 | 설치 위치 | 역할 |
-|---|---|---|
-| `airlock-wrapper.exe` | Windows 로컬 폴더 | 공식 Claude Code 확장이 CLI 대신 실행하는 wrapper |
-| `airlock.vsix` | Windows 로컬 VS Code | shadow 워크스페이스 전환, 프록시 MCP 서버 |
-| `airlock-remote.vsix` | 원격 VS Code Server | 원격 명령 실행 |
-| `install-windows.ps1` | (실행만) | wrapper 배치와 `airlock.vsix` 설치, 설정 예시 출력 |
+| 파일 | 역할 |
+|---|---|
+| `airlock.vsix` | 설치할 파일은 이것 하나다. 로컬(UI) 확장이며 wrapper 실행 파일(`airlock-wrapper.exe`)과 원격용 확장(`airlock-remote.vsix`)이 들어 있다 |
+| `airlock-remote.vsix` | 예비용. airlock이 원격에 자동 설치하지 못할 때 직접 설치한다 |
 
 ## 배포 묶음 만들기 (Windows에서 직접)
 
-Windows PC에 Rust MSVC 툴체인(Visual Studio Build Tools)과 Node.js가 있으면 저장소 루트에서 바로 만든다. C 런타임을 정적으로 링크하므로 결과물 exe는 Visual C++ 재배포 패키지가 없는 PC에서도 실행된다.
+Windows PC에 Rust MSVC 툴체인(Visual Studio Build Tools)과 Node.js가 있으면 저장소 루트에서 바로 만든다. C 런타임을 정적으로 링크하므로 wrapper는 Visual C++ 재배포 패키지가 없는 PC에서도 실행된다.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1
 ```
 
-결과: `release\windows-x64\`와 `release\airlock-windows-x64.zip`. 폐쇄망 PC에는 zip만 옮기면 된다. macOS/Linux에서 크로스 빌드하려면 `scripts/package-windows.sh`를 사용한다.
+결과: `release\windows-x64\`와 `release\airlock-windows-x64.zip`. macOS/Linux에서 크로스 빌드하려면 `scripts/package-windows.sh`를 사용한다. airlock.vsix는 wrapper 때문에 플랫폼별 패키지(`win32-x64`)다.
 
 ## 전제 조건
 
@@ -29,67 +27,21 @@ powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1
 - 사용자 설정에 `remote.extensionKind`가 없다. 있으면 제거한다 (airlock이 창별로 관리한다).
 - 원본 프로젝트 확장(`justimyhxu.claude-code-local`)이 설치되어 있으면 비활성화한다. 공식 확장과 함께 켜져 있을 때의 동작은 확인하지 않았다.
 
-## 빠른 설치 (스크립트)
+## 1. airlock 설치 (로컬)
 
-zip을 푼 폴더에서 실행한다. 1·3단계(wrapper 배치, airlock 설치)를 수행하고 2단계 설정 예시를 출력한다. VS Code 사용자 설정은 수정하지 않는다.
+로컬 창(원격이 아닌 창)에서 명령 팔레트 → `Extensions: Install from VSIX...` → `airlock.vsix`.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install-windows.ps1 `
-    -BinDir "$env:LOCALAPPDATA\Temp\Home\airlock\bin" `
-    -LogDir "$env:LOCALAPPDATA\Temp\Home\airlock\logs"
-```
+설치하면 airlock이 로컬 창에서 다음을 자동으로 처리하고 알림(`Airlock: Claude Code now runs through the Airlock wrapper...`)을 띄운다. 사용자 설정을 직접 고칠 필요는 없다.
 
-- `-BinDir`/`-LogDir`를 생략하면 `%LOCALAPPDATA%\airlock\bin`, `%LOCALAPPDATA%\airlock\logs`를 사용한다. NAC 환경에서는 위처럼 `Temp\Home` 아래를 지정한다.
-- `-CliPath <claude.exe>`: 공식 확장에 번들된 CLI 대신 별도로 설치한 CLI를 쓸 때 지정한다 (아래 "CLI 선택" 참고).
-- Claude Code 세션이 실행 중이어도 교체할 수 있다. 실행 중인 이전 파일은 `airlock-wrapper.exe.old`로 남고 다음 설치 때 지워진다. 이미 실행 중인 세션은 이전 wrapper로 계속 실행된다.
-- `code` CLI가 PATH에 없으면 `airlock.vsix`는 직접 설치하라는 안내만 출력한다.
+- wrapper를 저장소의 고정 위치(`<저장소>\bin\airlock-wrapper.exe`, 기본 `%APPDATA%\Code\User\globalStorage\local.airlock\bin`)에 복사한다. airlock을 업데이트하면 새 wrapper로 바꾼다. 실행 중인 세션이 있어도 바꿀 수 있다.
+- `claudeCode.claudeProcessWrapper`를 그 wrapper로 지정한다. wrapper는 airlock이 attach하지 않은 창의 세션은 그대로 통과시키므로 다른 창에는 영향이 없다.
+- 기존 값이 Claude CLI(예: npm으로 설치한 `claude.exe`)였으면 그 경로를 `AIRLOCK_CLI_PATH`로 옮겨 같은 CLI를 계속 쓴다 (아래 "CLI 선택").
+- 기존 값이 다른 wrapper면 바꿀지 묻는다. 바꾸지 않아도 airlock은 동작한다(로컬 툴 차단, 원격 툴 제공). 다만 모르는 새 내장 툴은 막지 못한다.
+- `claudeCode.environmentVariables`에 wrapper 로그 위치 `AIRLOCK_LOG_DIR`(`<저장소>\logs`)가 없으면 추가한다.
 
-## CLI 선택
+사용자 설정은 로컬 창에서만 바꾼다. 원격 창에서 airlock을 처음 설치했다면 로컬 창을 한 번 열어 설정을 마친다 (그 전에도 airlock 창은 wrapper 없이 동작한다).
 
-wrapper가 실행할 CLI는 다음 순서로 정한다.
-
-1. 환경변수 `AIRLOCK_CLI_PATH` (`claudeCode.environmentVariables`로 지정). 파일이 없으면 경고를 남기고 다음 순위를 사용한다.
-2. 공식 확장이 넘긴 번들 CLI (`<확장 폴더>\resources\native-binary\claude.exe`)
-3. PATH의 `claude`
-
-`claudeCode.claudeProcessWrapper`로 npm 등으로 설치한 `claude.exe`를 지정해 쓰고 있었다면, wrapper를 airlock-wrapper로 바꾼 뒤 그 경로를 `AIRLOCK_CLI_PATH`로 옮긴다. 그대로 두면 공식 확장에 번들된 CLI 버전으로 바뀐다.
-
-## 1. wrapper 배치
-
-1. 폴더를 만들고 `airlock-wrapper.exe`를 복사한다. NAC 환경에서는 쓰기가 허용된 `%LOCALAPPDATA%\Temp\Home` 아래를 사용한다.
-   ```
-   %LOCALAPPDATA%\Temp\Home\airlock\bin\airlock-wrapper.exe
-   ```
-2. PowerShell에서 실행이 차단되지 않는지 확인한다. PATH에 `claude`가 없으면 종료 코드 127이 정상이다.
-   ```powershell
-   $env:AIRLOCK_LOG_DIR = "$env:LOCALAPPDATA\Temp\Home\airlock\logs"
-   & "$env:LOCALAPPDATA\Temp\Home\airlock\bin\airlock-wrapper.exe" --version; $LASTEXITCODE
-   Get-Content "$env:AIRLOCK_LOG_DIR\wrapper.log" -Tail 5
-   ```
-   로그에 `==== invocation kind=Subcommand ====`가 남으면 실행 가능한 상태다.
-
-## 2. VS Code 사용자 설정
-
-명령 팔레트 → `Preferences: Open User Settings (JSON)`에 추가한다. `<사용자>`는 Windows 사용자 폴더 이름으로 바꾼다. JSON에서는 `\`를 `\\`로 쓴다.
-
-```json
-{
-    "claudeCode.claudeProcessWrapper": "C:\\Users\\<사용자>\\AppData\\Local\\Temp\\Home\\airlock\\bin\\airlock-wrapper.exe",
-    "claudeCode.environmentVariables": [
-        { "name": "AIRLOCK_LOG_DIR", "value": "C:\\Users\\<사용자>\\AppData\\Local\\Temp\\Home\\airlock\\logs" }
-    ]
-}
-```
-
-별도 설치한 CLI를 쓰려면 `environmentVariables`에 `{ "name": "AIRLOCK_CLI_PATH", "value": "<claude.exe 절대경로>" }`를 추가한다.
-
-설정 후 **로컬 폴더 창**에서 Claude 패널이 평소처럼 동작하는지 먼저 확인한다. wrapper는 airlock과 무관한 세션을 그대로 통과시킨다.
-
-## 3. airlock 설치 (로컬)
-
-로컬 창에서 명령 팔레트 → `Extensions: Install from VSIX...` → `airlock.vsix`.
-
-NAC 때문에 `%APPDATA%\Code\User\globalStorage`에 쓸 수 없으면 사용자 설정에 저장소 위치를 추가한다.
+NAC 때문에 `%APPDATA%\Code\User\globalStorage`에 쓸 수 없으면 사용자 설정에 저장소 위치를 지정한다.
 
 ```json
 {
@@ -97,16 +49,32 @@ NAC 때문에 `%APPDATA%\Code\User\globalStorage`에 쓸 수 없으면 사용자
 }
 ```
 
-## 4. airlock-remote 설치 (원격)
+## CLI 선택
 
-1. Remote-SSH로 원격 폴더를 연다.
-2. 그 창에서 명령 팔레트 → `Extensions: Install from VSIX...` → `airlock-remote.vsix`. 로컬 파일을 원격 서버로 올려 설치하므로 폐쇄망이어도 된다.
+wrapper가 실행할 CLI는 다음 순서로 정한다.
+
+1. 환경변수 `AIRLOCK_CLI_PATH` (`claudeCode.environmentVariables`). 파일이 없으면 경고를 남기고 다음 순위를 사용한다.
+2. 공식 확장이 넘긴 번들 CLI (`<확장 폴더>\resources\native-binary\claude.exe`)
+3. PATH의 `claude`
+
+공식 확장에 든 CLI 대신 별도로 설치한 CLI를 쓰려면 `{ "name": "AIRLOCK_CLI_PATH", "value": "<claude.exe 절대경로>" }`를 추가한다. 설치 전에 `claudeProcessWrapper`로 CLI를 지정해 쓰고 있었다면 airlock이 자동으로 옮긴다.
+
+## 2. airlock-remote (원격, 자동 설치)
+
+airlock 창(attach한 창)이 열리면 airlock이 원격에 airlock-remote가 있는지 확인하고, 없거나 airlock에 든 것보다 오래되었으면 자동으로 설치한다. 로컬 파일을 원격으로 올려 설치하므로 원격이 폐쇄망이어도 된다.
+
+- VS Code의 `Completed installing extension.` 알림이 뜨면 완료다. 이미 실행 중인 이전 버전을 바꾼 경우에는 알림의 `Reload`로 창을 다시 연다.
+- VS Code는 확장 설치를 차례로 처리한다. 다른 확장 자동 업데이트가 끝나지 않으면 airlock-remote 설치가 그 뒤에서 기다린다 (폐쇄망 원격에서 관측). 이때 airlock은 "taking long" 경고를 띄운다. 설치는 늦게라도 끝나므로 기다리거나 나중에 창을 다시 연다.
+- 확장 보기의 `SSH: <호스트> - 설치됨`에 `Airlock Remote`가 보이면 설치된 것이다.
+
+자동 설치가 되지 않으면 직접 설치한다.
+
+1. 원격 창에서 명령 팔레트 → `Extensions: Install from VSIX...` → `airlock-remote.vsix`.
    - 원격 창의 파일 대화상자는 원격 파일시스템을 보여준다. 입력 상자 오른쪽의 `Show Local` 버튼을 눌러 로컬 파일을 고른다.
    - 또는 Windows 탐색기에서 `airlock-remote.vsix`를 확장 보기로 끌어다 놓는다.
-   - attach 후에 설치해도 된다. 설치 후 `Developer: Reload Window`를 실행한다.
-3. 확장 보기의 `SSH: <호스트> - 설치됨`에 `Airlock Remote`가 보이면 완료다.
+2. 설치 후 `Developer: Reload Window`를 실행한다.
 
-## 5. 연결 (attach)
+## 3. 연결 (attach)
 
 1. 원격 폴더 창을 다시 연다 (`Developer: Reload Window`도 가능).
 2. 알림 `Airlock: Run Claude Code locally for this remote folder?`에서 `Attach`를 누른다.
@@ -142,7 +110,7 @@ NAC 때문에 `%APPDATA%\Code\User\globalStorage`에 쓸 수 없으면 사용자
 원래대로 되돌리기:
 
 - 현재 창만: 명령 팔레트 → `Airlock: Detach Shadow Folder`
-- 전체: 사용자 설정에서 `claudeCode.claudeProcessWrapper`를 제거한다.
+- 전체: airlock 확장을 제거한 뒤 사용자 설정에서 `claudeCode.claudeProcessWrapper`를 제거한다. airlock이 설치되어 있으면 로컬 창이 열릴 때 다시 지정한다. 원래 CLI를 쓰려면 `AIRLOCK_CLI_PATH` 값을 `claudeProcessWrapper`로 되돌린다.
 
 로그 위치:
 

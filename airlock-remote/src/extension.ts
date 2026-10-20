@@ -1,9 +1,9 @@
 /**
- * Airlock Remote 확장 진입점. 원격 확장 호스트에서 실행되며 airlock 의 명령 실행 요청과 ripgrep 실행 요청을 처리한다.
+ * Airlock Remote 확장 진입점. 원격 확장 호스트에서 실행되며 airlock 의 상태 확인, 명령 실행, ripgrep 실행 요청을 처리한다.
  */
 
-import { EXEC_COMMAND, failedExecResult, RIPGREP_COMMAND } from 'airlock-common/exec';
-import type { ExecResult } from 'airlock-common/exec';
+import { EXEC_COMMAND, EXEC_PROTOCOL_VERSION, failedExecResult, PING_COMMAND, RIPGREP_COMMAND } from 'airlock-common/exec';
+import type { ExecResult, RemotePing } from 'airlock-common/exec';
 import { initLogger, logger } from 'airlock-common/logger';
 import * as vscode from 'vscode';
 
@@ -17,7 +17,9 @@ export function activate(context: vscode.ExtensionContext): void {
     initLogger(context);
     const rgPath = findRipgrep(vscode.env.appRoot);
     logger().info(`airlock-remote active platform=${process.platform} shell=${process.env.SHELL ?? '<unset>'} rg=${rgPath ?? '<not found>'}`);
+    const ping: RemotePing = { version: context.extension.packageJSON.version, protocolVersion: EXEC_PROTOCOL_VERSION };
     context.subscriptions.push(
+        vscode.commands.registerCommand(PING_COMMAND, () => ping),
         vscode.commands.registerCommand(EXEC_COMMAND, (raw: unknown) => exec(raw)),
         vscode.commands.registerCommand(RIPGREP_COMMAND, (raw: unknown) => ripgrep(rgPath, raw)),
     );

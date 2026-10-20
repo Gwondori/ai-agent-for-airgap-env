@@ -2,7 +2,7 @@
     "name": "airlock-remote",
     "displayName": "Airlock Remote",
     "description": "Remote side of Airlock for Claude Code. Runs shell commands on the remote host for the local Airlock extension.",
-    "version": "0.0.2",
+    "version": "0.0.3",
     "publisher": "local",
     "private": true,
     "engines": {
@@ -24,6 +24,11 @@
                 "command": "airlock-remote.ripgrep",
                 "title": "Run Remote Ripgrep (internal)",
                 "category": "Airlock"
+            },
+            {
+                "command": "airlock-remote.ping",
+                "title": "Airlock Remote Status (internal)",
+                "category": "Airlock"
             }
         ],
         "menus": {
@@ -34,6 +39,10 @@
                 },
                 {
                     "command": "airlock-remote.ripgrep",
+                    "when": "false"
+                },
+                {
+                    "command": "airlock-remote.ping",
                     "when": "false"
                 }
             ]

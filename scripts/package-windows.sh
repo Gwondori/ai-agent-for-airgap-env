@@ -1,5 +1,6 @@
 #!/bin/sh
-# Windows x64 배포 묶음을 만든다: airlock-wrapper.exe(크로스 빌드), airlock.vsix, airlock-remote.vsix, 설치 스크립트와 안내.
+# Windows x64 배포 묶음을 크로스 빌드로 만든다: airlock.vsix(airlock-wrapper.exe 와 airlock-remote.vsix 포함), 설치 안내.
+# airlock-remote.vsix 도 따로 넣는다. airlock 이 원격에 자동 설치하지 못할 때 직접 설치하는 용도다.
 #
 # 사용법: scripts/package-windows.sh
 # 결과: release/windows-x64/ 와 release/airlock-windows-x64.zip
@@ -13,13 +14,12 @@ ZIP="$ROOT/release/airlock-windows-x64.zip"
 
 cargo test --manifest-path "$ROOT/airlock-wrapper/Cargo.toml"
 cargo build --release --target "$TARGET" --manifest-path "$ROOT/airlock-wrapper/Cargo.toml"
-(cd "$ROOT" && npm run typecheck && npm test && npm run package -w airlock && npm run package -w airlock-remote)
+(cd "$ROOT" && npm run typecheck && npm test)
+node "$ROOT/scripts/bundle-airlock.mjs" --wrapper "$ROOT/airlock-wrapper/target/$TARGET/release/airlock-wrapper.exe" --target win32-x64
 
 rm -rf "$OUT" "$ZIP"
 mkdir -p "$OUT"
-cp "$ROOT/airlock-wrapper/target/$TARGET/release/airlock-wrapper.exe" "$OUT/"
 cp "$ROOT/airlock/airlock.vsix" "$ROOT/airlock-remote/airlock-remote.vsix" "$OUT/"
-cp "$ROOT/scripts/install-windows.ps1" "$OUT/"
 cp "$ROOT/docs/install-windows.md" "$OUT/INSTALL.md"
 (cd "$ROOT/release" && zip -qr "$ZIP" windows-x64)
 echo "packaged: $OUT"

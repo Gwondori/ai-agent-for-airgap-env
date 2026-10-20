@@ -24,6 +24,17 @@ export interface ExecRequest {
     maxOutputBytes: number;
 }
 
+/** airlock-remote 가 등록하는 상태 확인 명령 ID. airlock 이 설치 여부와 버전을 확인해 자동 설치·업데이트한다. */
+export const PING_COMMAND = 'airlock-remote.ping';
+
+/** 상태 확인 응답. */
+export interface RemotePing {
+    /** airlock-remote 확장 버전. */
+    version: string;
+    /** 이 계약 버전. */
+    protocolVersion: number;
+}
+
 /** airlock-remote 가 등록하는 ripgrep 실행 명령 ID. Glob, Grep 툴이 사용한다. */
 export const RIPGREP_COMMAND = 'airlock-remote.ripgrep';
 

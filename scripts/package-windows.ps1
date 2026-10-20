@@ -1,4 +1,5 @@
-# Windows 에서 직접 배포 묶음을 만든다: airlock-wrapper.exe(MSVC 빌드), airlock.vsix, airlock-remote.vsix, 설치 안내.
+# Windows 에서 직접 배포 묶음을 만든다: airlock.vsix(airlock-wrapper.exe 와 airlock-remote.vsix 포함), 설치 안내.
+# airlock-remote.vsix 도 따로 넣는다. airlock 이 원격에 자동 설치하지 못할 때 직접 설치하는 용도다.
 #
 # 사용법 (저장소 루트에서): powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1
 # 결과: release\windows-<arch>\ 와 release\airlock-windows-<arch>.zip
@@ -37,8 +38,8 @@ try {
         Invoke-Step 'npm typecheck' { npm run typecheck }
         Invoke-Step 'npm test' { npm test }
     }
-    Invoke-Step 'package airlock' { npm run package -w airlock }
-    Invoke-Step 'package airlock-remote' { npm run package -w airlock-remote }
+    $wrapper = Join-Path $Root 'airlock-wrapper\target\release\airlock-wrapper.exe'
+    Invoke-Step 'bundle airlock' { node (Join-Path $Root 'scripts\bundle-airlock.mjs') --wrapper $wrapper --target "win32-$Arch" }
 
     if (Test-Path $Out) {
         Remove-Item -Recurse -Force $Out
@@ -47,9 +48,7 @@ try {
         Remove-Item -Force $Zip
     }
     New-Item -ItemType Directory -Force $Out | Out-Null
-    Copy-Item (Join-Path $Root 'airlock-wrapper\target\release\airlock-wrapper.exe') $Out
     Copy-Item (Join-Path $Root 'airlock\airlock.vsix'), (Join-Path $Root 'airlock-remote\airlock-remote.vsix') $Out
-    Copy-Item (Join-Path $Root 'scripts\install-windows.ps1') $Out
     Copy-Item (Join-Path $Root 'docs\install-windows.md') (Join-Path $Out 'INSTALL.md')
     Compress-Archive -Path $Out -DestinationPath $Zip
 

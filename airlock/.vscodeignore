@@ -2,3 +2,4 @@ src/**
 tsconfig.json
 **/*.map
 *.vsix
+!resources/airlock-remote.vsix

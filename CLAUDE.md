@@ -45,7 +45,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 | `airlock/` | 로컬(UI) 확장. wrapper 설정 관리, 프록시 MCP 서버, shadow 디렉터리 관리 | TypeScript (시제품) |
 | `airlock-remote/` | 원격(workspace) 확장. 원격 명령 실행 | TypeScript (시제품) |
 | `airlock-common/` | 두 확장이 공유하는 코드(로거, exec 계약). TS 소스로 참조되어 각 확장에 번들된다 | TypeScript |
-| `scripts/` | 확장 빌드(`build-extension.mjs`), airlock-remote 원격 설치(`deploy-remote.sh`), Windows 배포 묶음(`package-windows.ps1` Windows 직접 빌드 / `package-windows.sh` 크로스 빌드), Windows 설치(`install-windows.ps1`) | Node / sh / PowerShell |
+| `scripts/` | 확장 빌드(`build-extension.mjs`), airlock-remote 원격 설치(`deploy-remote.sh`), airlock.vsix 통합 패키징(`bundle-airlock.mjs`: wrapper 실행 파일과 airlock-remote.vsix를 넣음), Windows 배포 묶음(`package-windows.ps1` Windows 직접 빌드 / `package-windows.sh` 크로스 빌드) | Node / sh / PowerShell |
 | `docs/` | 설치 안내(`install-windows.md`) | Markdown |
 
 - TS 패키지는 루트 npm workspaces(`package.json`)로 묶는다. 개발 도구(TypeScript, esbuild, vitest, vsce, 타입)는 루트에만 두고 각 패키지는 런타임 의존성만 가진다. `tsconfig`는 루트 `tsconfig.base.json`을 확장한다.
@@ -202,6 +202,12 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - `Write`(기존 파일)와 `Edit`는 내장 툴처럼 `Read`로 읽은 뒤 수정 시각이 바뀌지 않았을 때만 기록한다. 기록은 프록시 서버(창) 단위로 공유된다.
   - `Edit`는 문자열을 그대로 비교한다(정규식·`$` 치환 없음). 파일이 CRLF이고 `old_string`이 LF면 CRLF로 바꿔 다시 찾는다. BOM은 보존한다.
   - airlock-remote를 호출하지 못하면 설치 방법(`Install from VSIX...` → `Show Local`, `Reload Window`)을 툴 오류에 담는다.
+- `src/setup/`: 설치·초기 설정 도메인. `model` → `service`(순수 함수: wrapper 설정 판단, 환경변수 병합, 버전 비교) → `adapter`(wrapper 배치, 사용자 설정 읽기·쓰기, 원격 확인·VSIX 설치) → `controller`.
+  - airlock.vsix에 `bin/airlock-wrapper(.exe)`와 `resources/airlock-remote.vsix`·`airlock-remote.json`(버전)이 들어 있다 (`scripts/bundle-airlock.mjs`, 플랫폼별 패키지).
+  - 로컬 창: wrapper를 `<저장소>/bin/`에 복사(내용이 같으면 건너뜀, 실행 중이면 `.old`로 옮긴 뒤 교체)하고 `claudeCode.claudeProcessWrapper`를 그 경로로 지정한다. 기존 값이 `claude(.exe)`면 `AIRLOCK_CLI_PATH`로 옮기고, 다른 airlock wrapper면 바꾸고, 그 외 wrapper면 묻는다. `AIRLOCK_LOG_DIR`가 없으면 `<저장소>/logs`를 추가한다. 사용자 설정은 로컬 창에서만 쓴다(원격 창에서 machine 범위 설정을 쓰면 원격 설정으로 갈 수 있고 wrapper가 가려진다). 확인: 테스트 인스턴스에서 기존 수동 wrapper 경로를 고정 경로로 바꾸고 기존 환경변수는 유지했다.
+  - airlock 창: `airlock-remote.ping`으로 버전을 확인해(원격 확장 호스트가 늦게 뜨는 경우를 위해 3번) 없거나 오래되었으면 `workbench.extensions.command.installFromVSIX`(`Install from VSIX...`와 같은 명령)로 원격에 설치한다. 확인: 설치 0.5초, 새 설치는 다시 로드 없이 활성화.
+  - `workbench.extensions.installExtension`에 VSIX URI를 넘기면 원격 창에서 응답이 없었다. 쓰지 않는다.
+  - VS Code는 확장 설치를 차례로 처리한다. 폐쇄망 원격에서 다른 확장 자동 업데이트가 끝나지 않으면 설치가 그 뒤에서 기다리고 늦게 끝난다(관측). 120초가 지나면 기다리라고 안내한다. `extensions.autoUpdate`의 올바른 값은 `true`/`false`/`onlyEnabledExtensions`/`onlySelectedExtensions`이며 `"off"`는 무시된다.
 - `src/hook/`: CLI 훅 도메인. `model` → `service`(순수 함수: 훅 설정, 링크 추출, 미리보기 판단) → `controller`(`HookHandler`: 편집 미리보기, 링크 대리 파일 미리 만들기).
   - 훅은 shadow `.claude/settings.json`에 `permissions.deny`와 함께 기록한다. 프록시 서버의 `/hook/*` 경로로 받는다. 훅 토큰(`ServerEndpoint.hookToken`)은 MCP 토큰과 별도이며 훅 경로만 호출할 수 있어 shadow 설정에 그대로 둔다. 훅 주소에 포트가 들어가므로 서버가 다른 포트로 시작하면 설정을 다시 기록한다.
   - airlock은 빈 JSON으로 바로 응답한다. 결정을 담지 않으므로 권한 확인 흐름은 바뀌지 않는다.
@@ -230,13 +236,13 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - 메타데이터 `shadowPath`가 8.3 짧은 이름(`WINS_G~1`)이고 cwd가 긴 이름이어도 canonicalize로 일치
   - wrapper 강제 종료 시 Job Object로 `claude.exe`(와 `conhost.exe`)가 함께 종료됨. `windowsHide` 실행에서 wrapper는 숨겨진 콘솔을 받으므로 자식은 그 콘솔을 물려받는다
   - `auth status --json` 서브커맨드 통과(stdout·종료 코드), `AIRLOCK_CLI_PATH` 지정 시 해당 CLI 실행
-  - 실행 중인 wrapper exe는 이름 변경이 가능하다. `install-windows.ps1`은 기존 파일을 `.old`로 옮긴 뒤 교체한다 (세션 실행 중 교체 확인)
+  - 실행 중인 wrapper exe는 이름 변경이 가능하다. airlock은 배치할 때 기존 파일을 `.old`로 옮긴 뒤 교체한다 (세션 실행 중 교체 확인)
   - 실사용 확인 (VS Code 1.142.0, 공식 확장 v2.1.301, Remote-SSH 0.128.0, Windows 11 → Ubuntu 14.04 커널 4.4): 자동 attach → 워크스페이스 전환 → 공식 확장 UI 실행 → MCP 서버 기동 → 실제 대화에서 `mcp__airlock__Bash`로 `pwd`/`uname -a`/`ls` 실행(원격 실행 70ms). wrapper는 `--add-dir=\home\...`를 제거했고, `AIRLOCK_CLI_PATH`의 npm CLI로 실행했다
   - 원격 창의 `Install from VSIX...` 대화상자는 원격 파일시스템을 보여준다. `Show Local` 버튼으로 로컬 vsix를 고른다. airlock-remote가 없으면 Bash 툴이 `command 'airlock-remote.exec' not found` 오류를 반환한다
   - 격리 테스트: `code --user-data-dir <dir> --extensions-dir <dir>`로 별도 인스턴스를 띄우면 개발 중인 세션의 `claudeProcessWrapper`와 무관하게 시험할 수 있다. Claude Code 세션 셸에서 띄울 때는 `CLAUDE*`, `MCP_*`와 함께 `VSCODE_*`, `ELECTRON_RUN_AS_NODE`도 제거한다 (남아 있으면 `code`가 Node로 실행된다). `CLAUDE_CONFIG_DIR`은 남겨 로그인을 공유한다
-- 배포 묶음: Windows에서 `scripts/package-windows.ps1`, macOS/Linux에서 `scripts/package-windows.sh` → `release/windows-x64/`(wrapper exe, `airlock.vsix`, `airlock-remote.vsix`, `install-windows.ps1`, `INSTALL.md`)와 zip. 두 확장의 최소 VS Code 버전은 공식 확장과 같은 1.94다.
-- `airlock` 확장 시제품: 로거, `Airlock: Attach Shadow Folder` / `Airlock: Detach Shadow Folder` 명령, 자동 attach, 프록시 MCP 서버(`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`), 자가 점검, 창이 열릴 때 세션 파일 갱신. 단위 테스트 82개 통과. 원격 단일 폴더 창에서 attach(세션 파일 생성 후 워크스페이스 열기) → 공식 확장이 로컬에서 shadow cwd로 실행되고, detach → 단일 폴더 창과 원격 실행으로 돌아옴을 확인했다. 이미 attach된 창에서 attach하면 세션 파일만 다시 기록한다. shadow `CLAUDE.md` 안내가 실제 대화에 반영됨을 확인했다.
-- `airlock-remote` 시제품: `airlock-remote.exec` 명령(요청 검증, `$SHELL -c` 실행, 출력 크기 제한, 시간 제한 시 프로세스 그룹 종료), `airlock-remote.ripgrep` 명령(번들 rg를 셸 없이 실행). 단위 테스트 10개 통과. CM3588 VS Code Server에 VSIX로 설치해 동작을 확인했다.
+- 배포 묶음: Windows에서 `scripts/package-windows.ps1`, macOS/Linux에서 `scripts/package-windows.sh` → `release/windows-x64/`(`airlock.vsix`(wrapper와 airlock-remote 포함), 예비용 `airlock-remote.vsix`, `INSTALL.md`)와 zip. 두 확장의 최소 VS Code 버전은 공식 확장과 같은 1.94다.
+- `airlock` 확장 시제품: 로거, `Airlock: Attach Shadow Folder` / `Airlock: Detach Shadow Folder` 명령, 자동 attach, 프록시 MCP 서버(`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`), 자가 점검, 창이 열릴 때 세션 파일 갱신. 단위 테스트 89개 통과. 원격 단일 폴더 창에서 attach(세션 파일 생성 후 워크스페이스 열기) → 공식 확장이 로컬에서 shadow cwd로 실행되고, detach → 단일 폴더 창과 원격 실행으로 돌아옴을 확인했다. 이미 attach된 창에서 attach하면 세션 파일만 다시 기록한다. shadow `CLAUDE.md` 안내가 실제 대화에 반영됨을 확인했다.
+- `airlock-remote` 시제품: `airlock-remote.exec` 명령(요청 검증, `$SHELL -c` 실행, 출력 크기 제한, 시간 제한 시 프로세스 그룹 종료), `airlock-remote.ripgrep` 명령(번들 rg를 셸 없이 실행), `airlock-remote.ping` 명령(버전 확인). 단위 테스트 10개 통과. CM3588 VS Code Server에 VSIX로 설치해 동작을 확인했다.
 
 ## 업데이트 위험 요소
 
@@ -285,7 +291,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
      - 관측: 20GB 저장소(파일 약 11만 개)에서 Glob 0.6초, Grep은 OS 캐시가 빈 첫 실행 46초, 이후 0.3초. rg 시간 제한은 120초.
    - 자동 attach: 완료 ("자동 attach 검증" 참고). 남은 것: "Always/Never for This Folder" 실제 UI 확인(판단 로직은 단위 테스트로 확인), 폴더별 선택 초기화 명령, 알림 문구 다국어 지원
    - 검토: airlock 활성화 시점을 앞당겨(`*` 등) 복원된 대화의 MCP 대기 시간(약 6초) 줄이기
-5. wrapper 설정 관리(`claudeProcessWrapper` 자동 지정), SSH 직결 모드
+5. wrapper 설정 관리: 완료 (airlock.vsix 통합, 로컬 자동 설정, 원격 자동 설치. "airlock 확장 구조"의 `src/setup/` 참고). 남은 것: SSH 직결 모드
 6. 남은 검증: 폐쇄망 원격에 workspace 확장 설치 가능 여부(`remote.downloadExtensionsLocally` 또는 원격 컨텍스트 VSIX 설치), 채팅 내 파일 링크/diff 열기 동작, 툴 이름 표시 차이(`mcp__...` vs `Read`)
 
 ## 개발 시 주의
@@ -306,7 +312,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - 대상 파일에 직접 덮어쓰지 않고 같은 디렉터리의 임시 파일에 복사한 뒤 `mv`로 교체한다. 새 세션이나 `auth status` 호출이 복사 도중의 불완전한 파일을 실행하는 것을 막는다.
   - `-p`로 실행 권한과 수정 시각을 유지한다.
   - 이미 실행 중인 세션에는 반영되지 않는다. 교체 후 새 채팅을 열어 세션이 정상 시작되는지, `wrapper.log`에 새 기록이 남는지 확인한다.
-  - Windows는 세션 동안 wrapper 프로세스가 유지되어 exe를 덮어쓸 수 없다. 이름 변경은 가능하므로 `scripts/install-windows.ps1 -SkipExtension -BinDir <배포 디렉터리>`로 교체한다 (확인 완료).
+  - Windows는 세션 동안 wrapper 프로세스가 유지되어 exe를 덮어쓸 수 없다. 이름 변경은 가능하므로 airlock이 배치할 때 기존 파일을 `.old`로 옮긴다. 새 `airlock.vsix`를 설치하고 로컬 창을 열면 교체된다 (확인 완료).
 - 테스트 설정 (VS Code 사용자 `settings.json`). JSON에서는 `~`가 확장되지 않으므로 절대경로를 쓴다. `remote.extensionKind`는 airlock이 창별 워크스페이스 설정으로 관리하므로 사용자 설정에 넣지 않는다. 사용자 설정에 넣으면 airlock이 처리하지 않은 모든 원격 창에서 공식 확장이 "no folder" 오류로 시작되지 않는다.
   ```json
   {

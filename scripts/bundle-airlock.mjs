@@ -1,0 +1,44 @@
+// airlock.vsix 하나에 airlock-wrapper 실행 파일과 airlock-remote.vsix 를 함께 넣어 패키징한다. 저장소 루트에서 실행한다.
+//
+// 사용법: node scripts/bundle-airlock.mjs [--wrapper <wrapper 실행 파일>] [--target <vsce target, 예: win32-x64>]
+// - 기본 wrapper 는 현재 OS 용 cargo 빌드 결과(airlock-wrapper/target/release)이고, 기본 target 은 현재 OS·아키텍처다.
+// - wrapper 가 OS 별 실행 파일이므로 airlock.vsix 는 플랫폼별 패키지가 된다.
+import { execSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const AIRLOCK = join(ROOT, 'airlock');
+const REMOTE = join(ROOT, 'airlock-remote');
+const WINDOWS = 'win32';
+
+function option(name, fallback) {
+    const index = process.argv.indexOf(`--${name}`);
+    return index >= 0 && process.argv[index + 1] ? process.argv[index + 1] : fallback;
+}
+
+function run(command, cwd) {
+    execSync(command, { cwd, stdio: 'inherit' });
+}
+
+const target = option('target', `${process.platform}-${process.arch}`);
+const targetPlatform = target.split('-')[0];
+const wrapperName = targetPlatform === WINDOWS ? 'airlock-wrapper.exe' : 'airlock-wrapper';
+const wrapper = resolve(option('wrapper', join(ROOT, 'airlock-wrapper', 'target', 'release', process.platform === WINDOWS ? 'airlock-wrapper.exe' : 'airlock-wrapper')));
+
+run('npm run package -w airlock-remote', ROOT);
+
+// 패키지에 넣을 파일은 매번 새로 만든다. 이전 target 의 wrapper 가 섞이지 않게 한다.
+for (const dir of ['bin', 'resources']) {
+    rmSync(join(AIRLOCK, dir), { recursive: true, force: true });
+    mkdirSync(join(AIRLOCK, dir), { recursive: true });
+}
+copyFileSync(wrapper, join(AIRLOCK, 'bin', wrapperName));
+copyFileSync(join(REMOTE, 'airlock-remote.vsix'), join(AIRLOCK, 'resources', 'airlock-remote.vsix'));
+const remoteVersion = JSON.parse(readFileSync(join(REMOTE, 'package.json'), 'utf8')).version;
+writeFileSync(join(AIRLOCK, 'resources', 'airlock-remote.json'), `${JSON.stringify({ version: remoteVersion }, null, 4)}\n`);
+
+run('npm run build', AIRLOCK);
+run(`npx vsce package --no-dependencies --skip-license --allow-missing-repository --target ${target} --out airlock.vsix`, AIRLOCK);
+process.stdout.write(`bundled airlock.vsix target=${target} wrapper=${wrapper} airlock-remote=${remoteVersion}\n`);

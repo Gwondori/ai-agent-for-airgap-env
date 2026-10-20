@@ -12,6 +12,7 @@ import type { RemoteContext } from './mcp/model';
 import { buildMcpConfig } from './mcp/service';
 import { runSelfCheck, watchWrapperSetting } from './selfcheck/controller';
 import type { SelfCheckTarget } from './selfcheck/controller';
+import { ensureLocalSetup, ensureRemoteExtension } from './setup/controller';
 import * as adapter from './shadow/adapter';
 import { attach, autoAttach, CLAUDE_EXTENSION_ID, detach, ensureEndpoint, isAirlockWorkspace, mcpConfigUriFor, refreshSessionFiles, saveEndpoint, sessionMarkerUriFor, shadowUriFor, writeProjectSettings } from './shadow/controller';
 import { findRemoteRoot, planShadow } from './shadow/service';
@@ -35,11 +36,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         vscode.workspace.onDidChangeWorkspaceFolders(() => logWorkspace()),
         vscode.extensions.onDidChange(() => logClaudeKind()),
     );
+    // 로컬 창에서 wrapper 배치와 공식 확장 설정을 맞춘다. 알림 응답을 기다리는 동안 활성화가 끝나지 않도록 기다리지 않는다.
+    ensureLocalSetup(context).catch((err) => logger().error(`setup failed: ${err}`));
     if (isAirlockWorkspace(context)) {
         context.subscriptions.push(watchWrapperSetting());
         await serveProxy(context);
+        // 원격 설치와 점검은 CLI 실행·파일 전송이 있으므로 활성화를 늦추지 않도록 기다리지 않는다.
+        ensureRemoteExtension(context).catch((err) => logger().error(`remote setup failed: ${err}`));
         if (selfCheckTarget) {
-            // 점검은 CLI 를 두 번 실행하므로 활성화를 늦추지 않도록 기다리지 않는다.
             runSelfCheck(context, selfCheckTarget, false).catch((err) => logger().error(`self-check failed: ${err}`));
         }
         return;

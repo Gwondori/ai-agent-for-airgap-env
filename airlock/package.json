@@ -2,7 +2,7 @@
     "name": "airlock",
     "displayName": "Airlock for Claude Code",
     "description": "Runs the official Claude Code extension locally while working on an air-gapped remote.",
-    "version": "0.0.8",
+    "version": "0.0.11",
     "publisher": "local",
     "private": true,
     "engines": {
@@ -88,7 +88,7 @@
         "watch": "node ../scripts/build-extension.mjs --watch",
         "typecheck": "tsc --noEmit -p .",
         "test": "vitest run",
-        "package": "npm run build && vsce package --no-dependencies --skip-license --allow-missing-repository --out airlock.vsix"
+        "package": "node ../scripts/bundle-airlock.mjs"
     },
     "dependencies": {
         "@modelcontextprotocol/sdk": "^1.32.1",

@@ -393,6 +393,8 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 - 테스트 인스턴스에 설치할 vsix도 `scripts/package-windows.ps1`로 만든 `release/` 것을 쓴다. 따로 만들면 release가 오래된 채로 남는다.
 - Windows 직접 빌드: 저장소 루트 `.cargo/config.toml`이 MSVC 타깃에 `+crt-static`을 지정한다. cargo는 실행 위치에서 상위로 설정을 찾으므로 저장소 안에서 실행해야 적용된다. 배포 묶음은 `scripts/package-windows.ps1`.
 - Windows 11에는 `wmic`이 없다. 프로세스 확인은 PowerShell `Get-CimInstance Win32_Process`를 사용한다.
+- 로컬 OS 별 배포 묶음(전체): `scripts/package-all.sh` (macOS arm64에서 실행). darwin-arm64(기본 빌드), linux-x64(`cargo zigbuild`, musl 정적 링크), win32-x64(mingw 교차 빌드, Windows 기본 DLL만 의존)를 `release/<target>/`와 `release/airlock-<target>.zip`으로 만든다. 마지막에 win32-x64를 묶으므로 실행 뒤 `airlock/airlock.vsix`는 Windows용이다. 로컬에 설치할 때는 `release/<target>/airlock.vsix`를 쓴다.
+  - 전제: `rustup target add x86_64-pc-windows-gnu x86_64-unknown-linux-musl`, mingw-w64, zig, `cargo install cargo-zigbuild --locked` (macOS 27에서는 Homebrew가 OS 버전을 몰라 `brew install cargo-zigbuild`가 실패했다). 원격(airlock-remote)은 TS뿐이라 플랫폼과 무관하다.
 - Windows 크로스 빌드 배포 묶음: `scripts/package-windows.sh`. 전제는 `rustup target add x86_64-pc-windows-gnu`와 mingw-w64(`x86_64-w64-mingw32-gcc`, Homebrew `mingw-w64`). 결과물 `release/`는 git에 올리지 않는다.
 - airlock-remote 원격 설치: `scripts/deploy-remote.sh <ssh 호스트>` (빌드 → VSIX 패키징 → 원격 VS Code Server CLI로 설치). 이미 열린 원격 창은 다시 로드해야 반영된다.
   - EDH의 원격 개발 경로(`--extensionDevelopmentPath=vscode-remote://<authority>/...`)는 지정한 authority에만 적용되어 다른 SSH 별칭으로 연 창에는 올라가지 않는다. 원격 VS Code Server에 설치하면 별칭과 무관하게 올라가므로 설치 방식을 쓴다.

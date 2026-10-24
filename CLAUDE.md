@@ -249,7 +249,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 
 ## Codex 지원 (진행 중, `codex` 브랜치)
 
-공식 Codex 확장(`openai.chatgpt`)도 같은 창에서 로컬로 실행한다. 탐침·실험 기록 전체는 [airlock-for-codex](https://git.gwondori.org/Public/airlock-for-codex) 저장소의 `CLAUDE.md`에 있다. 2026-10-24 결정: 별도 확장을 만들지 않고 이 저장소의 airlock·airlock-remote 하나로 Claude와 Codex를 함께 지원한다.
+공식 Codex 확장(`openai.chatgpt`)도 같은 창에서 로컬로 실행한다. 탐침·실험 기록은 [docs/codex-probe-notes.md](docs/codex-probe-notes.md)에 있다(airlock-for-codex 저장소에서 옮겼고, 그 저장소는 2026-10-24 폐기했다). 2026-10-24 결정: 별도 확장을 만들지 않고 이 저장소의 airlock·airlock-remote 하나로 Claude와 Codex를 함께 지원한다.
 
 - 연결 지점: `chatgpt.cliExecutable`(application 범위라 원격 창에서도 로컬 사용자 설정이 적용됨). 공식 확장은 `-c features.code_mode_host=true app-server --analytics-default-enabled`로 CLI를 실행하고 stdio JSON-RPC(app-server v2)로 통신한다. 세션 작업 폴더는 프로세스 cwd가 아니라 요청(`thread/start.cwd` 등)으로 온다.
 - 원격 실행: Codex CLI의 `exec-server`(실험 기능). 원격에서 `codex exec-server --listen ws://127.0.0.1:0 --ws-auth capability-token ...`을 실행하고, 로컬 app-server에 `environment/add`로 원격 환경을 등록하면 명령·`apply_patch`·`AGENTS.md` 읽기가 원격에서 처리된다. Claude 쪽 프록시 MCP에 해당하는 것을 Codex는 공식 기능으로 처리한다.

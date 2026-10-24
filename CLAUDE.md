@@ -42,6 +42,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 | 디렉터리 | 역할 | 언어 |
 |---|---|---|
 | `airlock-wrapper/` | `claudeProcessWrapper`로 지정되는 실행 파일. 인자 해석/주입, cwd 전환, CLI 실행 | Rust |
+| `airlock-codex-wrapper/` | Codex 공식 확장의 `chatgpt.cliExecutable`로 지정되는 실행 파일. stdio JSON-RPC 중계, airlock 세션 요청을 원격 exec-server 환경으로 바꿈 ("Codex 지원" 참고) | Rust |
 | `airlock/` | 로컬(UI) 확장. wrapper 설정 관리, 프록시 MCP 서버, shadow 디렉터리 관리 | TypeScript (시제품) |
 | `airlock-remote/` | 원격(workspace) 확장. 원격 명령 실행 | TypeScript (시제품) |
 | `airlock-common/` | 두 확장이 공유하는 코드(로거, exec 계약). TS 소스로 참조되어 각 확장에 번들된다 | TypeScript |
@@ -244,6 +245,25 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 - 배포 묶음: Windows에서 `scripts/package-windows.ps1`, macOS/Linux에서 `scripts/package-windows.sh` → `release/windows-x64/`(`airlock.vsix`(wrapper와 airlock-remote 포함), 예비용 `airlock-remote.vsix`, `INSTALL.md`)와 zip. 두 확장의 최소 VS Code 버전은 공식 확장과 같은 1.94다.
 - `airlock` 확장 시제품: 로거, `Airlock: Attach Shadow Folder` / `Airlock: Detach Shadow Folder` 명령, 자동 attach, 프록시 MCP 서버(`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`), 자가 점검, 창이 열릴 때 세션 파일 갱신. 단위 테스트 92개 통과. 원격 단일 폴더 창에서 attach(세션 파일 생성 후 워크스페이스 열기) → 공식 확장이 로컬에서 shadow cwd로 실행되고, detach → 단일 폴더 창과 원격 실행으로 돌아옴을 확인했다. 이미 attach된 창에서 attach하면 세션 파일만 다시 기록한다. shadow `CLAUDE.md` 안내가 실제 대화에 반영됨을 확인했다.
 - `airlock-remote` 시제품: `airlock-remote.exec` 명령(요청 검증, `$SHELL -c` 실행, 출력 크기 제한, 시간 제한 시 프로세스 그룹 종료), `airlock-remote.ripgrep` 명령(번들 rg를 셸 없이 실행), `airlock-remote.ping` 명령(버전 확인). 단위 테스트 10개 통과. CM3588 VS Code Server에 VSIX로 설치해 동작을 확인했다.
+
+## Codex 지원 (진행 중, `codex` 브랜치)
+
+공식 Codex 확장(`openai.chatgpt`)도 같은 창에서 로컬로 실행한다. 탐침·실험 기록 전체는 [airlock-for-codex](https://git.gwondori.org/Public/airlock-for-codex) 저장소의 `CLAUDE.md`에 있다. 2026-10-24 결정: 별도 확장을 만들지 않고 이 저장소의 airlock·airlock-remote 하나로 Claude와 Codex를 함께 지원한다.
+
+- 연결 지점: `chatgpt.cliExecutable`(application 범위라 원격 창에서도 로컬 사용자 설정이 적용됨). 공식 확장은 `-c features.code_mode_host=true app-server --analytics-default-enabled`로 CLI를 실행하고 stdio JSON-RPC(app-server v2)로 통신한다. 세션 작업 폴더는 프로세스 cwd가 아니라 요청(`thread/start.cwd` 등)으로 온다.
+- 원격 실행: Codex CLI의 `exec-server`(실험 기능). 원격에서 `codex exec-server --listen ws://127.0.0.1:0 --ws-auth capability-token ...`을 실행하고, 로컬 app-server에 `environment/add`로 원격 환경을 등록하면 명령·`apply_patch`·`AGENTS.md` 읽기가 원격에서 처리된다. Claude 쪽 프록시 MCP에 해당하는 것을 Codex는 공식 기능으로 처리한다.
+- shadow 공유: Claude와 같은 shadow 우선 워크스페이스를 쓴다. 워크스페이스 설정 `remote.extensionKind`에 두 공식 확장을 함께 둔다. Codex 세션 메타데이터는 shadow 옆 `<hash>.codex.json`이다.
+- wrapper: 요청의 작업 폴더가 shadow(또는 그 세션의 원격 경로)이면 `thread/start`·`thread/resume`·`thread/fork`·`turn/start`의 `cwd`와 `environments`를 원격 환경 하나로 바꾸고, 그 전에 `environment/add`를 보낸다. 환경이 어긋나면 Codex가 로컬에서 명령을 실행하므로(관측) 원격 환경 하나로 고정한다.
+- 로그: `<로컬 데이터>/airlock/logs/codex-wrapper.log`. 설정 파일은 실행 파일 옆 `airlock-codex-wrapper.json`(`cliPath`, `logDir`, `logLevel`).
+- 원격 Linux codex: 공식 확장과 같은 버전의 linux VSIX에서 `extension/bin/linux-<arch>/`를 꺼내 원격 `~/.airlock-codex/<버전>/`에 올린다(약 440MB, 버전마다 한 번).
+- 진행 계획
+  1. ~~Codex wrapper를 이 저장소로 이동~~ (로그 위치와 메타데이터 이름을 통합 규칙으로 변경)
+  2. `airlock-common`: Codex 원격 명령 계약
+  3. `airlock-remote`: codex 압축 해제, exec-server 시작·종료(토큰 인증, `127.0.0.1`), `vscode.env.asExternalUri`로 포트 전달
+  4. `airlock`: Codex wrapper 배치와 `chatgpt.cliExecutable` 설정, 원격 codex 업로드, Codex 세션 메타데이터 기록, 두 공식 확장을 함께 다루는 워크스페이스 설정
+  5. Codex wrapper: 메타데이터의 exec-server 주소가 열릴 때까지 대기 (창을 다시 열면 이전 주소가 남아 있다)
+  6. 패키징(wrapper 2개 포함)과 집(macOS → CM3588) E2E, 이후 Windows
+  7. 문서 정리
 
 ## 업데이트 위험 요소
 

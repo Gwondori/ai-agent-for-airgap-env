@@ -11,12 +11,13 @@ import * as vscode from 'vscode';
 
 import * as adapter from './adapter';
 import type { FolderChoice, FolderRef, ShadowPlan } from './model';
-import { buildWorkspaceConfig, decideAutoAttach, findRemoteRoot, isAutoAttachTarget, isUnderDirectory, parseAutoAttachMode, planShadow } from './service';
+import { buildWorkspaceConfig, decideAutoAttach, findRemoteRoot, isAutoAttachTarget, isUnderDirectory, migrateWorkspaceConfig, parseAutoAttachMode, planShadow } from './service';
 
+const WINDOWS_PLATFORM = 'win32';
 const FOLDER_CHOICE_KEY_PREFIX = 'airlock.folderChoice.';
 const SKIP_AUTO_ATTACH_KEY_PREFIX = 'airlock.skipAutoAttach.';
 
-const AUTO_ATTACH_PROMPT = 'Airlock: Run Claude Code locally for this remote folder? Files and commands stay on the remote host.';
+const AUTO_ATTACH_PROMPT = 'Airlock: Run Claude Code and Codex locally for this remote folder? Files and commands stay on the remote host.';
 const ATTACH_ACTION = 'Attach';
 const ALWAYS_ACTION = 'Always for This Folder';
 const NOT_NOW_ACTION = 'Not Now';
@@ -87,7 +88,36 @@ export async function attach(context: vscode.ExtensionContext, agents: readonly 
         return;
     }
     await writeSessionFiles(context, remote, agents);
-    vscode.window.showInformationMessage('Airlock: session files refreshed. Start a new Claude conversation to apply them.');
+    vscode.window.showInformationMessage('Airlock: session files refreshed. Start a new conversation to apply them.');
+}
+
+/**
+ * 이전 버전이 만든 워크스페이스 파일을 현재 규칙(에이전트별 로컬 실행 설정, shadow 표시 이름)으로 고친다. 여러 번 실행해도 결과가 같다.
+ * JSON 으로 읽을 수 없는 파일(사용자가 주석을 넣은 경우 등)은 건드리지 않는다. 경로는 바꾸지 않으므로 Claude Code 대화 목록은 유지된다.
+ * 현재 창의 워크스페이스 파일을 고쳤으면 true 를 반환한다. 실행 위치 설정은 창을 다시 열어야 적용된다.
+ */
+export async function migrateWorkspaceFiles(context: vscode.ExtensionContext, agents: readonly AgentSession[]): Promise<boolean> {
+    const log = logger();
+    const current = vscode.workspace.workspaceFile?.fsPath;
+    const isCurrent = (uri: vscode.Uri) => current !== undefined && (process.platform === WINDOWS_PLATFORM ? uri.fsPath.toLowerCase() === current.toLowerCase() : uri.fsPath === current);
+    const extensionIds = agents.map((agent) => agent.extensionId);
+    let currentChanged = false;
+    for (const uri of await adapter.listWorkspaceFiles(context)) {
+        const text = await adapter.readText(uri);
+        let raw: unknown;
+        try {
+            raw = JSON.parse(text ?? '');
+        } catch {
+            log.warn(`workspace migration skipped (not plain JSON): ${uri.fsPath}`);
+            continue;
+        }
+        const migrated = migrateWorkspaceConfig(raw, extensionIds);
+        if (migrated && (await adapter.writeJsonIfChanged(uri, migrated))) {
+            log.info(`workspace migrated: ${uri.fsPath}`);
+            currentChanged = currentChanged || isCurrent(uri);
+        }
+    }
+    return currentChanged;
 }
 
 /**

@@ -16,6 +16,7 @@ const EXTENSION_KIND_KEY = 'extensionKind';
 const OPEN_FOLDER_COMMAND = 'vscode.openFolder';
 const JSON_INDENT = 4;
 const TEMP_SUFFIX = '.tmp';
+const WORKSPACE_FILE_EXTENSION = '.code-workspace';
 
 /** vscode URI 를 FolderRef 로 변환한다. */
 export function toFolderRef(uri: vscode.Uri): FolderRef {
@@ -64,6 +65,36 @@ export function workspacesRoot(context: vscode.ExtensionContext): vscode.Uri {
 /** 디렉터리를 생성한다. 이미 있으면 그대로 둔다. */
 export async function ensureDirectory(uri: vscode.Uri): Promise<void> {
     await vscode.workspace.fs.createDirectory(uri);
+}
+
+/** UTF-8 파일을 읽는다. 없거나 읽을 수 없으면 undefined. */
+export async function readText(uri: vscode.Uri): Promise<string | undefined> {
+    try {
+        return Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8');
+    } catch {
+        return undefined;
+    }
+}
+
+/** airlock 이 만든 워크스페이스 파일 목록(<저장소>/workspaces/<hash>/*.code-workspace). 디렉터리가 없으면 빈 목록. */
+export async function listWorkspaceFiles(context: vscode.ExtensionContext): Promise<vscode.Uri[]> {
+    const root = workspacesRoot(context);
+    let dirs: [string, vscode.FileType][];
+    try {
+        dirs = await vscode.workspace.fs.readDirectory(root);
+    } catch {
+        return [];
+    }
+    const files: vscode.Uri[] = [];
+    for (const [name, type] of dirs) {
+        if (type !== vscode.FileType.Directory) {
+            continue;
+        }
+        const dir = vscode.Uri.joinPath(root, name);
+        const entries = await vscode.workspace.fs.readDirectory(dir).then((items) => items, () => [] as [string, vscode.FileType][]);
+        files.push(...entries.filter(([file, kind]) => kind === vscode.FileType.File && file.endsWith(WORKSPACE_FILE_EXTENSION)).map(([file]) => vscode.Uri.joinPath(dir, file)));
+    }
+    return files;
 }
 
 /** 문자열을 UTF-8 파일로 기록한다. */

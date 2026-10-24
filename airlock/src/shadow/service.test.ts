@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { FolderRef } from './model';
-import { buildWorkspaceConfig, decideAutoAttach, findRemoteRoot, isAutoAttachTarget, isUnderDirectory, parseAutoAttachMode, planShadow, safeFileName, shadowDirName, shadowDisplayName } from './service';
+import { buildWorkspaceConfig, decideAutoAttach, findRemoteRoot, isAutoAttachTarget, isUnderDirectory, migrateWorkspaceConfig, parseAutoAttachMode, planShadow, safeFileName, shadowDirName, shadowDisplayName } from './service';
 
 const REMOTE: FolderRef = { scheme: 'vscode-remote', authority: 'ssh-remote+host', path: '/home/user/proj' };
 const SHADOW: FolderRef = { scheme: 'file', authority: '', path: '/Users/me/shadows/abc' };
@@ -34,11 +34,11 @@ describe('shadowDirName', () => {
 
 describe('shadowDisplayName', () => {
     it('uses the remote folder name', () => {
-        expect(shadowDisplayName('/home/user/proj')).toBe('proj (Claude)');
+        expect(shadowDisplayName('/home/user/proj')).toBe('proj (Airlock)');
     });
 
     it('falls back to the full path for the root directory', () => {
-        expect(shadowDisplayName('/')).toBe('/ (Claude)');
+        expect(shadowDisplayName('/')).toBe('/ (Airlock)');
     });
 });
 
@@ -53,7 +53,7 @@ describe('planShadow', () => {
     it('combines names and remote location', () => {
         const plan = planShadow(REMOTE);
         expect(plan.dirName).toBe(shadowDirName(REMOTE.authority, REMOTE.path));
-        expect(plan.displayName).toBe('proj (Claude)');
+        expect(plan.displayName).toBe('proj (Airlock)');
         expect(plan.workspaceFileName).toBe('proj.code-workspace');
         expect(plan.remoteAuthority).toBe(REMOTE.authority);
         expect(plan.remotePath).toBe(REMOTE.path);
@@ -69,7 +69,7 @@ describe('buildWorkspaceConfig', () => {
     it('puts the shadow first and enables local execution for this workspace only', () => {
         const plan = planShadow(REMOTE);
         const config = buildWorkspaceConfig(plan, 'file:///shadow', [{ uri: 'vscode-remote://ssh-remote%2Bhost/home/user/proj' }], [CLAUDE_ID]);
-        expect(config.folders).toEqual([{ name: 'proj (Claude)', uri: 'file:///shadow' }, { uri: 'vscode-remote://ssh-remote%2Bhost/home/user/proj' }]);
+        expect(config.folders).toEqual([{ name: 'proj (Airlock)', uri: 'file:///shadow' }, { uri: 'vscode-remote://ssh-remote%2Bhost/home/user/proj' }]);
         expect(config.remoteAuthority).toBe('ssh-remote+host');
         expect(config.settings).toEqual({ 'remote.extensionKind': { [CLAUDE_ID]: ['ui'] }, 'terminal.integrated.cwd': '/home/user/proj' });
     });
@@ -117,5 +117,36 @@ describe('isUnderDirectory', () => {
         expect(isUnderDirectory('/root/workspaces', '/root/workspaces')).toBe(false);
         expect(isUnderDirectory('/root/other/proj.code-workspace', '/root/workspaces')).toBe(false);
         expect(isUnderDirectory('/root/workspaces-x/proj.code-workspace', '/root/workspaces')).toBe(false);
+    });
+});
+
+describe('migrateWorkspaceConfig', () => {
+    const legacy = {
+        folders: [{ name: 'proj (Claude)', uri: 'file:///storage/shadows/abc' }, { uri: 'vscode-remote://ssh-remote%2Bhost/home/user/proj' }],
+        remoteAuthority: 'ssh-remote+host',
+        settings: { 'remote.extensionKind': { [CLAUDE_ID]: ['ui'] }, 'terminal.integrated.cwd': '/home/user/proj', 'files.autoSave': 'off' },
+    };
+
+    it('adds the missing agent and renames the shadow without touching paths or other settings', () => {
+        const migrated = migrateWorkspaceConfig(legacy, [CLAUDE_ID, CODEX_ID]);
+        expect(migrated).toEqual({
+            folders: [{ name: 'proj (Airlock)', uri: 'file:///storage/shadows/abc' }, { uri: 'vscode-remote://ssh-remote%2Bhost/home/user/proj' }],
+            remoteAuthority: 'ssh-remote+host',
+            settings: { 'remote.extensionKind': { [CLAUDE_ID]: ['ui'], [CODEX_ID]: ['ui'] }, 'terminal.integrated.cwd': '/home/user/proj', 'files.autoSave': 'off' },
+        });
+    });
+
+    it('keeps a value the user chose for an agent', () => {
+        const custom = { ...legacy, settings: { 'remote.extensionKind': { [CLAUDE_ID]: ['ui'], [CODEX_ID]: ['workspace'] } } };
+        const migrated = migrateWorkspaceConfig(custom, [CLAUDE_ID, CODEX_ID]) as { settings: Record<string, unknown> };
+        expect(migrated.settings['remote.extensionKind']).toEqual({ [CLAUDE_ID]: ['ui'], [CODEX_ID]: ['workspace'] });
+    });
+
+    it('reports nothing to do for a current file and ignores unexpected shapes', () => {
+        const current = migrateWorkspaceConfig(legacy, [CLAUDE_ID, CODEX_ID]);
+        expect(migrateWorkspaceConfig(current, [CLAUDE_ID, CODEX_ID])).toBeUndefined();
+        expect(migrateWorkspaceConfig(null, [CODEX_ID])).toBeUndefined();
+        expect(migrateWorkspaceConfig({ folders: [] }, [CODEX_ID])).toBeUndefined();
+        expect(migrateWorkspaceConfig([], [CODEX_ID])).toBeUndefined();
     });
 });

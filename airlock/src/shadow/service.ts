@@ -27,7 +27,10 @@ const AUTO_ATTACH_MODES: readonly AutoAttachMode[] = ['ask', 'always', 'never'];
  */
 const HASH_ALGORITHM = 'sha256';
 const DIR_NAME_LENGTH = 16;
-const DISPLAY_SUFFIX = ' (Claude)';
+/** 탐색기에 보이는 shadow 폴더 이름 뒤에 붙는 표시. 표시 이름만 바뀌고 경로는 바뀌지 않는다. */
+const DISPLAY_SUFFIX = ' (Airlock)';
+/** Claude Code 전용이던 이전 버전의 표시. 기존 워크스페이스 파일을 이전할 때 바꾼다. */
+const LEGACY_DISPLAY_SUFFIX = ' (Claude)';
 const WORKSPACE_EXTENSION = '.code-workspace';
 const INVALID_FILE_NAME_CHARS = /[<>:"/\\|?*\u0000-\u001f]/g;
 const FILE_NAME_REPLACEMENT = '_';
@@ -80,6 +83,34 @@ export function buildWorkspaceConfig(plan: ShadowPlan, shadowUri: string, remote
             [TERMINAL_CWD_SETTING]: plan.remotePath,
         },
     };
+}
+
+/**
+ * 이전 버전이 만든 워크스페이스 파일 내용을 현재 규칙에 맞춘다. 바꿀 것이 없거나 형식이 다르면 undefined 를 반환한다.
+ * - remote.extensionKind 에 없는 에이전트 확장을 로컬 실행으로 더한다. 사용자가 둔 다른 값은 그대로 둔다.
+ * - 첫 번째 폴더(shadow) 표시 이름의 이전 표시를 현재 표시로 바꾼다. 폴더 경로(uri)는 바꾸지 않는다.
+ * 그 외 설정과 폴더는 건드리지 않는다.
+ */
+export function migrateWorkspaceConfig(raw: unknown, extensionIds: readonly string[]): Record<string, unknown> | undefined {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        return undefined;
+    }
+    const config = raw as Record<string, unknown>;
+    const settings = typeof config.settings === 'object' && config.settings !== null && !Array.isArray(config.settings) ? (config.settings as Record<string, unknown>) : undefined;
+    const kinds = typeof settings?.[EXTENSION_KIND_SETTING] === 'object' && settings[EXTENSION_KIND_SETTING] !== null ? (settings[EXTENSION_KIND_SETTING] as Record<string, unknown>) : undefined;
+    if (!settings || !kinds || !Array.isArray(config.folders)) {
+        return undefined;
+    }
+    const missing = extensionIds.filter((id) => !(id in kinds));
+    const folders = config.folders as unknown[];
+    const first = folders[0] as { name?: unknown } | undefined;
+    const legacyName = typeof first?.name === 'string' && first.name.endsWith(LEGACY_DISPLAY_SUFFIX) ? first.name : undefined;
+    if (missing.length === 0 && legacyName === undefined) {
+        return undefined;
+    }
+    const migratedKinds = { ...kinds, ...Object.fromEntries(missing.map((id) => [id, [UI_EXTENSION_KIND]])) };
+    const migratedFolders = legacyName === undefined ? folders : [{ ...(first as object), name: `${legacyName.slice(0, -LEGACY_DISPLAY_SUFFIX.length)}${DISPLAY_SUFFIX}` }, ...folders.slice(1)];
+    return { ...config, folders: migratedFolders, settings: { ...settings, [EXTENSION_KIND_SETTING]: migratedKinds } };
 }
 
 /** 설정 값을 자동 attach 모드로 변환한다. 알 수 없는 값은 기본값으로 본다. */

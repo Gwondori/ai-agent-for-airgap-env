@@ -8,11 +8,11 @@ import * as vscode from 'vscode';
 
 import { logClaudeCodeKind, selfCheckCommand, startClaudeCodeWindow } from './claude-code/controller';
 import { claudeCodeSession } from './claude-code/session/controller';
-import { ensureClaudeCodeSetup } from './claude-code/setup/controller';
+import { claudeCodeWrapperSetting, ensureClaudeCodeSetup } from './claude-code/setup/controller';
 import { prepareCodexWindow, startCodexWindow } from './codex/controller';
 import { codexSession } from './codex/session/controller';
-import { ensureCodexSetup } from './codex/setup/controller';
-import { ensureRemoteExtension } from './setup/controller';
+import { codexWrapperSetting, ensureCodexSetup } from './codex/setup/controller';
+import { ensureRemoteExtension, refreshDeployedWrappers } from './setup/controller';
 import type { AgentSession } from './shadow/controller';
 import { attach, autoAttach, detach, isAirlockWorkspace, migrateWorkspaceFiles } from './shadow/controller';
 
@@ -50,7 +50,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ensureClaudeCodeSetup(context)
         .catch((err) => logger().error(`setup failed: ${err}`))
         .then(() => setupCodex(context));
-    migrate(context).catch((err) => logger().error(`workspace migration failed: ${err}`));
+    applyUpdates(context).catch((err) => logger().error(`update handling failed: ${err}`));
     if (isAirlockWorkspace(context)) {
         // Codex 세션 메타데이터를 가장 먼저 준비 중으로 둔다. 없으면 Codex 가 shadow 에서 로컬로 명령을 실행한다.
         const codexRemote = await prepareCodexWindow(context).catch((err) => {
@@ -82,14 +82,21 @@ function setupCodex(context: vscode.ExtensionContext): void {
 }
 
 /**
- * 이전 버전이 만든 워크스페이스 파일에 새 에이전트(Codex)의 로컬 실행 설정을 더한다.
- * 현재 창의 파일이 바뀌었으면 실행 위치 설정이 적용되도록 창 다시 열기를 안내한다. 한 번 고치면 다시 안내하지 않는다.
+ * 업데이트 뒤 처리. 이전 버전이 만든 워크스페이스 파일에 새 에이전트(Codex)의 로컬 실행 설정을 더하고,
+ * 원격 창이면 공식 확장 설정이 가리키는 wrapper 를 확장에 든 것으로 바꾼다(로컬 창은 에이전트별 setup 이 배치한다).
+ * 둘 다 창을 다시 열어야 실행 중인 에이전트에 반영되므로, 현재 창이 해당하면 다시 열기를 한 번만 안내한다.
  */
-async function migrate(context: vscode.ExtensionContext): Promise<void> {
-    if (!(await migrateWorkspaceFiles(context, AGENTS))) {
+async function applyUpdates(context: vscode.ExtensionContext): Promise<void> {
+    const migrated = await migrateWorkspaceFiles(context, AGENTS).catch((err) => {
+        logger().error(`workspace migration failed: ${err}`);
+        return false;
+    });
+    const refreshed = vscode.env.remoteName !== undefined && (await refreshDeployedWrappers(context, [claudeCodeWrapperSetting(), codexWrapperSetting()]));
+    const reason = migrated ? 'this window can now also run Codex locally' : refreshed && isAirlockWorkspace(context) ? 'the Airlock wrappers for Claude Code and Codex were updated' : undefined;
+    if (reason === undefined) {
         return;
     }
-    const choice = await vscode.window.showInformationMessage('Airlock: this window can now also run Codex locally. Reload the window to apply.', RELOAD_ACTION);
+    const choice = await vscode.window.showInformationMessage(`Airlock: ${reason}. Reload the window to apply.`, RELOAD_ACTION);
     if (choice === RELOAD_ACTION) {
         await vscode.commands.executeCommand(RELOAD_WINDOW_COMMAND);
     }

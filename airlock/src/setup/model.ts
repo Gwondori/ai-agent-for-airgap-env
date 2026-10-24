@@ -17,6 +17,14 @@ export interface WrapperStems {
     cli: string;
 }
 
+/** 공식 확장 설정이 가리키는 에이전트 wrapper. 원격 창에서 실행되는 wrapper 를 새 것으로 바꿀 때 쓴다. */
+export interface WrapperSetting {
+    /** airlock wrapper 실행 파일 이름(확장자 제외). */
+    stem: string;
+    /** 공식 확장의 CLI 실행 파일 사용자 설정 값. 없으면 undefined. */
+    current: string | undefined;
+}
+
 /** airlock.vsix 에 함께 들어 있는 airlock-remote 정보. 패키징 스크립트가 기록한다. */
 export interface BundledRemote {
     version: string;

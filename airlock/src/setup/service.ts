@@ -3,6 +3,7 @@
  *
  * airlock.vsix 에는 에이전트별 wrapper 실행 파일과 airlock-remote.vsix 가 함께 들어 있다.
  * 로컬 창에서는 wrapper 를 고정 위치에 배치하고 공식 확장 설정이 그 wrapper 를 가리키게 하며,
+ * 원격 창에서는 설정이 가리키는 airlock wrapper 만 새 것으로 바꾸고,
  * airlock 창에서는 원격에 airlock-remote 가 없거나 오래되었으면 설치한다.
  * 에이전트별 설정 이름과 실행 파일 이름은 각 에이전트 폴더의 setup 도메인이 정한다.
  */
@@ -56,6 +57,20 @@ export function wrapperBaseDir(storageRootOverride: string | undefined, platform
 /** 플랫폼별 실행 파일 이름. */
 export function executableFileName(stem: string, platform: string): string {
     return platform === WINDOWS_PLATFORM ? `${stem}${WINDOWS_EXE_SUFFIX}` : stem;
+}
+
+/**
+ * 공식 확장 설정 값이 airlock wrapper 실행 파일(절대경로, 파일 이름이 정확히 같음)을 가리키면 그 경로를, 아니면 undefined 를 반환한다.
+ * 원격 창에서는 위치를 새로 정하지 않고 이 경로의 wrapper 만 새 것으로 바꾼다.
+ */
+export function deployedWrapperPath(current: string | undefined, stem: string, platform: string): string | undefined {
+    const value = current?.trim() ?? '';
+    const windows = platform === WINDOWS_PLATFORM;
+    const pathApi = windows ? win32 : posix;
+    const name = executableFileName(stem, platform);
+    const base = pathApi.basename(value);
+    const matches = windows ? base.toLowerCase() === name.toLowerCase() : base === name;
+    return value !== '' && pathApi.isAbsolute(value) && matches ? value : undefined;
 }
 
 function fileStem(path: string, windows: boolean): string {

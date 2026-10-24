@@ -11,6 +11,7 @@ import { logger } from 'airlock-common/logger';
 import * as vscode from 'vscode';
 
 import { deployBundledWrapper } from '../../setup/controller';
+import type { WrapperSetting } from '../../setup/model';
 import { decideWrapperSetting } from '../../setup/service';
 import { storageRootOverride } from '../../shadow/adapter';
 import { CODEX_EXTENSION_ID } from '../session/service';
@@ -21,6 +22,11 @@ const LOGS_DIR = 'logs';
 const WINDOWS_PLATFORM = 'win32';
 const REPLACE_ACTION = 'Replace';
 const KEEP_ACTION = 'Keep';
+
+/** chatgpt.cliExecutable 이 가리키는 wrapper. 원격 창에서 새 wrapper 로 바꿀 때 쓴다. */
+export function codexWrapperSetting(): WrapperSetting {
+    return { stem: CODEX_WRAPPER_STEM, current: adapter.userCliExecutableSetting() };
+}
 
 /**
  * 로컬 창에서 Codex wrapper 를 배치하고 공식 확장 설정과 wrapper 설정 파일을 맞춘다.

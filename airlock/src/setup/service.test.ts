@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { compareVersions, decideWrapperSetting, executableFileName, localDataDir, needsRemoteInstall, wrapperBaseDir } from './service';
+import { compareVersions, decideWrapperSetting, deployedWrapperPath, executableFileName, localDataDir, needsRemoteInstall, wrapperBaseDir } from './service';
 
 const TARGET = 'C:\\Users\\me\\AppData\\Local\\airlock\\bin\\airlock-wrapper.exe';
 /** Claude Code 기준 판단 이름. 값은 claude-code/setup 의 CLAUDE_WRAPPER_STEMS 와 같다. */
@@ -10,6 +10,22 @@ describe('executableFileName', () => {
     it('adds .exe only on Windows', () => {
         expect(executableFileName('airlock-wrapper', 'win32')).toBe('airlock-wrapper.exe');
         expect(executableFileName('airlock-wrapper', 'linux')).toBe('airlock-wrapper');
+    });
+});
+
+describe('deployedWrapperPath', () => {
+    it('returns the setting when it points to the Airlock wrapper itself', () => {
+        expect(deployedWrapperPath(TARGET, 'airlock-wrapper', 'win32')).toBe(TARGET);
+        expect(deployedWrapperPath('C:\\X\\AIRLOCK-WRAPPER.EXE', 'airlock-wrapper', 'win32')).toBe('C:\\X\\AIRLOCK-WRAPPER.EXE');
+        expect(deployedWrapperPath(' /Users/me/Library/Application Support/airlock/bin/airlock-codex-wrapper ', 'airlock-codex-wrapper', 'darwin')).toBe('/Users/me/Library/Application Support/airlock/bin/airlock-codex-wrapper');
+    });
+
+    it('ignores other executables, similar names and relative paths', () => {
+        expect(deployedWrapperPath(undefined, 'airlock-wrapper', 'linux')).toBeUndefined();
+        expect(deployedWrapperPath('/usr/local/bin/claude', 'airlock-wrapper', 'linux')).toBeUndefined();
+        expect(deployedWrapperPath('/opt/airlock-wrapper.sh', 'airlock-wrapper', 'linux')).toBeUndefined();
+        expect(deployedWrapperPath('/opt/AIRLOCK-WRAPPER', 'airlock-wrapper', 'linux')).toBeUndefined();
+        expect(deployedWrapperPath('bin/airlock-wrapper', 'airlock-wrapper', 'linux')).toBeUndefined();
     });
 });
 

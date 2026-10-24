@@ -3,7 +3,7 @@
  *
  * - wrapper 배치: 확장에 든 wrapper 를 사용자 로컬 데이터 디렉터리(또는 airlock.storageRoot)의 airlock/bin 으로 복사한다.
  *   확장 저장소는 airlock 을 제거할 때 지워지므로 쓰지 않는다. 경로가 고정이므로 airlock 을 업데이트해도 공식 확장 설정은 바뀌지 않는다.
- *   공식 확장 설정을 맞추는 일은 각 에이전트 폴더의 setup 도메인이 한다.
+ *   공식 확장 설정을 맞추는 일은 각 에이전트 폴더의 setup 도메인이 한다. 원격 창에서는 설정이 가리키는 wrapper 만 새 것으로 바꾼다.
  * - airlock 창: 원격에 airlock-remote 가 없거나 확장에 든 것보다 오래되었으면 확장에 든 VSIX 로 원격에 설치한다.
  */
 
@@ -15,7 +15,8 @@ import * as vscode from 'vscode';
 
 import { storageRoot, storageRootOverride } from '../shadow/adapter';
 import * as adapter from './adapter';
-import { executableFileName, needsRemoteInstall, wrapperBaseDir } from './service';
+import type { WrapperSetting } from './model';
+import { deployedWrapperPath, executableFileName, needsRemoteInstall, wrapperBaseDir } from './service';
 
 const BUNDLED_BIN_DIR = 'bin';
 const RESOURCES_DIR = 'resources';
@@ -67,6 +68,33 @@ export async function deployBundledWrapper(context: vscode.ExtensionContext, ste
     }
     const base = wrapperBaseDir(storageRootOverride(), process.platform, process.env, os.homedir());
     return deployWithFallback(context, source, path.join(base, DEPLOYED_BIN_DIR, fileName));
+}
+
+/**
+ * 원격 창에서 공식 확장 설정이 가리키는 airlock wrapper 를 확장에 든 것으로 바꾼다. 하나라도 바꿨으면 true 를 반환한다.
+ * airlock 을 업데이트한 뒤 airlock 창만 열어도 새 wrapper 가 실행되게 하려는 것이다. 바꾸지 않으면 로컬 창을 열 때까지 이전 wrapper 가 남는다.
+ * 위치와 설정은 로컬 창에서만 정한다. airlock.storageRoot 같은 machine 범위 설정은 원격 창에서 로컬 값과 다를 수 있다.
+ * 실행 중인 wrapper 는 이름을 바꿔 비켜 두므로 진행 중인 세션은 이전 wrapper 로 계속 실행된다.
+ */
+export async function refreshDeployedWrappers(context: vscode.ExtensionContext, wrappers: readonly WrapperSetting[]): Promise<boolean> {
+    const log = logger();
+    let refreshed = false;
+    for (const wrapper of wrappers) {
+        const target = deployedWrapperPath(wrapper.current, wrapper.stem, process.platform);
+        const source = context.asAbsolutePath(path.join(BUNDLED_BIN_DIR, executableFileName(wrapper.stem, process.platform)));
+        if (target === undefined || !(await adapter.exists(target)) || !(await adapter.exists(source))) {
+            continue;
+        }
+        try {
+            if (await adapter.deployWrapper(source, target)) {
+                log.info(`wrapper refreshed at ${target}`);
+                refreshed = true;
+            }
+        } catch (err) {
+            log.warn(`wrapper at ${target} was not refreshed: ${err}`);
+        }
+    }
+    return refreshed;
 }
 
 /** 원격의 airlock-remote 버전을 확인한다. 원격 확장 호스트가 늦게 뜨는 경우를 위해 몇 번 다시 확인한다. */

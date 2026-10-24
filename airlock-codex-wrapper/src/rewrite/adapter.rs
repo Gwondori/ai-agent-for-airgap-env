@@ -2,11 +2,13 @@
 //!
 //! 확장 -> CLI 방향(`RequestRewriter`)에서 airlock 세션 요청을 원격 환경으로 바꾸고, 그 전에 `environment/add` 를 보낸다.
 //! CLI -> 확장 방향(`ResponseFilter`)에서는 wrapper 가 보낸 요청의 응답을 확장에 넘기지 않고 `RequestRewriter` 에 전한다.
-//! 두 방향은 서로 다른 스레드에서 돌므로 응답은 채널로 주고받는다.
+//! 또 airlock 세션을 알아 둔 뒤에는 답변 속 원격 절대경로 파일 링크를 로컬 대리 파일 경로로 바꾼다(`link` 도메인).
+//! 두 방향은 서로 다른 스레드에서 돌므로 응답은 채널로 주고받고, 알아 둔 세션의 링크 규칙은 `SharedLinkRoots` 로 함께 쓴다.
 
 use std::collections::HashSet;
 use std::io::{self, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
@@ -14,6 +16,9 @@ use serde_json::Value;
 
 use super::model::{RegisteredEnvironment, WrapperResponse};
 use super::service;
+use crate::link;
+use crate::link::adapter::LinkRewriter;
+use crate::link::model::SharedLinkRoots;
 use crate::relay::model::{Forwarded, LineForwarder};
 use crate::relay::service::trim_line_end;
 use crate::session;
@@ -51,11 +56,13 @@ pub struct RequestRewriter {
     ready_timeout: Duration,
     /// 기다리다 포기한 exec-server 주소(빈 값 포함). 메타데이터가 바뀔 때까지 다시 기다리지 않는다.
     abandoned_url: Option<String>,
+    /// 알아 둔 세션의 링크 규칙. CLI -> 확장 방향이 답변의 파일 링크를 바꿀 때 쓴다.
+    link_roots: SharedLinkRoots,
 }
 
 impl RequestRewriter {
-    pub fn new(responses: Receiver<WrapperResponse>) -> Self {
-        Self { responses, registered: None, next_request: 0, sessions: Vec::new(), ordinary_paths: HashSet::new(), ready_timeout: READY_TIMEOUT, abandoned_url: None }
+    pub fn new(responses: Receiver<WrapperResponse>, link_roots: SharedLinkRoots) -> Self {
+        Self { responses, registered: None, next_request: 0, sessions: Vec::new(), ordinary_paths: HashSet::new(), ready_timeout: READY_TIMEOUT, abandoned_url: None, link_roots }
     }
 
     /// exec-server 준비를 기다리는 시간을 바꾼다. 테스트에서 기다리지 않게 할 때 쓴다.
@@ -78,6 +85,11 @@ impl RequestRewriter {
                 Some(metadata) =>
                 {
                     log::info!("airlock session found shadow={} remote={} environment={}", path, metadata.remote_path, metadata.environment_id);
+                    match session::service::link_dir_for(Path::new(&path)).and_then(|link_dir| link::service::link_root(&metadata.remote_path, link_dir))
+                    {
+                        Some(root) => self.link_roots.add(root),
+                        None => log::warn!("chat file links stay unchanged for shadow={} remote={}", path, metadata.remote_path),
+                    }
                     self.sessions.push(KnownSession { shadow: path, remote_path: metadata.remote_path });
                 }
                 None =>
@@ -202,11 +214,12 @@ impl LineForwarder for RequestRewriter {
 /// CLI -> 확장 줄 전달자.
 pub struct ResponseFilter {
     responses: Sender<WrapperResponse>,
+    links: LinkRewriter,
 }
 
 impl ResponseFilter {
-    pub fn new(responses: Sender<WrapperResponse>) -> Self {
-        Self { responses }
+    pub fn new(responses: Sender<WrapperResponse>, link_roots: SharedLinkRoots) -> Self {
+        Self { responses, links: LinkRewriter::new(link_roots) }
     }
 }
 
@@ -221,6 +234,11 @@ impl LineForwarder for ResponseFilter {
                 let _ = self.responses.send(response);
                 return Ok(Forwarded::Dropped);
             }
+        }
+        if let Some(message) = self.links.rewrite_line(line)
+        {
+            let sent = write_message(&message, dst)?;
+            return Ok(Forwarded::Rewritten(sent));
         }
         pass(line, dst)
     }
@@ -299,7 +317,7 @@ mod tests {
         let shadow = make_shadow(&root);
         let (sender, receiver) = mpsc::channel();
         sender.send(WrapperResponse { id: service::wrapper_request_id(1), error: None }).expect("send");
-        let mut rewriter = RequestRewriter::new(receiver).with_ready_timeout(Duration::ZERO);
+        let mut rewriter = RequestRewriter::new(receiver, SharedLinkRoots::default()).with_ready_timeout(Duration::ZERO);
         let mut output: Vec<u8> = Vec::new();
 
         let thread = format!("{}\n", json!({"id": "a", "method": "thread/start", "params": {"cwd": shadow}}));
@@ -323,7 +341,7 @@ mod tests {
         let shadow = make_shadow(&root);
         let (sender, receiver) = mpsc::channel();
         sender.send(WrapperResponse { id: service::wrapper_request_id(1), error: None }).expect("send");
-        let mut rewriter = RequestRewriter::new(receiver).with_ready_timeout(Duration::ZERO);
+        let mut rewriter = RequestRewriter::new(receiver, SharedLinkRoots::default()).with_ready_timeout(Duration::ZERO);
         let mut output: Vec<u8> = Vec::new();
 
         let config = format!("{}\n", json!({"id": "c", "method": "config/read", "params": {"cwd": shadow}}));
@@ -345,7 +363,7 @@ mod tests {
         let root = scratch_dir("rewrite-pending");
         let shadow = make_shadow_with(&root, "");
         let (_sender, receiver) = mpsc::channel();
-        let mut rewriter = RequestRewriter::new(receiver).with_ready_timeout(Duration::ZERO);
+        let mut rewriter = RequestRewriter::new(receiver, SharedLinkRoots::default()).with_ready_timeout(Duration::ZERO);
         let mut output: Vec<u8> = Vec::new();
         let thread = format!("{}\n", json!({"id": "a", "method": "thread/start", "params": {"cwd": shadow}}));
         assert!(matches!(rewriter.forward(thread.as_bytes(), &mut output).expect("forward"), Forwarded::Rewritten(_)));
@@ -364,7 +382,7 @@ mod tests {
         let shadow = make_shadow_with(&root, &url);
         let (sender, receiver) = mpsc::channel();
         sender.send(WrapperResponse { id: service::wrapper_request_id(1), error: None }).expect("send");
-        let mut rewriter = RequestRewriter::new(receiver);
+        let mut rewriter = RequestRewriter::new(receiver, SharedLinkRoots::default());
         let mut output: Vec<u8> = Vec::new();
         let started = Instant::now();
         let thread = format!("{}\n", json!({"id": "a", "method": "thread/start", "params": {"cwd": shadow}}));
@@ -379,7 +397,7 @@ mod tests {
     #[test]
     fn remote_path_alone_is_not_a_session() {
         let (_sender, receiver) = mpsc::channel();
-        let mut rewriter = RequestRewriter::new(receiver).with_ready_timeout(Duration::ZERO);
+        let mut rewriter = RequestRewriter::new(receiver, SharedLinkRoots::default()).with_ready_timeout(Duration::ZERO);
         let mut output: Vec<u8> = Vec::new();
         let turn = format!("{}\n", json!({"id": "t", "method": "turn/start", "params": {"environments": [{"environmentId": "local", "cwd": REMOTE}]}}));
         assert_eq!(rewriter.forward(turn.as_bytes(), &mut output).expect("forward"), Forwarded::Passed);
@@ -389,7 +407,7 @@ mod tests {
     fn ordinary_lines_pass_byte_for_byte() {
         let root = scratch_dir("rewrite-plain");
         let (_sender, receiver) = mpsc::channel();
-        let mut rewriter = RequestRewriter::new(receiver).with_ready_timeout(Duration::ZERO);
+        let mut rewriter = RequestRewriter::new(receiver, SharedLinkRoots::default()).with_ready_timeout(Duration::ZERO);
         let mut output: Vec<u8> = Vec::new();
         let line = format!("{}\r\n", json!({"id": 1, "method": "thread/start", "params": {"cwd": root}}));
         assert_eq!(rewriter.forward(line.as_bytes(), &mut output).expect("forward"), Forwarded::Passed);
@@ -401,11 +419,40 @@ mod tests {
     #[test]
     fn wrapper_responses_are_dropped_and_handed_over() {
         let (sender, receiver) = mpsc::channel();
-        let mut filter = ResponseFilter::new(sender);
+        let mut filter = ResponseFilter::new(sender, SharedLinkRoots::default());
         let mut output: Vec<u8> = Vec::new();
         assert_eq!(filter.forward(b"{\"id\":\"airlock-codex:1\",\"result\":{}}\n", &mut output).expect("forward"), Forwarded::Dropped);
         assert_eq!(filter.forward(b"{\"id\":\"auth:1\",\"result\":{}}\n", &mut output).expect("forward"), Forwarded::Passed);
         assert_eq!(output, b"{\"id\":\"auth:1\",\"result\":{}}\n".to_vec());
         assert_eq!(receiver.try_recv().expect("response").id, "airlock-codex:1");
+    }
+
+    #[test]
+    fn chat_links_are_rewritten_after_session_is_learned() {
+        let root = scratch_dir("rewrite-links");
+        let shadow = make_shadow(&root);
+        let link_roots = SharedLinkRoots::default();
+        let (sender, receiver) = mpsc::channel();
+        let mut rewriter = RequestRewriter::new(receiver, link_roots.clone()).with_ready_timeout(Duration::ZERO);
+        let mut filter = ResponseFilter::new(sender, link_roots);
+        let completed = format!("{}\n", json!({"method": "item/completed", "params": {"threadId": "t", "item": {"type": "agentMessage", "id": "i", "text": "[Makefile](/home/u/proj/Makefile:3)"}}}));
+
+        let mut output: Vec<u8> = Vec::new();
+        assert_eq!(filter.forward(completed.as_bytes(), &mut output).expect("forward"), Forwarded::Passed);
+
+        let config = format!("{}\n", json!({"id": "c", "method": "config/read", "params": {"cwd": shadow}}));
+        rewriter.forward(config.as_bytes(), &mut Vec::new()).expect("forward");
+        let mut output: Vec<u8> = Vec::new();
+        assert!(matches!(filter.forward(completed.as_bytes(), &mut output).expect("forward"), Forwarded::Rewritten(_)));
+        let link_dir = session::service::link_dir_for(Path::new(&shadow)).expect("link dir");
+        let placeholder = link::service::placeholder_path(&link_dir, "/home/u/proj/Makefile").expect("placeholder");
+        assert_eq!(lines(&output)[0]["params"]["item"]["text"], format!("[Makefile](<{}:3>)", link::service::markdown_path(&placeholder)));
+        assert!(placeholder.is_file());
+
+        let delta = b"{\"method\":\"item/agentMessage/delta\",\"params\":{\"delta\":\"see /home/u/proj/a\"}}\n";
+        let mut output: Vec<u8> = Vec::new();
+        assert_eq!(filter.forward(delta, &mut output).expect("forward"), Forwarded::Passed);
+        assert_eq!(output, delta.to_vec());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

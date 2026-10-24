@@ -106,6 +106,17 @@ airlock-for-codex 저장소(2026-10-23 ~ 10-24, 이후 폐기)에서 공식 Code
 - 이어가기 (세션 학습 추가 후): shadow가 담긴 `config/read`로 세션을 알아 둠 → `environment/add` → `thread/resume`·`turn/start`를 원격 환경으로 바꿈 → 명령이 원격 `/bin/bash`로 실행되고 원격 파일 전체를 읽었다. 로컬 실행 명령은 없었다.
 - 관측: 모델이 Codex 메모리 파일(`~/.codex/memories/MEMORY.md`, 로컬)을 셸로 찾으려 했으나 명령이 원격에서 실행되어 찾지 못한다. 로컬 전용 파일을 셸로 읽는 기능은 airlock 창에서 동작하지 않는다.
 
+### 채팅 파일 링크 (airlock 0.1.0 실사용, macOS → CM3588 WSL2, 2026-10-24, 확장 26.1021.22027)
+
+- 증상: Codex 답변의 파일 링크를 눌러도 열리지 않았다. Codex 로그에 `Failed to handle absolute path normalized=/home/gwondori/works/cm3588nas-bsp/Makefile`.
+- 모델은 시스템 프롬프트 규칙대로 `[app.py](/abs/path/app.py:12)` 형식(절대경로, 줄 위치는 대상 안)으로 쓴다. 공백이 있으면 `<...>`로 감싼다.
+- 확장의 열기(`open({path, line, column, cwd})`): 절대경로는 `Uri.file(path)`만 시도한다. 상대경로는 `cwd` 기준, 워크스페이스 폴더마다(경로에 폴더 이름이 있으면 그 뒤만 붙여서도), 끝으로 `findFiles`로 찾는다.
+- 화면의 링크 판별: 대상이 `/`(`//` 제외)나 Windows 드라이브·UNC로 시작할 때만 파일 링크다. 그 외는 URL로 해석해 실패하면 웹 링크로 처리한다. 실험: 대상을 `cm3588nas-bsp/Makefile`, `cm3588nas-bsp/../../../../etc/hosts`로 바꾸자 브라우저로 열렸다. 상대경로 해석은 마크다운 링크 클릭에서는 쓰이지 않는다.
+- 원격 실행 환경(`hostId: durable`)의 파일은 화면이 환경에서 읽어 로컬 사본으로 여는 경로가 있으나, 로컬 app-server 스레드(`hostId: local`)에는 쓰이지 않는다.
+- `item/completed`(agentMessage)는 스트리밍으로 모은 같은 id 항목을 통째로 교체한다. 그래서 완료된 글만 바꿔도 화면에 반영된다.
+- 대응: wrapper가 원격 절대경로 링크마다 로컬 대리 파일을 만들고 링크 대상을 그 절대경로로 바꾼다. airlock이 대리 파일 첫 줄의 원격 경로로 원격 파일을 연다. 원격 프로젝트 밖 `~/.bashrc`가 원격 파일로 열렸다.
+- 관측: airlock 창에서 확장이 스레드 작업 폴더(원격 경로)를 로컬에서 감시하려다 5초마다 `[git-init-watcher] ... ENOENT` 경고를 남긴다. 동작에는 영향이 없다.
+
 ## 실험 절차 (당시 README)
 
 각 실험 전에 `wrapper.log`를 비우거나 옮겨 두면 읽기 쉽다. 패널을 연 직후와 새 대화를 시작한 뒤를 나눠 확인한다.

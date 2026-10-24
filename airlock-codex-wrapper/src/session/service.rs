@@ -6,12 +6,24 @@ use super::model::{SessionMetadata, SESSION_METADATA_VERSION};
 
 /// shadow 디렉터리 이름 뒤에 붙는 메타데이터 파일 접미어. Claude 용 세션 메타데이터(`<shadow>.json`)와 구분한다.
 const METADATA_SUFFIX: &str = ".codex.json";
+/// shadow 디렉터리 이름 뒤에 붙는 채팅 링크 대리 파일 디렉터리 접미어. airlock 확장의 CODEX_LINKS_SUFFIX 와 같다.
+const LINK_DIR_SUFFIX: &str = ".codex-links";
 
 /// shadow 디렉터리 옆 메타데이터 파일 경로(`<shadow>.codex.json`)를 반환한다.
 pub fn metadata_path_for(shadow: &Path) -> Option<PathBuf> {
+    sibling_with_suffix(shadow, METADATA_SUFFIX)
+}
+
+/// shadow 디렉터리 옆 채팅 링크 대리 파일 디렉터리 경로(`<shadow>.codex-links`)를 반환한다.
+pub fn link_dir_for(shadow: &Path) -> Option<PathBuf> {
+    sibling_with_suffix(shadow, LINK_DIR_SUFFIX)
+}
+
+/// shadow 디렉터리 이름에 접미어를 붙인 옆 경로를 반환한다.
+fn sibling_with_suffix(shadow: &Path, suffix: &str) -> Option<PathBuf> {
     let name = shadow.file_name()?;
     let mut file_name = name.to_os_string();
-    file_name.push(METADATA_SUFFIX);
+    file_name.push(suffix);
     Some(shadow.with_file_name(file_name))
 }
 
@@ -48,6 +60,7 @@ mod tests {
     fn metadata_sits_next_to_shadow() {
         let shadow = Path::new("shadows").join("proj");
         assert_eq!(metadata_path_for(&shadow), Some(Path::new("shadows").join("proj.codex.json")));
+        assert_eq!(link_dir_for(&shadow), Some(Path::new("shadows").join("proj.codex-links")));
     }
 
     #[test]

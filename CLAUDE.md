@@ -217,11 +217,13 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - 훅은 shadow `.claude/settings.json`에 `permissions.deny`와 함께 기록한다. 프록시 서버의 `/hook/*` 경로로 받는다. 훅 토큰(`ServerEndpoint.hookToken`)은 MCP 토큰과 별도이며 훅 경로만 호출할 수 있어 shadow 설정에 그대로 둔다. 훅 주소에 포트가 들어가므로 서버가 다른 포트로 시작하면 설정을 다시 기록한다.
   - airlock은 빈 JSON으로 바로 응답한다. 결정을 담지 않으므로 권한 확인 흐름은 바뀌지 않는다.
   - 설정 `airlock.editPreview`(`whenAsked` 기본, `always`, `never`)와 `airlock.linkPlaceholders`.
-- `src/claude-code/link/`: 채팅 파일 링크 도메인. `model` → `service`(순수 함수: 대리 파일 경로·내용, 검색 결과에서 파일 추출) → `adapter`(대리 파일 기록, 탭 닫기, 설정) → `controller`(`LinkPlaceholders`).
+- `src/link/` (공용): 채팅 파일 링크 대리 파일 열기. `model`(`RemoteFileTarget`) → `adapter`(탭 닫기, 선택 영역, 원격 파일 열기) → `controller`(`PlaceholderRedirect`).
+  - 대리 파일이 활성 편집기가 되면 250ms 뒤 선택 영역을 읽어 같은 위치로 원격 파일을 열고 대리 파일 탭을 닫는다. 탐색기에서 열어도 같다. 어떤 파일이 대리 파일이고 어느 원격 파일인지는 에이전트별 판별 함수(`PlaceholderResolver`)가 정한다.
+- `src/claude-code/link/`: Claude Code 채팅 파일 링크 도메인. `model` → `service`(순수 함수: 대리 파일 경로·내용, 검색 결과에서 파일 추출) → `adapter`(대리 파일 기록, 설정) → `controller`(`LinkPlaceholders`: 대리 파일 기록, shadow 상대경로로 원격 파일 판별).
   - 프록시 툴(Read/Write/Edit/Glob/Grep)이 다룬 원격 프로젝트 안 파일마다 shadow 같은 상대경로에 대리 파일을 둔다. 첫 줄은 안내 문구, 나머지는 빈 줄(알면 실제 줄 수, 최소 1만 줄)이라 공식 확장이 링크의 줄 위치를 선택할 수 있다.
-  - 대리 파일이 활성 편집기가 되면 250ms 뒤 선택 영역을 읽어 같은 위치로 원격 파일을 열고 대리 파일 탭을 닫는다. 탐색기에서 열어도 같다.
   - shadow 루트의 `CLAUDE.md`, `.claude/`, `.mcp.json`은 만들지 않는다. CLI가 지침으로 읽는 `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`는 빈 파일로 둔다(줄 위치는 유지되지 않음).
   - shadow `CLAUDE.md` 안내문으로 링크를 원격 루트 기준 상대경로로 쓰게 한다. 설정 `airlock.linkPlaceholders`(기본 켜짐)로 끈다.
+- `src/codex/link/`: Codex 채팅 파일 링크 도메인. `service`(순수 함수: 대리 파일 디렉터리 이름, 첫 줄 해석) → `controller`(`startCodexLinks`). 대리 파일은 airlock-codex-wrapper가 만들고, airlock은 shadow 옆 `<hash>.codex-links/` 안의 파일이 열리면 첫 줄의 원격 경로로 연다. airlock 창이 열릴 때(`prepareCodexWindow`) 시작한다.
 - `src/claude-code/selfcheck/`: 자가 점검 도메인. `model` → `service`(순수 함수: init 해석, 정책 비교, 점검 키) → `adapter`(공식 확장 설정·세션 표시 파일 읽기, 점검 프로세스 실행) → `controller`(점검 실행·알림).
   - airlock 창이 열릴 때 공식 확장 버전, 실제 CLI(세션 표시 파일의 `cliPath`, 없으면 번들 CLI)의 경로·크기·수정 시각, wrapper 경로·상태, airlock 버전 중 하나라도 바뀌었으면 점검한다. `Airlock: Run Self-Check`로 직접 실행할 수 있다.
   - (1) wrapper를 공식 확장처럼 shadow에서 실행해 로컬 툴 미노출, 허용 목록 적용, airlock MCP 연결과 툴 존재를 확인하고 (2) 실제 CLI를 제한 없이 실행해 허용·차단 어느 목록에도 없는 새 내장 툴을 알린다.
@@ -257,6 +259,10 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 - 원격 실행: Codex CLI의 `exec-server`(실험 기능). 원격에서 `codex exec-server --listen ws://127.0.0.1:0 --ws-auth capability-token ...`을 실행하고, 로컬 app-server에 `environment/add`로 원격 환경을 등록하면 명령·`apply_patch`·`AGENTS.md` 읽기가 원격에서 처리된다. Claude 쪽 프록시 MCP에 해당하는 것을 Codex는 공식 기능으로 처리한다.
 - shadow 공유: Claude와 같은 shadow 우선 워크스페이스를 쓴다. 워크스페이스 설정 `remote.extensionKind`에 두 공식 확장을 함께 둔다. Codex 세션 메타데이터는 shadow 옆 `<hash>.codex.json`이다.
 - wrapper: 요청의 작업 폴더가 shadow(또는 그 세션의 원격 경로)이면 `thread/start`·`thread/resume`·`thread/fork`·`turn/start`의 `cwd`와 `environments`를 원격 환경 하나로 바꾸고, 그 전에 `environment/add`를 보낸다. 환경이 어긋나면 Codex가 로컬에서 명령을 실행하므로(관측) 원격 환경 하나로 고정한다.
+- 채팅 파일 링크: Codex 화면은 대상이 절대경로(`/`, `C:\`)인 링크만 파일 링크로 보고 상대경로는 웹 링크로 브라우저에서 연다. 공식 확장은 절대경로를 `Uri.file`로만 연다(확인, 확장 26.1021.22027). 그래서 모델이 쓴 원격 절대경로 링크(`[a.c](/home/u/proj/a.c:12)`)는 그대로는 열리지 않는다.
+  - wrapper가 세션을 알아 둔 뒤 CLI -> 확장의 `agentMessage`·`plan` 글(`item/completed`, `turn/completed`, 지난 대화를 담은 응답)에서 원격 절대경로 링크마다 로컬 대리 파일 `<hash>.codex-links/<원격 경로 FNV-1a 해시>/<파일 이름>`을 만들고, 링크 대상을 그 경로(`<...:12>`, 줄 위치 유지, `/` 구분)로 바꾼다. 스트리밍 조각은 바꾸지 않는다(`item/completed`가 같은 id 항목을 통째로 교체함, 확인).
+  - 대리 파일 첫 줄은 `Airlock placeholder for the remote file <원격 경로>`, 나머지는 링크 줄 수만큼 빈 줄이다. airlock이 이 줄을 읽어 원격 파일로 바꿔 연다. 원격 프로젝트 밖 파일도 원격 파일로 열린다(확인: `/home/<사용자>/.bashrc`). 로컬에 같은 경로가 있는 파일(`/etc/hosts`)도 대리 파일을 거치므로 원격 파일이 열린다.
+  - 원격 폴더 이름으로 시작하는 상대경로로 바꾸는 방식은 위 이유로 버렸다.
 - 로그: `<로컬 데이터>/airlock/logs/codex-wrapper.log`. 설정 파일은 실행 파일 옆 `airlock-codex-wrapper.json`(`cliPath`, `logDir`, `logLevel`).
 - 원격 Linux codex: 공식 확장과 같은 버전의 linux VSIX에서 `extension/bin/linux-<arch>/`를 꺼내 원격 `~/.airlock/codex/<확장 버전>/linux-<arch>/`에 올린다(약 440MB, 버전마다 한 번. 탐침 때는 `~/.airlock-codex/`를 썼다).
 - 진행 계획
@@ -295,7 +301,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 | Claude 대화 기록 | `~/.claude/projects/<이름표>/*.jsonl` | `%USERPROFILE%\.claude\projects\<이름표>\*.jsonl` |
 | 이름표 = shadow 경로의 영숫자 외 문자를 `-`로 | `-Users-<사용자>-Library-Application-Support-Code-User-globalStorage-local-airlock-shadows-<hash>` (확인) | `C--Users-<사용자>-AppData-Roaming-Code-User-globalStorage-local-airlock-shadows-<hash>` |
 | Codex 대화 기록 (날짜별, 대화마다 작업 폴더=원격 경로 기록. shadow 경로와 무관) | `~/.codex/sessions/<년>/<월>/<일>/rollout-*.jsonl`, `~/.codex/*.sqlite` (확인) | `%USERPROFILE%\.codex\sessions\...` |
-| airlock 저장소: shadow, 워크스페이스 파일, Claude·Codex 세션 메타데이터(접속 토큰 포함) | `~/Library/Application Support/Code/User/globalStorage/local.airlock/` | `%APPDATA%\Code\User\globalStorage\local.airlock\` |
+| airlock 저장소: shadow, 워크스페이스 파일, Claude·Codex 세션 메타데이터(접속 토큰 포함), Codex 링크 대리 파일(`shadows/<hash>.codex-links/`) | `~/Library/Application Support/Code/User/globalStorage/local.airlock/` | `%APPDATA%\Code\User\globalStorage\local.airlock\` |
 | airlock 내부 상태(`globalState`: 폴더별 선택, 프록시 접속 정보) | `~/Library/Application Support/Code/User/globalStorage/state.vscdb` | `%APPDATA%\Code\User\globalStorage\state.vscdb` |
 | wrapper 2개, wrapper 로그 | `~/Library/Application Support/airlock/{bin,logs}/` | `%LOCALAPPDATA%\airlock\{bin,logs}\` |
 | VS Code 사용자 설정(`claudeCode.claudeProcessWrapper`, `chatgpt.cliExecutable`) | `~/Library/Application Support/Code/User/settings.json` | `%APPDATA%\Code\User\settings.json` |
@@ -329,6 +335,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 | `--add-dir=<fsPath>` 형식 | 관측된 동작 | 원격 경로가 그대로 넘어감 (무해, CLI 디버그 경고만 발생) |
 | shadow 프로젝트 설정의 HTTP 훅(PreToolUse, Stop) | 문서화된 동작 | 승인 전 diff와 응답 링크 대리 파일이 사라짐. 툴 차단과 MCP는 유지 |
 | cwd의 `CLAUDE.md` 로드 (`--setting-sources`에 `project` 포함) | 문서화된 동작 | 원격 위치 안내가 사라짐. 툴 차단과 MCP는 유지 |
+| Codex 링크 처리(절대경로만 파일 링크, `Uri.file`로 열고 줄 위치 선택, `item/completed`가 항목 교체) | 관측된 동작 | Codex 채팅의 파일 링크가 열리지 않거나 줄 위치를 잃음. 원격 실행에는 영향 없음 |
 
 ## 다음 단계
 

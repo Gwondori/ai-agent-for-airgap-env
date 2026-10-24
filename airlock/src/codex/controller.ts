@@ -14,7 +14,8 @@ import * as vscode from 'vscode';
 import { pingRemote } from '../setup/adapter';
 import * as shadowAdapter from '../shadow/adapter';
 import type { FolderRef } from '../shadow/model';
-import { findRemoteRoot } from '../shadow/service';
+import { findRemoteRoot, planShadow } from '../shadow/service';
+import { startCodexLinks } from './link/controller';
 import * as adapter from './remote/adapter';
 import { cachePaths, cacheRoot, downloadProgressText, marketplaceDownloadUrl, parseExtensionId, supportsCodex } from './remote/service';
 import { writeCodexEndpoint, writePendingCodexSession } from './session/controller';
@@ -32,10 +33,12 @@ function delay(ms: number): Promise<void> {
 /**
  * airlock 창이 열리면 가장 먼저 호출한다. 이 창의 원격 폴더에 대해 준비 중 Codex 세션 메타데이터를 기록하고 원격 폴더를 반환한다.
  * 이전 창의 exec-server 와 포트 전달은 창을 다시 열면 끝나므로 이전 접속 정보를 지운다.
+ * 채팅 파일 링크 대리 파일 감시도 시작한다.
  */
 export async function prepareCodexWindow(context: vscode.ExtensionContext): Promise<FolderRef | undefined> {
     const remote = findRemoteRoot(shadowAdapter.currentFolders());
     if (remote) {
+        context.subscriptions.push(startCodexLinks(context, planShadow(remote)));
         await writePendingCodexSession(context, remote);
     }
     return remote;

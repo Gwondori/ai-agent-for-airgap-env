@@ -117,6 +117,15 @@ airlock-for-codex 저장소(2026-10-23 ~ 10-24, 이후 폐기)에서 공식 Code
 - 대응: wrapper가 원격 절대경로 링크마다 로컬 대리 파일을 만들고 링크 대상을 그 절대경로로 바꾼다. airlock이 대리 파일 첫 줄의 원격 경로로 원격 파일을 연다. 원격 프로젝트 밖 `~/.bashrc`가 원격 파일로 열렸다.
 - 관측: airlock 창에서 확장이 스레드 작업 폴더(원격 경로)를 로컬에서 감시하려다 5초마다 `[git-init-watcher] ... ENOENT` 경고를 남긴다. 동작에는 영향이 없다.
 
+### Windows 10 노트북 시도 (2026-10-24, VS Code 1.143.1, 확장 26.1021.22027, 집 네트워크)
+
+- airlock 0.1.0(win32-x64) 설치는 로컬 창에서 됐다. `\\tsclient\...`(원격 데스크톱 드라이브)에서 바로 설치하면 VS Code가 UNC 호스트 접근을 막으므로 로컬로 복사해서 설치한다.
+- Claude Code는 로컬 창과 airlock 창(→ CM3588) 모두 정상 실행됐다.
+- Codex wrapper: 확장 폴더 탐색으로 `bin\windows-x86_64\codex.exe`(CLI 0.164.0-alpha.11.1)를 찾아 실행했고 `initialize`·`config/read`·`thread/list`가 정상으로 오갔다. Windows에서는 확장이 `-c features.windows_sandbox_service=true`를 인자에 더한다. 프로세스 cwd는 VS Code 설치 폴더다.
+- Codex 화면이 로컬 창과 airlock 창 모두에서 뜨지 않았다: "Codex could not start its user interface", 로그 `renderer_ready_timeout receivedWebviewMessage=false`(30초 동안 webview 메시지 없음). CLI와 무관하게 webview 로드 단계에서 막힌 것이다. VS Code 1.140 이후 Windows에서 Claude·Codex 사이드바 webview가 안 뜨는 보고(microsoft/vscode #339079, #341534, 이전 버전으로 내리면 회복)와 증상이 같다. 이 노트북에서는 Claude 화면은 떴다.
+- Codex 로그인이 되지 않은 상태였다(`401 Unauthorized`). 화면이 떠야 로그인할 수 있다.
+- 남은 확인은 회사 Windows에서 한다: Codex 화면이 뜨는 환경에서 airlock 창 E2E, Windows 경로(shadow·대리 파일 `C:/...` 링크), NAC `airlock.storageRoot`.
+
 ## 실험 절차 (당시 README)
 
 각 실험 전에 `wrapper.log`를 비우거나 옮겨 두면 읽기 쉽다. 패널을 연 직후와 새 대화를 시작한 뒤를 나눠 확인한다.

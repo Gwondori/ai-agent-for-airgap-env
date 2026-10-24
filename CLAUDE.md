@@ -255,13 +255,15 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 - shadow 공유: Claude와 같은 shadow 우선 워크스페이스를 쓴다. 워크스페이스 설정 `remote.extensionKind`에 두 공식 확장을 함께 둔다. Codex 세션 메타데이터는 shadow 옆 `<hash>.codex.json`이다.
 - wrapper: 요청의 작업 폴더가 shadow(또는 그 세션의 원격 경로)이면 `thread/start`·`thread/resume`·`thread/fork`·`turn/start`의 `cwd`와 `environments`를 원격 환경 하나로 바꾸고, 그 전에 `environment/add`를 보낸다. 환경이 어긋나면 Codex가 로컬에서 명령을 실행하므로(관측) 원격 환경 하나로 고정한다.
 - 로그: `<로컬 데이터>/airlock/logs/codex-wrapper.log`. 설정 파일은 실행 파일 옆 `airlock-codex-wrapper.json`(`cliPath`, `logDir`, `logLevel`).
-- 원격 Linux codex: 공식 확장과 같은 버전의 linux VSIX에서 `extension/bin/linux-<arch>/`를 꺼내 원격 `~/.airlock-codex/<버전>/`에 올린다(약 440MB, 버전마다 한 번).
+- 원격 Linux codex: 공식 확장과 같은 버전의 linux VSIX에서 `extension/bin/linux-<arch>/`를 꺼내 원격 `~/.airlock/codex/<확장 버전>/linux-<arch>/`에 올린다(약 440MB, 버전마다 한 번. 탐침 때는 `~/.airlock-codex/`를 썼다).
 - 진행 계획
   1. ~~Codex wrapper를 이 저장소로 이동~~ (로그 위치와 메타데이터 이름을 통합 규칙으로 변경)
   2. `airlock-common`: Codex 원격 명령 계약
   3. `airlock-remote`: codex 압축 해제, exec-server 시작·종료(토큰 인증, `127.0.0.1`), `vscode.env.asExternalUri`로 포트 전달
   4. `airlock`: Codex wrapper 배치와 `chatgpt.cliExecutable` 설정, 원격 codex 업로드, Codex 세션 메타데이터 기록, 두 공식 확장을 함께 다루는 워크스페이스 설정, 기존 저장소 이전(아래)
   5. Codex wrapper: 메타데이터의 exec-server 주소가 열릴 때까지 대기 (창을 다시 열면 이전 주소가 남아 있다). 끝내 열리지 않으면 바꾼 요청을 그대로 보내 CLI 오류로 막는다(로컬 실행 방지)
+  6. 패키징(wrapper 2개 포함)과 집(macOS → CM3588) E2E, 이후 Windows
+  7. 문서 정리
 - 확장 ID: `local.airlock`을 유지한다(2026-10-24 결정). 표시 이름만 바꾼다. 저장소 위치, `globalState`(폴더별 선택, 프록시 접속 정보), 설정 `airlock.*`은 그대로 이어진다.
 - **shadow 경로 규칙을 바꾸지 않는다.** Claude Code는 대화 기록을 작업 폴더 경로별(`~/.claude/projects/<경로를 -로 바꾼 이름>/`)로 저장하고, airlock 창의 작업 폴더는 shadow(`<저장소>/shadows/<hash>`)다(확인: `...-globalStorage-local-airlock-shadows-<hash>`). 확장 ID·저장소 위치·해시 규칙이 바뀌면 기존 대화 목록이 보이지 않는다. 이전 작업은 워크스페이스 파일의 설정과 표시 이름만 고치고 경로는 바꾸지 않는다.
   - 확장을 제거하면 VS Code가 저장소(shadow)를 지우지만 대화 파일은 `~/.claude`에 남는다. 다시 설치하면 같은 경로로 shadow가 만들어져 대화 목록이 다시 보인다.
@@ -270,8 +272,32 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - 현재 창이 airlock 창이고 방금 Codex 설정이 추가됐으며 Codex 공식 확장이 설치돼 있으면, 창을 다시 열어야 Codex가 로컬에서 실행된다고 안내한다.
   - `chatgpt.cliExecutable`이 다른 위치의 `airlock-codex-wrapper`를 가리키면(탐침용 수동 배치) 새 위치로 바꾼다.
   - 로컬 실행 방지: airlock 창이 열리면 Codex 세션 메타데이터를 원격 준비보다 먼저 기록한다. 메타데이터가 없으면 wrapper가 airlock 세션을 알아보지 못해 Codex가 shadow에서 로컬로 명령을 실행하기 때문이다.
-  6. 패키징(wrapper 2개 포함)과 집(macOS → CM3588) E2E, 이후 Windows
-  7. 문서 정리
+
+### 데이터 저장 위치
+
+대화 기록과 airlock 상태는 모두 로컬(공식 확장이 실행되는 PC)에 있다. 원격에는 프로젝트 파일 외에 airlock이 설치·실행하는 프로그램과 로그만 남는다. Windows 경로는 VS Code·CLI 기본 위치로 예상한 값이며 회사 PC에서 확인한다.
+
+| 항목 (로컬) | macOS | Windows (예상) |
+|---|---|---|
+| Claude 대화 기록 | `~/.claude/projects/<이름표>/*.jsonl` | `%USERPROFILE%\.claude\projects\<이름표>\*.jsonl` |
+| 이름표 = shadow 경로의 영숫자 외 문자를 `-`로 | `-Users-<사용자>-Library-Application-Support-Code-User-globalStorage-local-airlock-shadows-<hash>` (확인) | `C--Users-<사용자>-AppData-Roaming-Code-User-globalStorage-local-airlock-shadows-<hash>` |
+| Codex 대화 기록 (날짜별, 대화마다 작업 폴더=원격 경로 기록. shadow 경로와 무관) | `~/.codex/sessions/<년>/<월>/<일>/rollout-*.jsonl`, `~/.codex/*.sqlite` (확인) | `%USERPROFILE%\.codex\sessions\...` |
+| airlock 저장소: shadow, 워크스페이스 파일, Claude·Codex 세션 메타데이터(접속 토큰 포함) | `~/Library/Application Support/Code/User/globalStorage/local.airlock/` | `%APPDATA%\Code\User\globalStorage\local.airlock\` |
+| airlock 내부 상태(`globalState`: 폴더별 선택, 프록시 접속 정보) | `~/Library/Application Support/Code/User/globalStorage/state.vscdb` | `%APPDATA%\Code\User\globalStorage\state.vscdb` |
+| wrapper 2개, wrapper 로그 | `~/Library/Application Support/airlock/{bin,logs}/` | `%LOCALAPPDATA%\airlock\{bin,logs}\` |
+| VS Code 사용자 설정(`claudeCode.claudeProcessWrapper`, `chatgpt.cliExecutable`) | `~/Library/Application Support/Code/User/settings.json` | `%APPDATA%\Code\User\settings.json` |
+
+- `airlock.storageRoot`를 지정하면(회사 NAC 예: `%LOCALAPPDATA%\Temp\Home\airlock`) 저장소와 wrapper·로그가 그 아래로 가고, Claude 대화 이름표도 그 경로 기준이 된다(`C--Users-<사용자>-AppData-Local-Temp-Home-airlock-shadows-<hash>`). **한 번 정한 뒤 바꾸면 기존 Claude 대화 목록이 보이지 않는다.**
+
+| 항목 (원격, Linux) | 경로 | 내용 |
+|---|---|---|
+| 원격 확장 | `~/.vscode-server/extensions/local.airlock-remote-<버전>/` | airlock-remote |
+| 원격 확장 로그 | `~/.vscode-server/data/logs/<날짜>/.../local.airlock-remote/` | 실행한 명령(앞 200자)이 남는다 |
+| Codex 프로그램 | `~/.airlock/codex/<확장 버전>/linux-<arch>/` | 약 440MB, 버전마다 한 번 |
+| Codex 실행 보조 임시 파일 | `~/.codex/tmp/arg0/` | exec-server가 만든다(확인) |
+| 대화 기록 | 없음 | |
+
+- 관측: CM3588의 `~/.claude`, `~/.claude.json`이 실험 기간에 바뀌었다. Codex 실험 창(워크스페이스 설정에 Codex만 로컬 실행으로 둠)에서 Claude 공식 확장이 원격 쪽에서 실행된 것으로 본다. 합친 airlock 워크스페이스는 두 공식 확장을 모두 로컬 실행으로 두므로 해당하지 않는다.
 
 ## 업데이트 위험 요소
 

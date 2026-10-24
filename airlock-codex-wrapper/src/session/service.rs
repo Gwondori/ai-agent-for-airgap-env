@@ -16,13 +16,16 @@ pub fn metadata_path_for(shadow: &Path) -> Option<PathBuf> {
 }
 
 /// 메타데이터 내용을 해석하고 버전과 필수 값을 확인한다.
+///
+/// `execServerUrl` 은 비어 있어도 된다. airlock 이 원격 exec-server 를 준비하는 동안의 상태이며, 이때도 airlock 세션으로 알아봐야
+/// Codex 가 shadow 에서 로컬로 명령을 실행하지 않는다.
 pub fn parse(text: &str) -> Result<SessionMetadata, String> {
     let metadata: SessionMetadata = serde_json::from_str(text).map_err(|err| err.to_string())?;
     if metadata.version != SESSION_METADATA_VERSION
     {
         return Err(format!("unsupported version {} (expected {})", metadata.version, SESSION_METADATA_VERSION));
     }
-    let required = [("remotePath", &metadata.remote_path), ("environmentId", &metadata.environment_id), ("execServerUrl", &metadata.exec_server_url)];
+    let required = [("remotePath", &metadata.remote_path), ("environmentId", &metadata.environment_id)];
     if let Some((name, _)) = required.iter().find(|(_, value)| value.trim().is_empty())
     {
         return Err(format!("{} is empty", name));
@@ -63,6 +66,14 @@ mod tests {
     #[test]
     fn empty_required_value_is_rejected() {
         assert!(parse(&metadata_json(SESSION_METADATA_VERSION, " ")).unwrap_err().contains("remotePath"));
+    }
+
+    #[test]
+    fn pending_metadata_is_still_a_session() {
+        let text = metadata_json(SESSION_METADATA_VERSION, "/home/u/proj").replace("ws://127.0.0.1:9000", "");
+        let metadata = parse(&text).expect("parse");
+        assert!(!metadata.is_ready());
+        assert!(parse(&metadata_json(SESSION_METADATA_VERSION, "/home/u/proj")).expect("parse").is_ready());
     }
 
     #[test]

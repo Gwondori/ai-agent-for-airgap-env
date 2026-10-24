@@ -90,6 +90,24 @@ pub fn candidate_paths(message: &Value) -> Vec<String> {
     paths
 }
 
+/// exec-server 주소 스킴.
+const WEBSOCKET_SCHEMES: [&str; 2] = ["ws://", "wss://"];
+/// 주소의 authority 가 끝나는 문자.
+const AUTHORITY_END: [char; 3] = ['/', '?', '#'];
+
+/// WebSocket 주소에서 접속할 `host:port` 를 꺼낸다. 포트가 없거나 형식이 다르면 None.
+/// exec-server 가 준비됐는지 TCP 접속으로 확인할 때 쓴다.
+pub fn socket_address(url: &str) -> Option<String> {
+    let rest = WEBSOCKET_SCHEMES.iter().find_map(|scheme| url.get(..scheme.len()).filter(|head| head.eq_ignore_ascii_case(scheme)).map(|_| &url[scheme.len()..]))?;
+    let authority = rest.split(AUTHORITY_END).next()?;
+    let port = authority.rsplit_once(':')?.1;
+    if authority.is_empty() || port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) || authority.ends_with(']')
+    {
+        return None;
+    }
+    Some(authority.to_owned())
+}
+
 /// 원격 경로 구분 문자. 원격은 POSIX 경로다.
 const REMOTE_SEPARATOR: char = '/';
 
@@ -316,6 +334,17 @@ mod tests {
         assert_eq!(candidate_paths(&message), vec![String::from(SHADOW), String::from(REMOTE), String::from("/other")]);
         assert!(candidate_paths(&json!({"method": "x", "params": {"cwd": SHADOW}})).is_empty());
         assert!(candidate_paths(&json!({"id": "1", "result": {"cwd": SHADOW}})).is_empty());
+    }
+
+    #[test]
+    fn socket_address_comes_from_websocket_url() {
+        assert_eq!(socket_address("ws://localhost:51234").as_deref(), Some("localhost:51234"));
+        assert_eq!(socket_address("WS://127.0.0.1:9000/path?x=1").as_deref(), Some("127.0.0.1:9000"));
+        assert_eq!(socket_address("wss://[::1]:8443").as_deref(), Some("[::1]:8443"));
+        assert_eq!(socket_address("ws://localhost"), None);
+        assert_eq!(socket_address("ws://[::1]"), None);
+        assert_eq!(socket_address("http://localhost:80"), None);
+        assert_eq!(socket_address(""), None);
     }
 
     #[test]

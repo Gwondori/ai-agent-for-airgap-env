@@ -268,8 +268,13 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
      - 확장 호스트가 비정상 종료되면 exec-server가 남으므로 `~/.airlock/codex/run/<확장 호스트 pid>.pid`를 남기고, 다음 시작 때 주인이 없고 명령행이 exec-server인 것만 종료한다.
      - 설치는 같은 디렉터리의 임시 위치에 `tar -xzf`로 풀고 실행 파일을 확인한 뒤 이름을 바꿔 넣는다. 압축 파일과 임시 위치는 항상 지운다.
      - CM3588 WSL2에서 adapter 단독 시험: 165MB 압축 해제 5초, 버려진 exec-server(자기 프로세스 그룹으로 남음)를 다음 정리에서 종료·pid 파일 삭제 확인.
-  4. `airlock`: Codex wrapper 배치와 `chatgpt.cliExecutable` 설정, 원격 codex 업로드, Codex 세션 메타데이터 기록, 두 공식 확장을 함께 다루는 워크스페이스 설정, 기존 저장소 이전(아래)
-  5. Codex wrapper: 메타데이터의 exec-server 주소가 열릴 때까지 대기 (창을 다시 열면 이전 주소가 남아 있다). 끝내 열리지 않으면 바꾼 요청을 그대로 보내 CLI 오류로 막는다(로컬 실행 방지)
+  4. ~~`airlock`: Codex wrapper 배치와 `chatgpt.cliExecutable` 설정, 원격 codex 업로드, Codex 세션 메타데이터 기록, 두 공식 확장을 함께 다루는 워크스페이스 설정, 기존 저장소 이전(아래)~~
+     - 4a 공용 `shadow`·`setup`에서 Claude 부분 분리(`AgentSession`), 4b 워크스페이스에 Codex 추가·준비 중 메타데이터·기존 워크스페이스 이전, 4c `airlock/src/codex/setup/`(Codex 확장이 설치돼 있을 때만, codex CLI 직접 지정은 wrapper 설정 `cliPath`로 옮김), 4d `airlock/src/codex/controller.ts`·`codex/remote/`(Marketplace에서 원격 플랫폼 VSIX를 받아 `extension/bin/<binDir>/`만 tar.gz로 묶어 업로드, 압축은 `<저장소>/codex/<확장 버전>/`에 캐시)
+     - 로컬 PC가 Marketplace에 닿지 않으면 오류 문구가 알려 주는 캐시 위치(`<저장소>/codex/<버전>/linux-x64.vsix`)에 VSIX를 직접 두면 된다.
+  5. ~~Codex wrapper: 메타데이터의 exec-server 주소가 열릴 때까지 대기~~
+     - `execServerUrl`이 비어 있어도(준비 중) airlock 세션으로 인식한다. 버리면 일반 세션이 되어 Codex가 로컬에서 명령을 실행한다.
+     - 세션 요청이 오면 주소가 채워지고 TCP 접속이 될 때까지 메타데이터를 다시 읽으며 최대 15초 기다린다. 기다리는 동안 확장 -> CLI 요청이 모두 멈추므로 짧게 둔다. 한 번 포기한 주소로는 메타데이터가 바뀔 때까지 다시 기다리지 않는다.
+     - 끝내 준비되지 않으면 원격 환경을 등록하지 않고 바꾼 요청만 보낸다. CLI가 알 수 없는 환경 오류를 내므로 로컬에서 실행되지 않는다(원격 Codex 첫 설치처럼 오래 걸리면 그동안의 대화는 오류).
   6. 패키징(wrapper 2개 포함)과 집(macOS → CM3588) E2E, 이후 Windows
   7. 문서 정리
 - 확장 ID: `local.airlock`을 유지한다(2026-10-24 결정). 표시 이름만 바꾼다. 저장소 위치, `globalState`(폴더별 선택, 프록시 접속 정보), 설정 `airlock.*`은 그대로 이어진다.

@@ -6,6 +6,7 @@
 
 use std::collections::HashSet;
 use std::io::{self, Write};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
@@ -20,6 +21,13 @@ use crate::session::model::SessionMetadata;
 
 /// `environment/add` 응답을 기다리는 최대 시간. 등록은 접속하지 않고 끝나므로 넉넉하게 둔다.
 const ENVIRONMENT_ADD_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// exec-server 가 준비되기를 기다리는 최대 시간. 창이 열릴 때 airlock 이 exec-server 를 띄우는 시간을 덮는다.
+/// 기다리는 동안 확장 -> CLI 요청이 모두 멈추므로 짧게 둔다. 원격 Codex 를 처음 설치하는 경우처럼 더 오래 걸리면 그 요청은 오류로 끝난다.
+const READY_TIMEOUT: Duration = Duration::from_secs(15);
+/// 메타데이터를 다시 읽는 간격과 TCP 접속 확인 제한 시간.
+const READY_POLL_INTERVAL: Duration = Duration::from_millis(500);
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// JSON-RPC 메시지 구분 문자.
 const LINE_FEED: u8 = b'\n';
@@ -40,11 +48,21 @@ pub struct RequestRewriter {
     sessions: Vec<KnownSession>,
     /// 메타데이터가 없던 경로. 요청마다 파일을 확인하지 않기 위해 기억한다.
     ordinary_paths: HashSet<String>,
+    ready_timeout: Duration,
+    /// 기다리다 포기한 exec-server 주소(빈 값 포함). 메타데이터가 바뀔 때까지 다시 기다리지 않는다.
+    abandoned_url: Option<String>,
 }
 
 impl RequestRewriter {
     pub fn new(responses: Receiver<WrapperResponse>) -> Self {
-        Self { responses, registered: None, next_request: 0, sessions: Vec::new(), ordinary_paths: HashSet::new() }
+        Self { responses, registered: None, next_request: 0, sessions: Vec::new(), ordinary_paths: HashSet::new(), ready_timeout: READY_TIMEOUT, abandoned_url: None }
+    }
+
+    /// exec-server 준비를 기다리는 시간을 바꾼다. 테스트에서 기다리지 않게 할 때 쓴다.
+    #[cfg(test)]
+    fn with_ready_timeout(mut self, timeout: Duration) -> Self {
+        self.ready_timeout = timeout;
+        self
     }
 
     /// 요청에 실린 경로 중 shadow 가 있으면 세션으로 알아 둔다.
@@ -75,21 +93,55 @@ impl RequestRewriter {
         self.sessions.iter().find(|known| known.shadow == path || service::same_remote_path(&known.remote_path, path))
     }
 
-    /// 작업 폴더에 해당하는 세션의 최신 메타데이터를 읽는다. 메타데이터가 사라졌으면 None 을 반환한다.
-    fn resolve(&self, path: &str) -> Option<SessionMetadata> {
+    /// 작업 폴더에 해당하는 세션의 shadow 와 최신 메타데이터를 읽는다. 메타데이터가 사라졌으면 None 을 반환한다.
+    fn resolve(&self, path: &str) -> Option<(String, SessionMetadata)> {
         let known = self.find_known(path)?;
         let metadata = session::adapter::find_for_cwd(&known.shadow);
         if metadata.is_none()
         {
             log::warn!("airlock session metadata disappeared shadow={}", known.shadow);
         }
-        metadata
+        metadata.map(|metadata| (known.shadow.clone(), metadata))
+    }
+
+    /// exec-server 주소가 채워지고 TCP 로 접속될 때까지 메타데이터를 다시 읽으며 기다린다. 시간이 지나면 마지막으로 읽은 메타데이터를 반환한다.
+    /// 한 번 포기한 주소로는 다시 기다리지 않는다. airlock 이 메타데이터를 고치면 그때 다시 기다린다.
+    fn wait_until_ready(&mut self, shadow: &str, mut session: SessionMetadata) -> SessionMetadata {
+        if self.registered.as_ref() == Some(&RegisteredEnvironment::from(&session)) || self.abandoned_url.as_deref() == Some(session.exec_server_url.as_str())
+        {
+            return session;
+        }
+        let deadline = Instant::now() + self.ready_timeout;
+        loop
+        {
+            if session.is_ready() && is_reachable(&session.exec_server_url)
+            {
+                self.abandoned_url = None;
+                return session;
+            }
+            if Instant::now() >= deadline
+            {
+                log::warn!("exec-server not ready after {:?} url={:?}", self.ready_timeout, session.exec_server_url);
+                self.abandoned_url = Some(session.exec_server_url.clone());
+                return session;
+            }
+            std::thread::sleep(READY_POLL_INTERVAL);
+            if let Some(latest) = session::adapter::find_for_cwd(shadow)
+            {
+                session = latest;
+            }
+        }
     }
 
     /// 원격 환경이 아직 등록되지 않았거나 접속 정보가 바뀌었으면 `environment/add` 를 보내고 응답을 기다린다.
     ///
     /// 등록에 실패해도 바꾼 요청은 그대로 보낸다. 이때 CLI 가 알 수 없는 환경으로 오류를 내므로 로컬에서 실행되지 않는다.
     fn ensure_environment(&mut self, session: &SessionMetadata, dst: &mut dyn Write) -> io::Result<()> {
+        if !session.is_ready()
+        {
+            log::warn!("exec-server is not prepared yet; {} stays unregistered and the request will fail instead of running locally", session.environment_id);
+            return Ok(());
+        }
         let wanted = RegisteredEnvironment::from(session);
         if self.registered.as_ref() == Some(&wanted)
         {
@@ -136,9 +188,10 @@ impl LineForwarder for RequestRewriter {
             Err(_) => return pass(line, dst),
         };
         self.learn(&message);
-        let Some(session) = service::session_cwd(&message).and_then(|cwd| self.resolve(&cwd)) else {
+        let Some((shadow, session)) = service::session_cwd(&message).and_then(|cwd| self.resolve(&cwd)) else {
             return pass(line, dst);
         };
+        let session = self.wait_until_ready(&shadow, session);
         self.ensure_environment(&session, dst)?;
         service::rewrite(&mut message, &session);
         let sent = write_message(&message, dst)?;
@@ -173,6 +226,17 @@ impl LineForwarder for ResponseFilter {
     }
 }
 
+/// exec-server 주소로 TCP 접속이 되는지 확인한다.
+fn is_reachable(url: &str) -> bool {
+    let Some(address) = service::socket_address(url) else {
+        return false;
+    };
+    let Ok(addresses) = address.to_socket_addrs() else {
+        return false;
+    };
+    addresses.into_iter().any(|socket| TcpStream::connect_timeout(&socket, CONNECT_TIMEOUT).is_ok())
+}
+
 /// 받은 줄을 그대로 쓴다.
 fn pass(line: &[u8], dst: &mut dyn Write) -> io::Result<Forwarded> {
     dst.write_all(line)?;
@@ -201,8 +265,16 @@ mod tests {
 
     const REMOTE: &str = "/home/u/proj";
 
+    /// 접속되지 않는 exec-server 주소. 테스트는 기다리지 않게 대기 시간을 0 으로 둔다.
+    const UNREACHABLE_URL: &str = "ws://127.0.0.1:9000";
+
     /// shadow 디렉터리와 메타데이터를 만들고 shadow 경로를 반환한다.
     fn make_shadow(root: &Path) -> String {
+        make_shadow_with(root, UNREACHABLE_URL)
+    }
+
+    /// 주어진 exec-server 주소로 shadow 디렉터리와 메타데이터를 만든다.
+    fn make_shadow_with(root: &Path, exec_server_url: &str) -> String {
         let shadow = root.join("proj");
         std::fs::create_dir_all(&shadow).expect("create shadow");
         let metadata = json!({
@@ -211,7 +283,7 @@ mod tests {
             "remoteAuthority": "ssh-remote+host",
             "remotePath": REMOTE,
             "environmentId": "airlock-proj",
-            "execServerUrl": "ws://127.0.0.1:9000",
+            "execServerUrl": exec_server_url,
         });
         write_file(&crate::session::service::metadata_path_for(&shadow).expect("path"), &metadata.to_string());
         shadow.to_str().expect("utf-8 path").to_owned()
@@ -227,7 +299,7 @@ mod tests {
         let shadow = make_shadow(&root);
         let (sender, receiver) = mpsc::channel();
         sender.send(WrapperResponse { id: service::wrapper_request_id(1), error: None }).expect("send");
-        let mut rewriter = RequestRewriter::new(receiver);
+        let mut rewriter = RequestRewriter::new(receiver).with_ready_timeout(Duration::ZERO);
         let mut output: Vec<u8> = Vec::new();
 
         let thread = format!("{}\n", json!({"id": "a", "method": "thread/start", "params": {"cwd": shadow}}));
@@ -251,7 +323,7 @@ mod tests {
         let shadow = make_shadow(&root);
         let (sender, receiver) = mpsc::channel();
         sender.send(WrapperResponse { id: service::wrapper_request_id(1), error: None }).expect("send");
-        let mut rewriter = RequestRewriter::new(receiver);
+        let mut rewriter = RequestRewriter::new(receiver).with_ready_timeout(Duration::ZERO);
         let mut output: Vec<u8> = Vec::new();
 
         let config = format!("{}\n", json!({"id": "c", "method": "config/read", "params": {"cwd": shadow}}));
@@ -269,9 +341,45 @@ mod tests {
     }
 
     #[test]
+    fn pending_session_is_rewritten_without_registering() {
+        let root = scratch_dir("rewrite-pending");
+        let shadow = make_shadow_with(&root, "");
+        let (_sender, receiver) = mpsc::channel();
+        let mut rewriter = RequestRewriter::new(receiver).with_ready_timeout(Duration::ZERO);
+        let mut output: Vec<u8> = Vec::new();
+        let thread = format!("{}\n", json!({"id": "a", "method": "thread/start", "params": {"cwd": shadow}}));
+        assert!(matches!(rewriter.forward(thread.as_bytes(), &mut output).expect("forward"), Forwarded::Rewritten(_)));
+        let sent = lines(&output);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["method"], "thread/start");
+        assert_eq!(sent[0]["params"]["environments"][0]["environmentId"], "airlock-proj");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reachable_exec_server_is_registered_without_waiting() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let url = format!("ws://{}", listener.local_addr().expect("address"));
+        let root = scratch_dir("rewrite-ready");
+        let shadow = make_shadow_with(&root, &url);
+        let (sender, receiver) = mpsc::channel();
+        sender.send(WrapperResponse { id: service::wrapper_request_id(1), error: None }).expect("send");
+        let mut rewriter = RequestRewriter::new(receiver);
+        let mut output: Vec<u8> = Vec::new();
+        let started = Instant::now();
+        let thread = format!("{}\n", json!({"id": "a", "method": "thread/start", "params": {"cwd": shadow}}));
+        rewriter.forward(thread.as_bytes(), &mut output).expect("forward");
+        assert!(started.elapsed() < READY_TIMEOUT);
+        let sent = lines(&output);
+        assert_eq!(sent[0]["method"], "environment/add");
+        assert_eq!(sent[0]["params"]["execServerUrl"], url);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn remote_path_alone_is_not_a_session() {
         let (_sender, receiver) = mpsc::channel();
-        let mut rewriter = RequestRewriter::new(receiver);
+        let mut rewriter = RequestRewriter::new(receiver).with_ready_timeout(Duration::ZERO);
         let mut output: Vec<u8> = Vec::new();
         let turn = format!("{}\n", json!({"id": "t", "method": "turn/start", "params": {"environments": [{"environmentId": "local", "cwd": REMOTE}]}}));
         assert_eq!(rewriter.forward(turn.as_bytes(), &mut output).expect("forward"), Forwarded::Passed);
@@ -281,7 +389,7 @@ mod tests {
     fn ordinary_lines_pass_byte_for_byte() {
         let root = scratch_dir("rewrite-plain");
         let (_sender, receiver) = mpsc::channel();
-        let mut rewriter = RequestRewriter::new(receiver);
+        let mut rewriter = RequestRewriter::new(receiver).with_ready_timeout(Duration::ZERO);
         let mut output: Vec<u8> = Vec::new();
         let line = format!("{}\r\n", json!({"id": 1, "method": "thread/start", "params": {"cwd": root}}));
         assert_eq!(rewriter.forward(line.as_bytes(), &mut output).expect("forward"), Forwarded::Passed);

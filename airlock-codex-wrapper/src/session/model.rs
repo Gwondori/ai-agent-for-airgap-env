@@ -23,11 +23,18 @@ pub struct SessionMetadata {
     pub remote_path: String,
     /// app-server 에 등록할 원격 환경 id.
     pub environment_id: String,
-    /// 원격 exec-server 에 접속할 WebSocket 주소.
+    /// 원격 exec-server 에 접속할 WebSocket 주소. 비어 있으면 airlock 이 아직 준비 중이다.
     pub exec_server_url: String,
     /// exec-server 접속 토큰. 없으면 인증 없이 접속한다.
     #[serde(default)]
     pub auth_bearer_token: Option<String>,
+}
+
+impl SessionMetadata {
+    /// exec-server 접속 주소가 채워졌는지 확인한다.
+    pub fn is_ready(&self) -> bool {
+        !self.exec_server_url.trim().is_empty()
+    }
 }
 
 impl fmt::Debug for SessionMetadata {

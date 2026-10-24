@@ -259,8 +259,13 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 - 원격 Linux codex: 공식 확장과 같은 버전의 linux VSIX에서 `extension/bin/linux-<arch>/`를 꺼내 원격 `~/.airlock/codex/<확장 버전>/linux-<arch>/`에 올린다(약 440MB, 버전마다 한 번. 탐침 때는 `~/.airlock-codex/`를 썼다).
 - 진행 계획
   1. ~~Codex wrapper를 이 저장소로 이동~~ (로그 위치와 메타데이터 이름을 통합 규칙으로 변경)
-  2. `airlock-common`: Codex 원격 명령 계약
-  3. `airlock-remote`: codex 압축 해제, exec-server 시작·종료(토큰 인증, `127.0.0.1`), `vscode.env.asExternalUri`로 포트 전달
+  2. ~~`airlock-common`: Codex 원격 명령 계약~~ (`airlock-common/codex`: `airlock-remote.codexStatus`·`codexInstall`·`codexStart`, `RemotePing.codexProtocolVersion`)
+  3. ~~`airlock-remote`: codex 압축 해제, exec-server 시작·종료(토큰 인증, `127.0.0.1`), `vscode.env.asExternalUri`로 포트 전달~~ (`airlock-remote/src/codex/`, 버전 0.1.0)
+     - exec-server는 `--listen ws://127.0.0.1:0`으로 띄우고 stdout 첫 줄(`ws://127.0.0.1:<port>`)로 포트를 받는다. 토큰은 `--ws-token-sha256`에 해시만 넘겨 프로세스 인자에 남지 않게 한다. 포트 전달 주소의 `localhost`도 Codex가 루프백으로 받아들인다(`connect_options.rs`).
+     - 확장 호스트마다 하나만 띄우고 같은 확장 버전 요청에는 같은 접속 정보를 돌려준다. 새 프로세스 그룹으로 실행해 종료할 때 하위 셸까지 끝낸다.
+     - 확장 호스트가 비정상 종료되면 exec-server가 남으므로 `~/.airlock/codex/run/<확장 호스트 pid>.pid`를 남기고, 다음 시작 때 주인이 없고 명령행이 exec-server인 것만 종료한다.
+     - 설치는 같은 디렉터리의 임시 위치에 `tar -xzf`로 풀고 실행 파일을 확인한 뒤 이름을 바꿔 넣는다. 압축 파일과 임시 위치는 항상 지운다.
+     - CM3588 WSL2에서 adapter 단독 시험: 165MB 압축 해제 5초, 버려진 exec-server(자기 프로세스 그룹으로 남음)를 다음 정리에서 종료·pid 파일 삭제 확인.
   4. `airlock`: Codex wrapper 배치와 `chatgpt.cliExecutable` 설정, 원격 codex 업로드, Codex 세션 메타데이터 기록, 두 공식 확장을 함께 다루는 워크스페이스 설정, 기존 저장소 이전(아래)
   5. Codex wrapper: 메타데이터의 exec-server 주소가 열릴 때까지 대기 (창을 다시 열면 이전 주소가 남아 있다). 끝내 열리지 않으면 바꾼 요청을 그대로 보내 CLI 오류로 막는다(로컬 실행 방지)
   6. 패키징(wrapper 2개 포함)과 집(macOS → CM3588) E2E, 이후 Windows

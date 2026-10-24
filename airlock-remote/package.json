@@ -1,8 +1,8 @@
 {
     "name": "airlock-remote",
     "displayName": "Airlock Remote",
-    "description": "Remote side of Airlock for AI Agent. Runs commands on the remote host for the local Airlock extension.",
-    "version": "0.0.4",
+    "description": "Remote side of Airlock for AI Agent. Runs commands and the Codex exec-server on the remote host for the local Airlock extension.",
+    "version": "0.1.0",
     "license": "MIT",
     "publisher": "local",
     "icon": "media/icon.png",
@@ -35,6 +35,21 @@
                 "command": "airlock-remote.ping",
                 "title": "Airlock Remote Status (internal)",
                 "category": "Airlock"
+            },
+            {
+                "command": "airlock-remote.codexStatus",
+                "title": "Codex Remote Status (internal)",
+                "category": "Airlock"
+            },
+            {
+                "command": "airlock-remote.codexInstall",
+                "title": "Install Codex on Remote (internal)",
+                "category": "Airlock"
+            },
+            {
+                "command": "airlock-remote.codexStart",
+                "title": "Start Codex Exec Server (internal)",
+                "category": "Airlock"
             }
         ],
         "menus": {
@@ -49,6 +64,18 @@
                 },
                 {
                     "command": "airlock-remote.ping",
+                    "when": "false"
+                },
+                {
+                    "command": "airlock-remote.codexStatus",
+                    "when": "false"
+                },
+                {
+                    "command": "airlock-remote.codexInstall",
+                    "when": "false"
+                },
+                {
+                    "command": "airlock-remote.codexStart",
                     "when": "false"
                 }
             ]

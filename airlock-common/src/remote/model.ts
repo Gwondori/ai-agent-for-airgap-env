@@ -15,4 +15,6 @@ export interface RemotePing {
     version: string;
     /** Claude Code 명령 실행 계약(claude-code/exec) 버전. */
     protocolVersion: number;
+    /** Codex 계약(codex) 버전. Codex 를 지원하지 않는 이전 airlock-remote 에는 없다. */
+    codexProtocolVersion?: number;
 }

@@ -7,7 +7,8 @@
     "exports": {
         "./logger": "./src/core/logger.ts",
         "./remote": "./src/remote/model.ts",
-        "./claude-code/exec": "./src/claude-code/exec/model.ts"
+        "./claude-code/exec": "./src/claude-code/exec/model.ts",
+        "./codex": "./src/codex/model.ts"
     },
     "scripts": {
         "typecheck": "tsc --noEmit -p ."

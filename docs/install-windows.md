@@ -17,7 +17,7 @@ Windows PC에 Rust MSVC 툴체인(Visual Studio Build Tools)과 Node.js가 있�
 powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1
 ```
 
-결과: `release\windows-x64\`와 `release\airlock-windows-x64.zip`. macOS/Linux에서 크로스 빌드하려면 `scripts/package-windows.sh`를 사용한다. airlock.vsix는 wrapper 때문에 플랫폼별 패키지(`win32-x64`)다.
+결과: `release\win32-x64\`와 `release\airlock-win32-x64.zip`. macOS/Linux에서 크로스 빌드하려면 `scripts/package-windows.sh`를 사용한다. airlock.vsix는 wrapper 때문에 플랫폼별 패키지(`win32-x64`)다.
 
 ## 전제 조건
 

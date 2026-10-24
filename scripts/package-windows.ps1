@@ -2,7 +2,7 @@
 # airlock-remote.vsix 도 따로 넣는다. airlock 이 원격에 자동 설치하지 못할 때 직접 설치하는 용도다.
 #
 # 사용법 (저장소 루트에서): powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1
-# 결과: release\windows-<arch>\ 와 release\airlock-windows-<arch>.zip
+# 결과: release\win32-<arch>\ 와 release\airlock-win32-<arch>.zip (scripts/package-all.sh 와 같은 이름)
 # 전제: rustup MSVC 툴체인(Visual Studio Build Tools), Node.js. npm install 은 이 스크립트가 수행한다.
 # C 런타임 정적 링크는 저장소 루트 .cargo\config.toml 에서 지정한다.
 [CmdletBinding()]
@@ -16,8 +16,8 @@ $Root = Split-Path -Parent $PSScriptRoot
 $Manifest = Join-Path $Root 'airlock-claude-code-wrapper\Cargo.toml'
 $CodexManifest = Join-Path $Root 'airlock-codex-wrapper\Cargo.toml'
 $Arch = if ([Environment]::Is64BitOperatingSystem -and $env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
-$Out = Join-Path $Root "release\windows-$Arch"
-$Zip = Join-Path $Root "release\airlock-windows-$Arch.zip"
+$Out = Join-Path $Root "release\win32-$Arch"
+$Zip = Join-Path $Root "release\airlock-win32-$Arch.zip"
 
 function Invoke-Step {
     param([string]$Name, [scriptblock]$Action)

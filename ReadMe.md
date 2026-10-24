@@ -521,7 +521,7 @@ node scripts/bundle-airlock.mjs [--wrapper <wrapper 경로>] [--target <예: win
 | `scripts/deploy-remote.sh <ssh 호스트>` | airlock-remote를 빌드해 원격 VS Code Server CLI로 직접 설치 |
 | `scripts/render-icons.mjs` (`npm run icons`) | `media/icon.svg` → 256px `icon.png` |
 
-결과물은 `release/windows-x64/`(`airlock.vsix`, 예비용 `airlock-remote.vsix`, `INSTALL.md`)와 zip이다.
+결과물은 `release/win32-x64/`(`airlock.vsix`, 예비용 `airlock-remote.vsix`, `INSTALL.md`)와 zip이다.
 
 ### 개발 시 주의
 

@@ -1,6 +1,6 @@
 # Airlock for AI Agent
 
-> 저장소 이름이 airlock-for-claude-code에서 airlock-for-ai-agent로 바뀌었다. Codex 공식 확장 지원은 `codex` 브랜치에서 진행 중이며, 아래 설명은 아직 Claude Code 기준이다.
+> 저장소 이름이 airlock-for-claude-code에서 airlock-for-ai-agent로 바뀌었다. Codex 공식 확장도 지원한다(macOS 로컬에서 확인, Windows 확인 중). 아래 설명은 아직 Claude Code 기준이다.
 
 폐쇄망(인터넷 불가) 원격 서버를 VS Code Remote-SSH로 열었을 때, **Claude Code는 인터넷이 되는 로컬 PC에서 실행하고 파일·명령 작업만 원격으로 프록시**하는 VS Code 확장이다.
 

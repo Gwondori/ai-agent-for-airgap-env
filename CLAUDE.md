@@ -253,7 +253,9 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 - `airlock` 확장 시제품: 로거, `Airlock: Attach Shadow Folder` / `Airlock: Detach Shadow Folder` 명령, 자동 attach, 프록시 MCP 서버(`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`), 자가 점검, 창이 열릴 때 세션 파일 갱신. 단위 테스트 92개 통과. 원격 단일 폴더 창에서 attach(세션 파일 생성 후 워크스페이스 열기) → 공식 확장이 로컬에서 shadow cwd로 실행되고, detach → 단일 폴더 창과 원격 실행으로 돌아옴을 확인했다. 이미 attach된 창에서 attach하면 세션 파일만 다시 기록한다. shadow `CLAUDE.md` 안내가 실제 대화에 반영됨을 확인했다.
 - `airlock-remote` 시제품: `airlock-remote.exec` 명령(요청 검증, `$SHELL -c` 실행, 출력 크기 제한, 시간 제한 시 프로세스 그룹 종료), `airlock-remote.ripgrep` 명령(번들 rg를 셸 없이 실행), `airlock-remote.ping` 명령(버전 확인). 단위 테스트 10개 통과. CM3588 VS Code Server에 VSIX로 설치해 동작을 확인했다.
 
-## Codex 지원 (진행 중, `codex` 브랜치)
+## Codex 지원 (진행 중)
+
+2026-10-24 `codex` 브랜치를 `main`에 합쳤다(집 macOS → CM3588 WSL2 E2E 통과). Windows 로컬 확인이 남았다.
 
 공식 Codex 확장(`openai.chatgpt`)도 같은 창에서 로컬로 실행한다. 탐침·실험 기록은 [docs/codex-probe-notes.md](docs/codex-probe-notes.md)에 있다(airlock-for-codex 저장소에서 옮겼고, 그 저장소는 2026-10-24 폐기했다). 2026-10-24 결정: 별도 확장을 만들지 않고 이 저장소의 airlock·airlock-remote 하나로 Claude와 Codex를 함께 지원한다.
 
@@ -283,7 +285,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
      - `execServerUrl`이 비어 있어도(준비 중) airlock 세션으로 인식한다. 버리면 일반 세션이 되어 Codex가 로컬에서 명령을 실행한다.
      - 세션 요청이 오면 주소가 채워지고 TCP 접속이 될 때까지 메타데이터를 다시 읽으며 최대 15초 기다린다. 기다리는 동안 확장 -> CLI 요청이 모두 멈추므로 짧게 둔다. 한 번 포기한 주소로는 메타데이터가 바뀔 때까지 다시 기다리지 않는다.
      - 끝내 준비되지 않으면 원격 환경을 등록하지 않고 바꾼 요청만 보낸다. CLI가 알 수 없는 환경 오류를 내므로 로컬에서 실행되지 않는다(원격 Codex 첫 설치처럼 오래 걸리면 그동안의 대화는 오류).
-  6. 패키징(wrapper 2개 포함)과 집(macOS → CM3588) E2E, 이후 Windows
+  6. 패키징(wrapper 2개 포함)과 집(macOS → CM3588) E2E ~~완료~~(Claude·Codex 대화, 원격 Codex 자동 준비, 채팅 파일 링크, 기존 워크스페이스 이전과 Claude 대화 목록 유지, 원격 창 wrapper 교체), 이후 Windows
   7. 문서 정리
 - 확장 ID: `local.airlock`을 유지한다(2026-10-24 결정). 표시 이름만 바꾼다. 저장소 위치, `globalState`(폴더별 선택, 프록시 접속 정보), 설정 `airlock.*`은 그대로 이어진다.
 - **shadow 경로 규칙을 바꾸지 않는다.** Claude Code는 대화 기록을 작업 폴더 경로별(`~/.claude/projects/<경로를 -로 바꾼 이름>/`)로 저장하고, airlock 창의 작업 폴더는 shadow(`<저장소>/shadows/<hash>`)다(확인: `...-globalStorage-local-airlock-shadows-<hash>`). 확장 ID·저장소 위치·해시 규칙이 바뀌면 기존 대화 목록이 보이지 않는다. 이전 작업은 워크스페이스 파일의 설정과 표시 이름만 고치고 경로는 바꾸지 않는다.

@@ -263,6 +263,8 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   4. `airlock`: Codex wrapper 배치와 `chatgpt.cliExecutable` 설정, 원격 codex 업로드, Codex 세션 메타데이터 기록, 두 공식 확장을 함께 다루는 워크스페이스 설정, 기존 저장소 이전(아래)
   5. Codex wrapper: 메타데이터의 exec-server 주소가 열릴 때까지 대기 (창을 다시 열면 이전 주소가 남아 있다). 끝내 열리지 않으면 바꾼 요청을 그대로 보내 CLI 오류로 막는다(로컬 실행 방지)
 - 확장 ID: `local.airlock`을 유지한다(2026-10-24 결정). 표시 이름만 바꾼다. 저장소 위치, `globalState`(폴더별 선택, 프록시 접속 정보), 설정 `airlock.*`은 그대로 이어진다.
+- **shadow 경로 규칙을 바꾸지 않는다.** Claude Code는 대화 기록을 작업 폴더 경로별(`~/.claude/projects/<경로를 -로 바꾼 이름>/`)로 저장하고, airlock 창의 작업 폴더는 shadow(`<저장소>/shadows/<hash>`)다(확인: `...-globalStorage-local-airlock-shadows-<hash>`). 확장 ID·저장소 위치·해시 규칙이 바뀌면 기존 대화 목록이 보이지 않는다. 이전 작업은 워크스페이스 파일의 설정과 표시 이름만 고치고 경로는 바꾸지 않는다.
+  - 확장을 제거하면 VS Code가 저장소(shadow)를 지우지만 대화 파일은 `~/.claude`에 남는다. 다시 설치하면 같은 경로로 shadow가 만들어져 대화 목록이 다시 보인다.
 - 기존 저장소 이전 (Claude 전용 버전에서 업그레이드한 사용자): 활성화할 때마다 멱등으로 실행한다.
   - `<저장소>/workspaces/*/*.code-workspace`: `remote.extensionKind`에 `openai.chatgpt: ["ui"]`가 없으면 추가한다. 다른 설정과 폴더는 그대로 둔다. shadow 폴더 표시 이름이 `"<이름> (Claude)"`이면 `"<이름> (Airlock)"`으로 바꾼다.
   - 현재 창이 airlock 창이고 방금 Codex 설정이 추가됐으며 Codex 공식 확장이 설치돼 있으면, 창을 다시 열어야 Codex가 로컬에서 실행된다고 안내한다.

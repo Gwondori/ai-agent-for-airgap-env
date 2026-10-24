@@ -1,4 +1,4 @@
-//! Airlock for Coding Agents - Codex 공식 확장의 `chatgpt.cliExecutable` 로 지정되는 wrapper.
+//! Airlock for AI Agent - Codex 공식 확장의 `chatgpt.cliExecutable` 로 지정되는 wrapper.
 //!
 //! 공식 확장이 CLI 를 어떻게 호출하는지(인자, cwd, 환경변수, stdio JSON-RPC)를 기록한다.
 //! 실제 CLI 는 설정 파일 또는 VS Code 확장 폴더 탐색으로 찾고, 인자는 그대로 넘긴다.

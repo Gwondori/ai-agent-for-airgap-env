@@ -1,7 +1,7 @@
 {
     "name": "airlock-remote",
     "displayName": "Airlock Remote",
-    "description": "Remote side of Airlock for Coding Agents. Runs commands on the remote host for the local Airlock extension.",
+    "description": "Remote side of Airlock for AI Agent. Runs commands on the remote host for the local Airlock extension.",
     "version": "0.0.4",
     "license": "MIT",
     "publisher": "local",

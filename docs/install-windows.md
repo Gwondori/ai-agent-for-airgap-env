@@ -1,4 +1,4 @@
-# Airlock for Coding Agents - Windows 설치 (시제품)
+# Airlock for AI Agent - Windows 설치 (시제품)
 
 Windows의 VS Code에서 Remote-SSH로 폐쇄망 원격 서버를 열었을 때, Claude Code를 Windows(로컬)에서 실행하고 파일·명령 작업만 원격에서 수행하도록 한다.
 
@@ -101,7 +101,7 @@ airlock 창(attach한 창)이 열리면 airlock이 원격에 airlock-remote가 �
 
 - 로컬 창의 Claude가 그대로 동작하는가
 - attach 후 Claude가 `mcp__airlock__*` 툴로 원격 결과를 가져오는가
-- 출력 패널 `Airlock for Coding Agents`에 `self-check passed`가 남는가
+- 출력 패널 `Airlock for AI Agent`에 `self-check passed`가 남는가
 - Claude 세션 시작 시 검은 콘솔 창이 뜨지 않는가
 - `wrapper.log`의 `airlock session ... final_args`에 `--tools=`, `--disallowedTools=`, `--mcp-config=`가 있고 `airlock mcp ready=true`가 남는가
 - 통합 터미널이 원격 프로젝트 경로에서 열리는가
@@ -118,7 +118,7 @@ airlock 창(attach한 창)이 열리면 airlock이 원격에 airlock-remote가 �
 | 대상 | 위치 |
 |---|---|
 | wrapper | `AIRLOCK_LOG_DIR\wrapper.log` |
-| airlock | 출력 패널 `Airlock for Coding Agents` |
+| airlock | 출력 패널 `Airlock for AI Agent` |
 | airlock-remote | 원격 창 출력 패널 `Airlock Remote` |
 | 공식 확장 | 출력 패널 `Claude VSCode` |
 
@@ -131,9 +131,9 @@ airlock 창(attach한 창)이 열리면 airlock이 원격에 airlock-remote가 �
 | "airlock-remote is not available on the remote host" | 원격에 airlock-remote가 설치되었는지, 원격 창을 다시 열었는지 |
 | `Glob`/`Grep`이 "ripgrep was not found" 오류 | 원격 VS Code Server 버전과 airlock-remote 버전. 출력 패널 `Airlock Remote`의 `rg=` 값을 보고한다 |
 | 첫 `Grep`이 오래 걸림 | 큰 저장소에서 처음 검색할 때는 디스크를 읽느라 수십 초 걸릴 수 있다 (제한 120초). 이후에는 빨라진다 |
-| `Airlock self-check: ...` 경고 | 출력 패널 `Airlock for Coding Agents`의 `self-check` 줄과 함께 보고한다. 공식 확장 업데이트로 airlock 정책이 적용되지 않는 경우다 |
+| `Airlock self-check: ...` 경고 | 출력 패널 `Airlock for AI Agent`의 `self-check` 줄과 함께 보고한다. 공식 확장 업데이트로 airlock 정책이 적용되지 않는 경우다 |
 | 파일 링크가 "Couldn't open that file" | 링크가 원격 프로젝트 밖이거나 절대경로인 경우다. 원격 프로젝트 기준 상대경로로 다시 써 달라고 한다 |
-| airlock MCP 연결 실패 | 출력 패널 `Airlock for Coding Agents`에 `mcp server listening`이 있는지 |
+| airlock MCP 연결 실패 | 출력 패널 `Airlock for AI Agent`에 `mcp server listening`이 있는지 |
 | 검은 콘솔 창이 뜸 | `wrapper.log`와 함께 보고한다 |
 | CLI 버전이 예상과 다름 | `wrapper.log`의 `launching <경로>`. 별도 설치한 CLI를 쓰려면 `AIRLOCK_CLI_PATH`를 지정한다 |
 | `AIRLOCK_CLI_PATH=... is not a file; ignored` 경고 | 경로 오타. JSON에서 `\`를 `\\`로 썼는지 확인한다 |

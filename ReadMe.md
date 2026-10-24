@@ -518,7 +518,7 @@ node scripts/bundle-airlock.mjs [--wrapper <wrapper 경로>] [--target <예: win
 - 공식 확장으로 Claude Code를 쓰면서 개발하면 **개발 중인 wrapper가 자기 자신을 실행한다.** `claudeProcessWrapper`는 `target/release`를 직접 가리키지 말고, 검증된 빌드를 배포 디렉터리에 임시 파일로 복사한 뒤 `mv`로 교체한다.
 - 격리 테스트는 `code --user-data-dir <dir> --extensions-dir <dir>`로 별도 인스턴스를 띄운다. Claude Code 세션 셸에서 띄울 때는 `CLAUDE*`, `MCP_*`, `VSCODE_*`, `ELECTRON_RUN_AS_NODE`를 제거한다.
 - publisher(`local`)는 확장 ID의 일부다. 바꾸면 저장소 위치와 `globalState`가 새로 시작되고 명령 ID가 충돌하므로 유지한다.
-- 로그: airlock은 출력 패널 `Airlock for Coding Agents`, airlock-remote는 원격 창 출력 패널 `Airlock Remote`, wrapper는 `wrapper.log`.
+- 로그: airlock은 출력 패널 `Airlock for AI Agent`, airlock-remote는 원격 창 출력 패널 `Airlock Remote`, wrapper는 `wrapper.log`.
 - 공식 확장 분석 기록, 탐침 결과, 설계 결정의 근거는 [`CLAUDE.md`](CLAUDE.md)에 정리되어 있다.
 
 ---

@@ -8,7 +8,7 @@
 import { posix } from 'node:path';
 
 import type { GrepOutputMode } from '../mcp/model';
-import { PROJECT_INSTRUCTIONS_FILE, PROJECT_MCP_CONFIG_FILE, PROJECT_SETTINGS_DIR } from '../../shadow/service';
+import { PROJECT_INSTRUCTIONS_FILE, PROJECT_MCP_CONFIG_FILE, PROJECT_SETTINGS_DIR } from '../session/service';
 import type { RemoteFileHint } from './model';
 
 /** 줄 수를 모르는 파일의 대리 파일 줄 수. 링크의 줄 위치(#L120)가 대리 파일에서 잘리지 않게 한다. */

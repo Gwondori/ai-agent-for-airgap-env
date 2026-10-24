@@ -1,10 +1,9 @@
 /**
  * 설치·초기 설정 경계. 사용자가 airlock.vsix 만 설치하면 나머지를 airlock 이 처리한다.
  *
- * - 로컬 창: 확장에 든 wrapper 를 사용자 로컬 데이터 디렉터리(또는 airlock.storageRoot)의 airlock/bin 으로 복사하고
- *   claudeCode.claudeProcessWrapper 가 그 경로를 가리키게 한다. 확장 저장소는 airlock 을 제거할 때 지워지므로 쓰지 않는다.
- *   경로가 고정이므로 airlock 을 업데이트해도 설정은 바뀌지 않는다. 사용자 설정은 로컬 창에서만 쓴다.
- *   원격 창에서 machine 범위 설정을 쓰면 원격 설정으로 기록될 수 있고, 창의 설정 다시 읽기로 wrapper 설정이 가려지기 때문이다.
+ * - wrapper 배치: 확장에 든 wrapper 를 사용자 로컬 데이터 디렉터리(또는 airlock.storageRoot)의 airlock/bin 으로 복사한다.
+ *   확장 저장소는 airlock 을 제거할 때 지워지므로 쓰지 않는다. 경로가 고정이므로 airlock 을 업데이트해도 공식 확장 설정은 바뀌지 않는다.
+ *   공식 확장 설정을 맞추는 일은 각 에이전트 폴더의 setup 도메인이 한다.
  * - airlock 창: 원격에 airlock-remote 가 없거나 확장에 든 것보다 오래되었으면 확장에 든 VSIX 로 원격에 설치한다.
  */
 
@@ -16,17 +15,13 @@ import * as vscode from 'vscode';
 
 import { storageRoot, storageRootOverride } from '../shadow/adapter';
 import * as adapter from './adapter';
-import { CLI_PATH_ENV, decideWrapperSetting, LOG_DIR_ENV, mergeEnvironmentVariables, needsRemoteInstall, wrapperBaseDir, wrapperFileName } from './service';
+import { executableFileName, needsRemoteInstall, wrapperBaseDir } from './service';
 
 const BUNDLED_BIN_DIR = 'bin';
 const RESOURCES_DIR = 'resources';
 const BUNDLED_REMOTE_VSIX = 'airlock-remote.vsix';
 const BUNDLED_REMOTE_INFO = 'airlock-remote.json';
 const DEPLOYED_BIN_DIR = 'bin';
-const LOGS_DIR = 'logs';
-const WINDOWS_PLATFORM = 'win32';
-const REPLACE_ACTION = 'Replace';
-const KEEP_ACTION = 'Keep';
 /** 원격 확장 호스트가 막 시작해 명령이 아직 등록되지 않은 경우를 위해 다시 확인하는 횟수와 간격. */
 const PING_ATTEMPTS = 3;
 const PING_RETRY_MS = 2000;
@@ -38,7 +33,7 @@ function delay(ms: number): Promise<void> {
 /**
  * wrapper 를 배치하고 배치한 경로를 반환한다.
  * 기준 디렉터리에 쓸 수 없으면(NAC 등) 확장 저장소에 두고 경고한다. 확장 저장소는 airlock 을 제거할 때 지워지므로
- * 그 경우 airlock 을 제거하면 Claude Code 가 시작되지 않는다. 쓸 수 있는 airlock.storageRoot 를 지정하도록 안내한다.
+ * 그 경우 airlock 을 제거하면 에이전트가 시작되지 않는다. 쓸 수 있는 airlock.storageRoot 를 지정하도록 안내한다.
  */
 async function deployWithFallback(context: vscode.ExtensionContext, source: string, target: string): Promise<string> {
     const log = logger();
@@ -51,53 +46,27 @@ async function deployWithFallback(context: vscode.ExtensionContext, source: stri
         const fallback = path.join(storageRoot(context).fsPath, DEPLOYED_BIN_DIR, path.basename(target));
         log.warn(`wrapper could not be placed in ${target}: ${err}; using ${fallback}`);
         await adapter.deployWrapper(source, fallback);
-        void vscode.window.showWarningMessage(`Airlock: could not place the wrapper in ${path.dirname(target)} (${err}). It was placed in the extension storage instead, which VS Code deletes when Airlock is uninstalled; Claude Code would then fail to start. Set airlock.storageRoot to a writable folder outside VS Code.`);
+        void vscode.window.showWarningMessage(`Airlock: could not place the wrapper in ${path.dirname(target)} (${err}). It was placed in the extension storage instead, which VS Code deletes when Airlock is uninstalled; Claude Code or Codex would then fail to start. Set airlock.storageRoot to a writable folder outside VS Code.`);
         return fallback;
     }
 }
 
 /**
- * 로컬 창에서 wrapper 를 배치하고 공식 확장 설정을 맞춘다.
- * 다른 사용자 wrapper 가 지정되어 있으면 바꾸기 전에 묻는다. 바꾸지 않아도 airlock 은 shadow 설정으로 로컬 툴을 막고 원격 툴을 제공한다.
+ * 확장에 든 wrapper(실행 파일 이름 stem)를 고정 위치에 배치하고 그 경로를 반환한다.
+ * 로컬 창에서만 배치한다. 원격 창이거나 확장에 wrapper 가 없으면 undefined 를 반환한다.
  */
-export async function ensureLocalSetup(context: vscode.ExtensionContext): Promise<void> {
-    const log = logger();
+export async function deployBundledWrapper(context: vscode.ExtensionContext, stem: string): Promise<string | undefined> {
     if (vscode.env.remoteName) {
-        return;
+        return undefined;
     }
-    const source = context.asAbsolutePath(path.join(BUNDLED_BIN_DIR, wrapperFileName(process.platform)));
+    const fileName = executableFileName(stem, process.platform);
+    const source = context.asAbsolutePath(path.join(BUNDLED_BIN_DIR, fileName));
     if (!(await adapter.exists(source))) {
-        log.warn(`setup skipped: no bundled wrapper at ${source}`);
-        return;
+        logger().warn(`setup skipped: no bundled wrapper at ${source}`);
+        return undefined;
     }
-    const override = storageRootOverride();
-    const base = wrapperBaseDir(override, process.platform, process.env, os.homedir());
-    const target = await deployWithFallback(context, source, path.join(base, DEPLOYED_BIN_DIR, wrapperFileName(process.platform)));
-    const current = adapter.userWrapperSetting();
-    const decision = decideWrapperSetting(current, target, process.platform === WINDOWS_PLATFORM);
-    if (decision.action === 'keep') {
-        return;
-    }
-    if (decision.action === 'ask') {
-        const choice = await vscode.window.showWarningMessage(`Airlock: claudeCode.claudeProcessWrapper is set to ${current}. Replace it with the Airlock wrapper? Without it Airlock still blocks local tools and provides remote tools, but cannot filter new built-in tools.`, REPLACE_ACTION, KEEP_ACTION);
-        if (choice !== REPLACE_ACTION) {
-            log.info(`setup: kept the existing wrapper ${current}`);
-            return;
-        }
-    }
-    // 로그는 wrapper 기본 위치(<로컬 데이터>/airlock/logs)를 쓰고, airlock.storageRoot 를 지정한 경우에만 그 아래로 바꾼다.
-    const additions = override !== undefined ? [{ name: LOG_DIR_ENV, value: path.join(override, LOGS_DIR) }] : [];
-    const migrated = decision.action === 'set' ? decision.migrateCliPath : undefined;
-    if (migrated) {
-        additions.push({ name: CLI_PATH_ENV, value: migrated });
-    }
-    const merged = mergeEnvironmentVariables(adapter.userEnvironmentSetting(), additions);
-    if (merged.changed) {
-        await adapter.writeUserEnvironmentSetting(merged.variables);
-    }
-    await adapter.writeUserWrapperSetting(target);
-    log.info(`setup: claudeProcessWrapper ${current ?? '<unset>'} -> ${target}${migrated ? `, ${CLI_PATH_ENV}=${migrated}` : ''}`);
-    void vscode.window.showInformationMessage(`Airlock: Claude Code now runs through the Airlock wrapper.${migrated ? ` Your Claude CLI (${migrated}) is kept via ${CLI_PATH_ENV}.` : ''} Sessions outside Airlock windows are not changed.`);
+    const base = wrapperBaseDir(storageRootOverride(), process.platform, process.env, os.homedir());
+    return deployWithFallback(context, source, path.join(base, DEPLOYED_BIN_DIR, fileName));
 }
 
 /** 원격의 airlock-remote 버전을 확인한다. 원격 확장 호스트가 늦게 뜨는 경우를 위해 몇 번 다시 확인한다. */

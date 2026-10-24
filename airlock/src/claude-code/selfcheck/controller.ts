@@ -12,7 +12,7 @@ import * as vscode from 'vscode';
 import { findFreePort } from '../mcp/adapter';
 import { LOOPBACK_HOST } from '../mcp/service';
 import type { ShadowPlan } from '../../shadow/model';
-import { BUILTIN_TOOL_ALLOWLIST, LOCAL_TOOLS } from '../../shadow/service';
+import { BUILTIN_TOOL_ALLOWLIST, LOCAL_TOOLS } from '../session/service';
 import * as adapter from './adapter';
 import type { SelfCheckResult } from './model';
 import { buildProbeEnv, combineResults, evaluateSession, findNewBuiltinTools, PROBE_ARGS, PROBE_TIMEOUT_MS, selfCheckKey, sessionProblems, unwrappedProblems } from './service';

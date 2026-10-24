@@ -74,10 +74,13 @@ npm workspaces + Cargo로 묶인 모노레포다.
 
 ```
 airlock/src/
-  extension.ts         진입점. 창 종류에 따라 프록시 서버 시작 또는 자동 attach
-  shadow/              (공용) shadow 워크스페이스 (attach/detach, 세션 파일, 자동 attach 판단)
-  setup/               (공용) wrapper 배치, 공식 확장 설정, airlock-remote 원격 자동 설치
+  extension.ts         진입점. 에이전트 목록을 넘겨 attach, 창 종류에 따라 에이전트별 창 준비 또는 자동 attach
+  shadow/              (공용) shadow 워크스페이스 (attach/detach, 워크스페이스 파일, 자동 attach 판단)
+  setup/               (공용) wrapper 배치, 공식 확장 CLI 설정 판단, airlock-remote 원격 자동 설치
   claude-code/         Claude Code 전용
+    controller.ts      airlock 창 준비 (프록시 서버, 자가 점검)
+    session/           shadow 의 CLAUDE.md·.claude/·.mcp.json, wrapper 용 세션 메타데이터
+    setup/             claudeProcessWrapper·environmentVariables 설정
     mcp/               프록시 MCP 서버 (Read/Write/Edit/Glob/Grep/Bash, 경로 정규화)
     hook/              CLI HTTP 훅 (PreToolUse 편집 미리보기, Stop 링크 수집)
     link/              채팅 파일 링크용 대리 파일과 원격 파일 리다이렉트

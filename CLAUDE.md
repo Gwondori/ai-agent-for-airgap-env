@@ -197,14 +197,16 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 
 ## airlock 확장 구조
 
-- `src/extension.ts`: 진입점. 명령 등록, airlock 워크스페이스 창이면 프록시 MCP 서버 시작 후 자가 점검(백그라운드), 그 외에는 자동 attach.
-- `src/shadow/`: shadow 워크스페이스 도메인. `model`(타입) → `service`(순수 함수: shadow 이름·해시, 세션 파일 내용, 자동 attach 판단) → `adapter`(설정·파일·창 전환) → `controller`(attach/detach 명령, 자동 attach, 세션 파일 기록).
+- `src/extension.ts`: 진입점. 명령 등록과 순서만 정한다. 에이전트 목록(`AGENTS`)을 공용 attach에 넘기고, airlock 워크스페이스 창이면 에이전트별 창 준비(Claude Code: `claude-code/controller.ts`의 프록시 MCP 서버·자가 점검), 그 외에는 자동 attach.
+- `src/shadow/` (공용): shadow 워크스페이스 도메인. `model`(타입) → `service`(순수 함수: shadow 이름·해시, 워크스페이스 파일 내용, 자동 attach 판단) → `adapter`(설정·파일·창 전환) → `controller`(attach/detach 명령, 자동 attach, 워크스페이스 파일 기록). 에이전트를 직접 알지 않고, 호출하는 쪽이 넘긴 `AgentSession`(공식 확장 ID, 세션 파일 기록 함수)으로 에이전트별 세션 파일을 쓰고 워크스페이스 설정에서 그 확장들을 로컬 실행으로 둔다.
+- `src/claude-code/session/`: Claude Code 세션 파일 도메인. shadow 안의 `CLAUDE.md`·`.claude/settings.json`·`.mcp.json`, shadow 옆의 wrapper 용 메타데이터·MCP 설정, 프록시 접속 정보(`globalState`). `claudeCodeSession`을 공용 attach에 넘긴다.
 - `src/claude-code/mcp/`: 프록시 MCP 도메인. `model` → `service`(순수 함수: 경로 정규화, Read/Bash/Glob/Grep 출력 형식, Edit 적용, 읽은 파일 기록, rg 인자, MCP 설정, 토큰 비교) → `adapter`(원격 파일 `vscode.workspace.fs`, airlock-remote 호출, 빈 포트) → `controller`(HTTP 서버, 툴 등록).
   - 툴: `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`. 이름과 파라미터는 공식 CLI 내장 툴과 같다.
   - `Write`(기존 파일)와 `Edit`는 내장 툴처럼 `Read`로 읽은 뒤 수정 시각이 바뀌지 않았을 때만 기록한다. 기록은 프록시 서버(창) 단위로 공유된다.
   - `Edit`는 문자열을 그대로 비교한다(정규식·`$` 치환 없음). 파일이 CRLF이고 `old_string`이 LF면 CRLF로 바꿔 다시 찾는다. BOM은 보존한다.
   - airlock-remote를 호출하지 못하면 설치 방법(`Install from VSIX...` → `Show Local`, `Reload Window`)을 툴 오류에 담는다.
-- `src/setup/`: 설치·초기 설정 도메인. `model` → `service`(순수 함수: wrapper 설정 판단, 환경변수 병합, 버전 비교) → `adapter`(wrapper 배치, 사용자 설정 읽기·쓰기, 원격 확인·VSIX 설치) → `controller`.
+- `src/setup/` (공용): 설치·초기 설정 도메인. `model` → `service`(순수 함수: wrapper 위치, 공식 확장 CLI 설정 판단 `decideWrapperSetting`(에이전트별 실행 파일 이름을 받음), 버전 비교) → `adapter`(wrapper 배치, 원격 확인·VSIX 설치) → `controller`(`deployBundledWrapper`, `ensureRemoteExtension`).
+- `src/claude-code/setup/`: Claude Code 설치 도메인. `claudeCode.claudeProcessWrapper`·`claudeCode.environmentVariables` 읽기·쓰기와 판단(`ensureClaudeCodeSetup`).
   - airlock.vsix에 `bin/airlock-wrapper(.exe)`와 `resources/airlock-remote.vsix`·`airlock-remote.json`(버전)이 들어 있다 (`scripts/bundle-airlock.mjs`, 플랫폼별 패키지).
   - 로컬 창: wrapper를 `<로컬 데이터>/airlock/bin/`(Windows `%LOCALAPPDATA%\airlock\bin`, wrapper의 `dirs::data_local_dir()`와 같은 규칙. `airlock.storageRoot`가 있으면 `<storageRoot>/bin`)에 복사(내용이 같으면 건너뜀, 실행 중이면 `.old`로 옮긴 뒤 교체)하고 `claudeCode.claudeProcessWrapper`를 그 경로로 지정한다. 기존 값이 `claude(.exe)`면 `AIRLOCK_CLI_PATH`로 옮기고, 다른 airlock wrapper면 바꾸고, 그 외 wrapper면 묻는다. `AIRLOCK_LOG_DIR`는 `airlock.storageRoot`가 있을 때만 `<storageRoot>/logs`로 추가한다(없으면 wrapper 기본 `<로컬 데이터>/airlock/logs`). 사용자 설정은 로컬 창에서만 쓴다(원격 창에서 machine 범위 설정을 쓰면 원격 설정으로 갈 수 있고 wrapper가 가려진다). 확인: 테스트 인스턴스에서 기존 수동 wrapper 경로와 이전 위치(확장 저장소)를 새 고정 경로로 바꾸고 기존 환경변수는 유지했다.
   - **wrapper를 확장 저장소(`globalStorage`)에 두지 않는다.** VS Code는 확장을 제거할 때 확장 저장소를 지운다(확인). 그 안에 두면 airlock 제거 후 `claudeProcessWrapper`가 없는 파일을 가리켜 모든 창에서 Claude Code가 시작되지 않는다. 로컬 데이터 위치의 wrapper는 airlock 제거 후에도 남아 세션을 그대로 통과시킨다(확인: 제거 후 `auth status` 정상). 그 위치에 쓸 수 없으면 확장 저장소에 두고 `airlock.storageRoot` 지정을 안내한다.

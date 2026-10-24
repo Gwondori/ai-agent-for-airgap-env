@@ -1,5 +1,6 @@
 /**
- * 설치·초기 설정의 OS/vscode 어댑터. wrapper 배치, 공식 확장 사용자 설정 읽기·쓰기, 원격 확장 확인·설치를 담당한다.
+ * 설치·초기 설정의 OS/vscode 어댑터. wrapper 배치, 원격 확장 확인·설치를 담당한다.
+ * 에이전트별 공식 확장 사용자 설정은 각 에이전트 폴더의 setup 도메인이 다룬다.
  */
 
 import { createHash } from 'node:crypto';
@@ -10,13 +11,8 @@ import { PING_COMMAND } from 'airlock-common/remote';
 import type { RemotePing } from 'airlock-common/remote';
 import * as vscode from 'vscode';
 
-import type { EnvironmentVariable } from '../claude-code/selfcheck/model';
-import { parseEnvironmentVariables } from '../claude-code/selfcheck/service';
 import type { BundledRemote } from './model';
 
-const CLAUDE_SECTION = 'claudeCode';
-const WRAPPER_KEY = 'claudeProcessWrapper';
-const ENVIRONMENT_KEY = 'environmentVariables';
 const INSTALL_FROM_VSIX_COMMAND = 'workbench.extensions.command.installFromVSIX';
 /** VSIX 설치를 기다리는 최대 시간. 원격으로 파일을 올리는 시간을 포함한다. */
 const INSTALL_TIMEOUT_MS = 120_000;
@@ -61,7 +57,7 @@ export async function deployWrapper(source: string, target: string): Promise<boo
         await chmod(staged, EXECUTABLE_MODE);
     }
     if (!(await removeIfPossible(previous))) {
-        throw new Error(`${previous} is still in use by a running Claude session`);
+        throw new Error(`${previous} is still in use by a running session`);
     }
     try {
         await rename(target, previous);
@@ -73,26 +69,6 @@ export async function deployWrapper(source: string, target: string): Promise<boo
     await rename(staged, target);
     await removeIfPossible(previous);
     return true;
-}
-
-/** 사용자 설정에 저장된 claudeProcessWrapper 값. 창 범위 값이 아니라 사용자 설정 파일의 값이다. */
-export function userWrapperSetting(): string | undefined {
-    return vscode.workspace.getConfiguration(CLAUDE_SECTION).inspect<string>(WRAPPER_KEY)?.globalValue;
-}
-
-/** 사용자 설정에 저장된 claudeCode.environmentVariables. */
-export function userEnvironmentSetting(): EnvironmentVariable[] {
-    return parseEnvironmentVariables(vscode.workspace.getConfiguration(CLAUDE_SECTION).inspect(ENVIRONMENT_KEY)?.globalValue);
-}
-
-/** claudeProcessWrapper 사용자 설정을 기록한다. */
-export async function writeUserWrapperSetting(wrapper: string): Promise<void> {
-    await vscode.workspace.getConfiguration(CLAUDE_SECTION).update(WRAPPER_KEY, wrapper, vscode.ConfigurationTarget.Global);
-}
-
-/** claudeCode.environmentVariables 사용자 설정을 기록한다. */
-export async function writeUserEnvironmentSetting(variables: EnvironmentVariable[]): Promise<void> {
-    await vscode.workspace.getConfiguration(CLAUDE_SECTION).update(ENVIRONMENT_KEY, variables, vscode.ConfigurationTarget.Global);
 }
 
 /** 파일이 있는지 확인한다. */

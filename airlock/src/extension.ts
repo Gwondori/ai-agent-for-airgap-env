@@ -10,6 +10,7 @@ import { logClaudeCodeKind, selfCheckCommand, startClaudeCodeWindow } from './cl
 import { claudeCodeSession } from './claude-code/session/controller';
 import { ensureClaudeCodeSetup } from './claude-code/setup/controller';
 import { codexSession } from './codex/session/controller';
+import { ensureCodexSetup } from './codex/setup/controller';
 import { ensureRemoteExtension } from './setup/controller';
 import type { AgentSession } from './shadow/controller';
 import { attach, autoAttach, detach, isAirlockWorkspace, migrateWorkspaceFiles } from './shadow/controller';
@@ -26,6 +27,9 @@ const RELOAD_ACTION = 'Reload Window';
  */
 const AGENTS: readonly AgentSession[] = [claudeCodeSession, codexSession];
 
+/** 진행 중인 Codex 설정. 확장 목록이 연달아 바뀌어도 한 번에 하나만 실행한다. */
+let codexSetup: Promise<void> | undefined;
+
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
     initLogger(context);
     logWorkspace();
@@ -35,10 +39,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         vscode.commands.registerCommand(DETACH_COMMAND, () => detach(context)),
         vscode.commands.registerCommand(SELF_CHECK_COMMAND, () => selfCheckCommand(context)),
         vscode.workspace.onDidChangeWorkspaceFolders(() => logWorkspace()),
-        vscode.extensions.onDidChange(() => logClaudeCodeKind()),
+        vscode.extensions.onDidChange(() => {
+            logClaudeCodeKind();
+            setupCodex(context);
+        }),
     );
     // 로컬 창에서 wrapper 배치와 공식 확장 설정을 맞춘다. 알림 응답을 기다리는 동안 활성화가 끝나지 않도록 기다리지 않는다.
-    ensureClaudeCodeSetup(context).catch((err) => logger().error(`setup failed: ${err}`));
+    // 두 에이전트의 알림이 겹치지 않도록 차례로 실행한다.
+    ensureClaudeCodeSetup(context)
+        .catch((err) => logger().error(`setup failed: ${err}`))
+        .then(() => setupCodex(context));
     migrate(context).catch((err) => logger().error(`workspace migration failed: ${err}`));
     if (isAirlockWorkspace(context)) {
         await startClaudeCodeWindow(context);
@@ -48,6 +58,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
     // 알림 응답을 기다리는 동안 활성화가 끝나지 않도록 결과를 기다리지 않는다.
     autoAttach(context, AGENTS).catch((err) => logger().error(`auto attach failed: ${err}`));
+}
+
+/** Codex wrapper 배치와 chatgpt.cliExecutable 설정을 실행한다. 이미 실행 중이면 그 결과를 기다리지 않고 넘어간다. */
+function setupCodex(context: vscode.ExtensionContext): void {
+    if (codexSetup) {
+        return;
+    }
+    codexSetup = ensureCodexSetup(context)
+        .catch((err) => logger().error(`codex setup failed: ${err}`))
+        .finally(() => {
+            codexSetup = undefined;
+        });
 }
 
 /**

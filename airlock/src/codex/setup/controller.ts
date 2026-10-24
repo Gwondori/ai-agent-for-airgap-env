@@ -1,0 +1,62 @@
+/**
+ * Codex 설치·초기 설정 경계. 로컬 창에서 Codex wrapper 를 배치하고 chatgpt.cliExecutable 이 그 경로를 가리키게 한다.
+ *
+ * Codex 공식 확장이 설치되어 있을 때만 설정한다. VS Code 는 등록되지 않은 설정 키를 쓰지 못하게 한다.
+ * 확장이 나중에 설치되면 확장 목록 변경 때 다시 실행된다. 여러 번 실행해도 결과가 같다.
+ */
+
+import * as path from 'node:path';
+
+import { logger } from 'airlock-common/logger';
+import * as vscode from 'vscode';
+
+import { deployBundledWrapper } from '../../setup/controller';
+import { decideWrapperSetting } from '../../setup/service';
+import { storageRootOverride } from '../../shadow/adapter';
+import { CODEX_EXTENSION_ID } from '../session/service';
+import * as adapter from './adapter';
+import { CODEX_WRAPPER_STEM, CODEX_WRAPPER_STEMS, mergeWrapperConfig, wrapperConfigFileName } from './service';
+
+const LOGS_DIR = 'logs';
+const WINDOWS_PLATFORM = 'win32';
+const REPLACE_ACTION = 'Replace';
+const KEEP_ACTION = 'Keep';
+
+/**
+ * 로컬 창에서 Codex wrapper 를 배치하고 공식 확장 설정과 wrapper 설정 파일을 맞춘다.
+ * chatgpt.cliExecutable 이 다른 사용자 wrapper 를 가리키면 바꾸기 전에 묻는다. 바꾸지 않으면 airlock 창에서 Codex 는 원격으로 가지 않는다.
+ */
+export async function ensureCodexSetup(context: vscode.ExtensionContext): Promise<void> {
+    const log = logger();
+    if (!vscode.extensions.getExtension(CODEX_EXTENSION_ID)) {
+        return;
+    }
+    const target = await deployBundledWrapper(context, CODEX_WRAPPER_STEM);
+    if (target === undefined) {
+        return;
+    }
+    const current = adapter.userCliExecutableSetting();
+    const decision = decideWrapperSetting(current, target, process.platform === WINDOWS_PLATFORM, CODEX_WRAPPER_STEMS);
+    if (decision.action === 'ask') {
+        const choice = await vscode.window.showWarningMessage(`Airlock: chatgpt.cliExecutable is set to ${current}. Replace it with the Airlock wrapper? Without it Codex in Airlock windows cannot work on the remote host.`, REPLACE_ACTION, KEEP_ACTION);
+        if (choice !== REPLACE_ACTION) {
+            log.info(`codex setup: kept the existing cliExecutable ${current}`);
+            return;
+        }
+    }
+    // 로그는 wrapper 기본 위치(<로컬 데이터>/airlock/logs)를 쓰고, airlock.storageRoot 를 지정한 경우에만 그 아래로 바꾼다.
+    const override = storageRootOverride();
+    const migrated = decision.action === 'set' ? decision.migrateCliPath : undefined;
+    const configFile = path.join(path.dirname(target), wrapperConfigFileName(CODEX_WRAPPER_STEM));
+    const merged = mergeWrapperConfig(await adapter.readWrapperConfig(configFile), migrated, override !== undefined ? path.join(override, LOGS_DIR) : undefined);
+    if (merged.changed) {
+        await adapter.writeWrapperConfig(configFile, merged.config);
+        log.info(`codex setup: wrapper config ${configFile} ${JSON.stringify(merged.config)}`);
+    }
+    if (decision.action === 'keep') {
+        return;
+    }
+    await adapter.writeUserCliExecutableSetting(target);
+    log.info(`codex setup: cliExecutable ${current ?? '<unset>'} -> ${target}${migrated ? `, cliPath=${migrated}` : ''}`);
+    void vscode.window.showInformationMessage(`Airlock: Codex now runs through the Airlock wrapper.${migrated ? ` Your Codex CLI (${migrated}) is kept.` : ''} Sessions outside Airlock windows are not changed.`);
+}

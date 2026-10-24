@@ -260,8 +260,14 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   1. ~~Codex wrapper를 이 저장소로 이동~~ (로그 위치와 메타데이터 이름을 통합 규칙으로 변경)
   2. `airlock-common`: Codex 원격 명령 계약
   3. `airlock-remote`: codex 압축 해제, exec-server 시작·종료(토큰 인증, `127.0.0.1`), `vscode.env.asExternalUri`로 포트 전달
-  4. `airlock`: Codex wrapper 배치와 `chatgpt.cliExecutable` 설정, 원격 codex 업로드, Codex 세션 메타데이터 기록, 두 공식 확장을 함께 다루는 워크스페이스 설정
-  5. Codex wrapper: 메타데이터의 exec-server 주소가 열릴 때까지 대기 (창을 다시 열면 이전 주소가 남아 있다)
+  4. `airlock`: Codex wrapper 배치와 `chatgpt.cliExecutable` 설정, 원격 codex 업로드, Codex 세션 메타데이터 기록, 두 공식 확장을 함께 다루는 워크스페이스 설정, 기존 저장소 이전(아래)
+  5. Codex wrapper: 메타데이터의 exec-server 주소가 열릴 때까지 대기 (창을 다시 열면 이전 주소가 남아 있다). 끝내 열리지 않으면 바꾼 요청을 그대로 보내 CLI 오류로 막는다(로컬 실행 방지)
+- 확장 ID: `local.airlock`을 유지한다(2026-10-24 결정). 표시 이름만 바꾼다. 저장소 위치, `globalState`(폴더별 선택, 프록시 접속 정보), 설정 `airlock.*`은 그대로 이어진다.
+- 기존 저장소 이전 (Claude 전용 버전에서 업그레이드한 사용자): 활성화할 때마다 멱등으로 실행한다.
+  - `<저장소>/workspaces/*/*.code-workspace`: `remote.extensionKind`에 `openai.chatgpt: ["ui"]`가 없으면 추가한다. 다른 설정과 폴더는 그대로 둔다. shadow 폴더 표시 이름이 `"<이름> (Claude)"`이면 `"<이름> (Airlock)"`으로 바꾼다.
+  - 현재 창이 airlock 창이고 방금 Codex 설정이 추가됐으며 Codex 공식 확장이 설치돼 있으면, 창을 다시 열어야 Codex가 로컬에서 실행된다고 안내한다.
+  - `chatgpt.cliExecutable`이 다른 위치의 `airlock-codex-wrapper`를 가리키면(탐침용 수동 배치) 새 위치로 바꾼다.
+  - 로컬 실행 방지: airlock 창이 열리면 Codex 세션 메타데이터를 원격 준비보다 먼저 기록한다. 메타데이터가 없으면 wrapper가 airlock 세션을 알아보지 못해 Codex가 shadow에서 로컬로 명령을 실행하기 때문이다.
   6. 패키징(wrapper 2개 포함)과 집(macOS → CM3588) E2E, 이후 Windows
   7. 문서 정리
 

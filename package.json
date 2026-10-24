@@ -1,5 +1,5 @@
 {
-    "name": "airlock-for-claude-code",
+    "name": "airlock-for-coding-agents",
     "private": true,
     "license": "MIT",
     "workspaces": [

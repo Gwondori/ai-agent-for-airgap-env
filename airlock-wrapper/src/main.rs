@@ -1,4 +1,4 @@
-//! Airlock for Claude Code - 공식 확장의 claudeCode.claudeProcessWrapper 로 지정되는 wrapper.
+//! Airlock for Coding Agents - Claude Code 공식 확장의 claudeCode.claudeProcessWrapper 로 지정되는 wrapper.
 //!
 //! 호출 정보를 기록한 뒤 CLI 를 실행한다. cwd 가 airlock shadow 디렉터리인 세션만 메타데이터에 따라 인자를 보정하고,
 //! 그 외의 세션과 서브커맨드는 인자를 수정하지 않고 그대로 전달한다.

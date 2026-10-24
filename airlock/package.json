@@ -1,7 +1,7 @@
 {
     "name": "airlock",
-    "displayName": "Airlock for Claude Code",
-    "description": "Runs the official Claude Code extension locally while working on an air-gapped remote.",
+    "displayName": "Airlock for Coding Agents",
+    "description": "Runs the official Claude Code and Codex extensions locally while working on an air-gapped remote.",
     "version": "0.0.13",
     "license": "MIT",
     "publisher": "local",
@@ -62,7 +62,7 @@
                     ],
                     "default": "ask",
                     "scope": "application",
-                    "description": "Whether Airlock attaches single-folder remote windows so that Claude Code runs locally."
+                    "description": "Whether Airlock attaches single-folder remote windows so that Claude Code and Codex run locally."
                 },
                 "airlock.linkPlaceholders": {
                     "type": "boolean",

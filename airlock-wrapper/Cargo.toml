@@ -2,7 +2,7 @@
 name = "airlock-wrapper"
 version = "0.1.0"
 edition = "2021"
-description = "Process wrapper for the official Claude Code VS Code extension (Airlock for Claude Code)"
+description = "Process wrapper for the official Claude Code VS Code extension (Airlock for Coding Agents)"
 publish = false
 
 [[bin]]

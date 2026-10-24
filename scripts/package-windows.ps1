@@ -1,4 +1,4 @@
-# Windows 에서 직접 배포 묶음을 만든다: airlock.vsix(airlock-wrapper.exe 와 airlock-remote.vsix 포함), 설치 안내.
+# Windows 에서 직접 배포 묶음을 만든다: airlock.vsix(airlock-wrapper.exe, airlock-codex-wrapper.exe, airlock-remote.vsix 포함), 설치 안내.
 # airlock-remote.vsix 도 따로 넣는다. airlock 이 원격에 자동 설치하지 못할 때 직접 설치하는 용도다.
 #
 # 사용법 (저장소 루트에서): powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1
@@ -14,6 +14,7 @@ $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $PSScriptRoot
 $Manifest = Join-Path $Root 'airlock-claude-code-wrapper\Cargo.toml'
+$CodexManifest = Join-Path $Root 'airlock-codex-wrapper\Cargo.toml'
 $Arch = if ([Environment]::Is64BitOperatingSystem -and $env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
 $Out = Join-Path $Root "release\windows-$Arch"
 $Zip = Join-Path $Root "release\airlock-windows-$Arch.zip"
@@ -31,15 +32,18 @@ Push-Location $Root
 try {
     if (-not $SkipTests) {
         Invoke-Step 'cargo test' { cargo test --manifest-path $Manifest }
+        Invoke-Step 'cargo test (codex)' { cargo test --manifest-path $CodexManifest }
     }
     Invoke-Step 'cargo build' { cargo build --release --manifest-path $Manifest }
+    Invoke-Step 'cargo build (codex)' { cargo build --release --manifest-path $CodexManifest }
     Invoke-Step 'npm install' { npm install --no-audit --no-fund }
     if (-not $SkipTests) {
         Invoke-Step 'npm typecheck' { npm run typecheck }
         Invoke-Step 'npm test' { npm test }
     }
     $wrapper = Join-Path $Root 'airlock-claude-code-wrapper\target\release\airlock-wrapper.exe'
-    Invoke-Step 'bundle airlock' { node (Join-Path $Root 'scripts\bundle-airlock.mjs') --wrapper $wrapper --target "win32-$Arch" }
+    $codexWrapper = Join-Path $Root 'airlock-codex-wrapper\target\release\airlock-codex-wrapper.exe'
+    Invoke-Step 'bundle airlock' { node (Join-Path $Root 'scripts\bundle-airlock.mjs') --wrapper $wrapper --codex-wrapper $codexWrapper --target "win32-$Arch" }
 
     if (Test-Path $Out) {
         Remove-Item -Recurse -Force $Out

@@ -2,7 +2,7 @@
     "name": "airlock",
     "displayName": "Airlock for AI Agent",
     "description": "Runs the official Claude Code and Codex extensions locally while working on an air-gapped remote.",
-    "version": "0.0.13",
+    "version": "0.1.0",
     "license": "MIT",
     "publisher": "local",
     "icon": "media/icon.png",

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Windows x64 배포 묶음을 크로스 빌드로 만든다: airlock.vsix(airlock-wrapper.exe 와 airlock-remote.vsix 포함), 설치 안내.
+# Windows x64 배포 묶음을 크로스 빌드로 만든다: airlock.vsix(airlock-wrapper.exe, airlock-codex-wrapper.exe, airlock-remote.vsix 포함), 설치 안내.
 # airlock-remote.vsix 도 따로 넣는다. airlock 이 원격에 자동 설치하지 못할 때 직접 설치하는 용도다.
 #
 # 사용법: scripts/package-windows.sh
@@ -12,10 +12,12 @@ TARGET="x86_64-pc-windows-gnu"
 OUT="$ROOT/release/windows-x64"
 ZIP="$ROOT/release/airlock-windows-x64.zip"
 
-cargo test --manifest-path "$ROOT/airlock-claude-code-wrapper/Cargo.toml"
-cargo build --release --target "$TARGET" --manifest-path "$ROOT/airlock-claude-code-wrapper/Cargo.toml"
+for CRATE in airlock-claude-code-wrapper airlock-codex-wrapper; do
+    cargo test --manifest-path "$ROOT/$CRATE/Cargo.toml"
+    cargo build --release --target "$TARGET" --manifest-path "$ROOT/$CRATE/Cargo.toml"
+done
 (cd "$ROOT" && npm run typecheck && npm test)
-node "$ROOT/scripts/bundle-airlock.mjs" --wrapper "$ROOT/airlock-claude-code-wrapper/target/$TARGET/release/airlock-wrapper.exe" --target win32-x64
+node "$ROOT/scripts/bundle-airlock.mjs" --wrapper "$ROOT/airlock-claude-code-wrapper/target/$TARGET/release/airlock-wrapper.exe" --codex-wrapper "$ROOT/airlock-codex-wrapper/target/$TARGET/release/airlock-codex-wrapper.exe" --target win32-x64
 
 rm -rf "$OUT" "$ZIP"
 mkdir -p "$OUT"

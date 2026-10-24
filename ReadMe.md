@@ -1,4 +1,4 @@
-# Airlock for Claude Code
+# Airlock for AI Agent
 
 폐쇄망(인터넷 불가) 원격 서버를 VS Code Remote-SSH로 열었을 때, **Claude Code는 인터넷이 되는 로컬 PC에서 실행하고 파일·명령 작업만 원격으로 프록시**하는 VS Code 확장이다.
 

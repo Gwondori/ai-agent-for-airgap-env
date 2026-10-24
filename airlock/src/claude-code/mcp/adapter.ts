@@ -4,11 +4,11 @@
 
 import * as net from 'node:net';
 
-import { EXEC_COMMAND, failedExecResult, RIPGREP_COMMAND } from 'airlock-common/exec';
-import type { ExecRequest, ExecResult, RipgrepRequest } from 'airlock-common/exec';
+import { EXEC_COMMAND, failedExecResult, RIPGREP_COMMAND } from 'airlock-common/claude-code/exec';
+import type { ExecRequest, ExecResult, RipgrepRequest } from 'airlock-common/claude-code/exec';
 import * as vscode from 'vscode';
 
-import { REMOTE_SCHEME } from '../shadow/service';
+import { REMOTE_SCHEME } from '../../shadow/service';
 import type { RemoteContext } from './model';
 import { LOOPBACK_HOST, remoteUnavailableMessage } from './service';
 

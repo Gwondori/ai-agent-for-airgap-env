@@ -1,7 +1,7 @@
 // airlock.vsix 하나에 airlock-wrapper 실행 파일과 airlock-remote.vsix 를 함께 넣어 패키징한다. 저장소 루트에서 실행한다.
 //
 // 사용법: node scripts/bundle-airlock.mjs [--wrapper <wrapper 실행 파일>] [--target <vsce target, 예: win32-x64>]
-// - 기본 wrapper 는 현재 OS 용 cargo 빌드 결과(airlock-wrapper/target/release)이고, 기본 target 은 현재 OS·아키텍처다.
+// - 기본 wrapper 는 현재 OS 용 cargo 빌드 결과(airlock-claude-code-wrapper/target/release)이고, 기본 target 은 현재 OS·아키텍처다.
 // - wrapper 가 OS 별 실행 파일이므로 airlock.vsix 는 플랫폼별 패키지가 된다.
 import { execSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -25,7 +25,7 @@ function run(command, cwd) {
 const target = option('target', `${process.platform}-${process.arch}`);
 const targetPlatform = target.split('-')[0];
 const wrapperName = targetPlatform === WINDOWS ? 'airlock-wrapper.exe' : 'airlock-wrapper';
-const wrapper = resolve(option('wrapper', join(ROOT, 'airlock-wrapper', 'target', 'release', process.platform === WINDOWS ? 'airlock-wrapper.exe' : 'airlock-wrapper')));
+const wrapper = resolve(option('wrapper', join(ROOT, 'airlock-claude-code-wrapper', 'target', 'release', process.platform === WINDOWS ? 'airlock-wrapper.exe' : 'airlock-wrapper')));
 
 // MIT 라이선스는 배포본에 고지를 포함해야 하므로 루트 LICENSE 를 두 확장 패키지에 복사한다. 복사본은 git 에 올리지 않는다.
 for (const dir of [AIRLOCK, REMOTE]) {

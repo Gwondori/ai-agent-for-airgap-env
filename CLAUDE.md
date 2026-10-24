@@ -33,7 +33,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
    - `--mcp-config=<shadows/<hash>.mcp.json>`: airlock 확장이 로컬에 띄운 프록시 MCP 서버. 접속 토큰이 인자와 로그에 남지 않도록 파일 경로로 넘긴다. CLI 실행 전에 서버가 접속을 받을 때까지 최대 20초 기다린다.
 4. 프록시 MCP 툴(`mcp__airlock__*`)은 원격 작업을 다음 방법으로 수행한다.
    - 파일 읽기/쓰기: airlock(UI)이 `vscode.workspace.fs`로 `vscode-remote://` URI에 직접 접근 (Remote 파일시스템 프로바이더 사용, 원격 확장 불필요)
-   - 명령 실행: `airlock-remote` 확장(extensionKind: workspace)의 `airlock-remote.exec` 명령을 `vscode.commands.executeCommand`로 호출 (원격 VS Code Server 내장 node의 `child_process` 사용). 요청/응답 계약은 `airlock-common/src/exec/model.ts`
+   - 명령 실행: `airlock-remote` 확장(extensionKind: workspace)의 `airlock-remote.exec` 명령을 `vscode.commands.executeCommand`로 호출 (원격 VS Code Server 내장 node의 `child_process` 사용). 요청/응답 계약은 `airlock-common/src/claude-code/exec/model.ts`
    - 검색(`Glob`, `Grep`): `airlock-remote.ripgrep` 명령이 원격 VS Code Server에 포함된 rg를 셸 없이 인자 배열로 실행한다. 공식 CLI 내장 Grep도 ripgrep이라 동작이 같다. rg 위치는 `<appRoot>/node_modules/@vscode/ripgrep-universal/bin/<platform>-<arch>/rg`(VS Code 1.142 서버에서 확인), 이전 형식 `@vscode/ripgrep/bin/rg`, 각각의 `node_modules.asar.unpacked` 순으로 찾는다
    - SSH 직결 (`ssh2` 등으로 세션 유지. Windows OpenSSH는 ControlMaster 미지원, 구현 예정)
 
@@ -41,7 +41,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 
 | 디렉터리 | 역할 | 언어 |
 |---|---|---|
-| `airlock-wrapper/` | `claudeProcessWrapper`로 지정되는 실행 파일. 인자 해석/주입, cwd 전환, CLI 실행 | Rust |
+| `airlock-claude-code-wrapper/` | `claudeProcessWrapper`로 지정되는 실행 파일. 인자 해석/주입, cwd 전환, CLI 실행 | Rust |
 | `airlock-codex-wrapper/` | Codex 공식 확장의 `chatgpt.cliExecutable`로 지정되는 실행 파일. stdio JSON-RPC 중계, airlock 세션 요청을 원격 exec-server 환경으로 바꿈 ("Codex 지원" 참고) | Rust |
 | `airlock/` | 로컬(UI) 확장. wrapper 설정 관리, 프록시 MCP 서버, shadow 디렉터리 관리 | TypeScript (시제품) |
 | `airlock-remote/` | 원격(workspace) 확장. 원격 명령 실행 | TypeScript (시제품) |
@@ -50,7 +50,8 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 | `docs/` | 설치 안내(`install-windows.md`) | Markdown |
 
 - TS 패키지는 루트 npm workspaces(`package.json`)로 묶는다. 개발 도구(TypeScript, esbuild, vitest, vsce, 타입)는 루트에만 두고 각 패키지는 런타임 의존성만 가진다. `tsconfig`는 루트 `tsconfig.base.json`을 확장한다.
-- `airlock-common`은 하위 경로로 가져온다(`airlock-common/logger`, `airlock-common/exec`). vitest로 테스트하는 순수 모듈은 vscode에 의존하지 않는 `exec`만 가져온다.
+- `airlock-common`은 하위 경로로 가져온다(`airlock-common/logger`, 공용 계약 `airlock-common/remote`, Claude Code 전용 계약 `airlock-common/claude-code/exec`). vitest로 테스트하는 순수 모듈은 vscode에 의존하지 않는 `remote`, `claude-code/exec`만 가져온다.
+- 폴더 이름 규칙: 한 에이전트 전용 코드는 이름에 에이전트가 드러나는 폴더에 둔다. 확장 소스는 `src/claude-code/`, `src/codex/` 아래에 두고 공용 도메인(`shadow`, `setup`)은 `src/` 바로 아래에 둔다. 루트의 wrapper는 `airlock-claude-code-wrapper/`(실행 파일 이름은 기존 사용자 설정과 맞추기 위해 `airlock-wrapper` 유지), `airlock-codex-wrapper/`다.
 
 ## 공식 확장 분석 결과 (v2.1.289, win32-x64 기준)
 
@@ -144,7 +145,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 - 툴 카드: 툴 이름으로 렌더러를 고른다. MCP 툴은 `<서버> [<툴>]` 제목과 정해진 입력 필드(`query`, `path`, `url` 등) 하나를 글자로만 보여준다. `file_path`는 표시하지 않는다.
 - 쓸 수 있는 수단: cwd(shadow) 아래에 실제로 있는 로컬 파일은 열린다.
 - 실제 창 확인: 대리 파일이 없을 때 Claude가 쓴 `[README.md](README.md#L25-L51)`를 누르면 `findFiles`가 엉뚱한 `buildroot/.../Python-3.11.5/.../README.md`를 골라 "Couldn't open that file" 경고가 났다.
-- 대응(구현·확인 완료): 링크용 대리 파일. "airlock 확장 구조"의 `src/link/` 참고. 실제 창에서 링크 8개가 모두 원격 파일의 해당 줄로 열렸다.
+- 대응(구현·확인 완료): 링크용 대리 파일. "airlock 확장 구조"의 `src/claude-code/link/` 참고. 실제 창에서 링크 8개가 모두 원격 파일의 해당 줄로 열렸다.
   - 툴로 다루지 않은 파일: Stop HTTP 훅이 마지막 응답의 링크를 airlock에 보내고, 원격에 있는 파일마다 대리 파일을 미리 만든다 (확인: 읽지 않은 Makefile 등 11개). 원격 프로젝트 밖 절대경로 링크는 열리지 않는다.
 - 승인 전 diff(구현·확인 완료): PreToolUse HTTP 훅으로 airlock Edit/Write 직전에 diff 편집기(왼쪽 원격 파일, 오른쪽 제안 내용)를 연다. 권한 모드 `auto`에서도 MCP 툴은 확인 창이 뜬다(관측). `acceptEdits`는 내장 편집 툴만 자동 승인한다. 그래서 `bypassPermissions`, `dontAsk`일 때만 건너뛴다.
 - HTTP 훅 검증 (CLI 2.1.301·2.1.303): shadow 프로젝트 설정의 `type: "http"` 훅이 SDK 세션에서 호출된다. 헤더 값은 그대로 전달된다(환경변수 치환은 `allowedEnvVars`만, 자격 증명으로 보이는 변수는 치환 안 함). 루프백 주소만 허용된다. 요청 본문에 `permission_mode`, `tool_name`, `tool_input`(PreToolUse), `last_assistant_message`(Stop)가 있다.
@@ -171,7 +172,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 - 세션 메타데이터: airlock이 attach 시 `shadows/<hash>.json`(shadow 디렉터리 옆)에 기록하고 wrapper가 cwd 이름으로 찾는다. shadow 안에 두지 않으므로 탐색기와 CLI에 보이지 않는다.
   - 필드: `version`, `shadowPath`(wrapper가 canonicalize로 cwd와 비교), `remoteAuthority`, `remotePath`, `dropAddDirs`, `disallowedTools`, `builtinTools`(선택, `--tools` 허용 목록), `mcpConfigPath`, `appendSystemPrompt`(선택. SDK 세션에는 적용되지 않으므로 airlock은 기록하지 않는다)
   - `dropAddDirs`는 airlock이 원격 폴더 URI의 `fsPath`로 계산한다. 공식 확장과 같은 UI 확장 호스트에서 계산하므로 `--add-dir` 값과 문자열이 일치한다 (Windows의 `\home\...` 형태 포함).
-  - TS `SessionMetadata`(`airlock/src/shadow/model.ts`)와 Rust `SessionMetadata`(`airlock-wrapper/src/shadow/model.rs`)는 같은 계약이다. 필드를 바꾸면 양쪽과 `version`을 함께 바꾼다.
+  - TS `SessionMetadata`(`airlock/src/shadow/model.ts`)와 Rust `SessionMetadata`(`airlock-claude-code-wrapper/src/shadow/model.rs`)는 같은 계약이다. 필드를 바꾸면 양쪽과 `version`을 함께 바꾼다.
 - MCP 설정: `shadows/<hash>.mcp.json`. 표준 MCP 설정 형식(`mcpServers.airlock` = `type: http`, `url`, `headers.Authorization`)이다.
 - `globalState`(airlock 확장, 창 사이 공유): `airlock.endpoint.<hash>`(프록시 포트·토큰), `airlock.folderChoice.<hash>`(자동 attach 폴더별 선택 `always`/`never`), `airlock.skipAutoAttach.<hash>`(detach 직후 한 번 건너뛰기).
 
@@ -198,7 +199,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 
 - `src/extension.ts`: 진입점. 명령 등록, airlock 워크스페이스 창이면 프록시 MCP 서버 시작 후 자가 점검(백그라운드), 그 외에는 자동 attach.
 - `src/shadow/`: shadow 워크스페이스 도메인. `model`(타입) → `service`(순수 함수: shadow 이름·해시, 세션 파일 내용, 자동 attach 판단) → `adapter`(설정·파일·창 전환) → `controller`(attach/detach 명령, 자동 attach, 세션 파일 기록).
-- `src/mcp/`: 프록시 MCP 도메인. `model` → `service`(순수 함수: 경로 정규화, Read/Bash/Glob/Grep 출력 형식, Edit 적용, 읽은 파일 기록, rg 인자, MCP 설정, 토큰 비교) → `adapter`(원격 파일 `vscode.workspace.fs`, airlock-remote 호출, 빈 포트) → `controller`(HTTP 서버, 툴 등록).
+- `src/claude-code/mcp/`: 프록시 MCP 도메인. `model` → `service`(순수 함수: 경로 정규화, Read/Bash/Glob/Grep 출력 형식, Edit 적용, 읽은 파일 기록, rg 인자, MCP 설정, 토큰 비교) → `adapter`(원격 파일 `vscode.workspace.fs`, airlock-remote 호출, 빈 포트) → `controller`(HTTP 서버, 툴 등록).
   - 툴: `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`. 이름과 파라미터는 공식 CLI 내장 툴과 같다.
   - `Write`(기존 파일)와 `Edit`는 내장 툴처럼 `Read`로 읽은 뒤 수정 시각이 바뀌지 않았을 때만 기록한다. 기록은 프록시 서버(창) 단위로 공유된다.
   - `Edit`는 문자열을 그대로 비교한다(정규식·`$` 치환 없음). 파일이 CRLF이고 `old_string`이 LF면 CRLF로 바꿔 다시 찾는다. BOM은 보존한다.
@@ -210,16 +211,16 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - airlock 창: `airlock-remote.ping`으로 버전을 확인해(원격 확장 호스트가 늦게 뜨는 경우를 위해 3번) 없거나 오래되었으면 `workbench.extensions.command.installFromVSIX`(`Install from VSIX...`와 같은 명령)로 원격에 설치한다. 확인: 설치 0.5초, 새 설치는 다시 로드 없이 활성화.
   - `workbench.extensions.installExtension`에 VSIX URI를 넘기면 원격 창에서 응답이 없었다. 쓰지 않는다.
   - VS Code는 확장 설치를 차례로 처리한다. 폐쇄망 원격에서 다른 확장 자동 업데이트가 끝나지 않으면 설치가 그 뒤에서 기다리고 늦게 끝난다(관측). 120초가 지나면 기다리라고 안내한다. `extensions.autoUpdate`의 올바른 값은 `true`/`false`/`onlyEnabledExtensions`/`onlySelectedExtensions`이며 `"off"`는 무시된다.
-- `src/hook/`: CLI 훅 도메인. `model` → `service`(순수 함수: 훅 설정, 링크 추출, 미리보기 판단) → `controller`(`HookHandler`: 편집 미리보기, 링크 대리 파일 미리 만들기).
+- `src/claude-code/hook/`: CLI 훅 도메인. `model` → `service`(순수 함수: 훅 설정, 링크 추출, 미리보기 판단) → `controller`(`HookHandler`: 편집 미리보기, 링크 대리 파일 미리 만들기).
   - 훅은 shadow `.claude/settings.json`에 `permissions.deny`와 함께 기록한다. 프록시 서버의 `/hook/*` 경로로 받는다. 훅 토큰(`ServerEndpoint.hookToken`)은 MCP 토큰과 별도이며 훅 경로만 호출할 수 있어 shadow 설정에 그대로 둔다. 훅 주소에 포트가 들어가므로 서버가 다른 포트로 시작하면 설정을 다시 기록한다.
   - airlock은 빈 JSON으로 바로 응답한다. 결정을 담지 않으므로 권한 확인 흐름은 바뀌지 않는다.
   - 설정 `airlock.editPreview`(`whenAsked` 기본, `always`, `never`)와 `airlock.linkPlaceholders`.
-- `src/link/`: 채팅 파일 링크 도메인. `model` → `service`(순수 함수: 대리 파일 경로·내용, 검색 결과에서 파일 추출) → `adapter`(대리 파일 기록, 탭 닫기, 설정) → `controller`(`LinkPlaceholders`).
+- `src/claude-code/link/`: 채팅 파일 링크 도메인. `model` → `service`(순수 함수: 대리 파일 경로·내용, 검색 결과에서 파일 추출) → `adapter`(대리 파일 기록, 탭 닫기, 설정) → `controller`(`LinkPlaceholders`).
   - 프록시 툴(Read/Write/Edit/Glob/Grep)이 다룬 원격 프로젝트 안 파일마다 shadow 같은 상대경로에 대리 파일을 둔다. 첫 줄은 안내 문구, 나머지는 빈 줄(알면 실제 줄 수, 최소 1만 줄)이라 공식 확장이 링크의 줄 위치를 선택할 수 있다.
   - 대리 파일이 활성 편집기가 되면 250ms 뒤 선택 영역을 읽어 같은 위치로 원격 파일을 열고 대리 파일 탭을 닫는다. 탐색기에서 열어도 같다.
   - shadow 루트의 `CLAUDE.md`, `.claude/`, `.mcp.json`은 만들지 않는다. CLI가 지침으로 읽는 `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`는 빈 파일로 둔다(줄 위치는 유지되지 않음).
   - shadow `CLAUDE.md` 안내문으로 링크를 원격 루트 기준 상대경로로 쓰게 한다. 설정 `airlock.linkPlaceholders`(기본 켜짐)로 끈다.
-- `src/selfcheck/`: 자가 점검 도메인. `model` → `service`(순수 함수: init 해석, 정책 비교, 점검 키) → `adapter`(공식 확장 설정·세션 표시 파일 읽기, 점검 프로세스 실행) → `controller`(점검 실행·알림).
+- `src/claude-code/selfcheck/`: 자가 점검 도메인. `model` → `service`(순수 함수: init 해석, 정책 비교, 점검 키) → `adapter`(공식 확장 설정·세션 표시 파일 읽기, 점검 프로세스 실행) → `controller`(점검 실행·알림).
   - airlock 창이 열릴 때 공식 확장 버전, 실제 CLI(세션 표시 파일의 `cliPath`, 없으면 번들 CLI)의 경로·크기·수정 시각, wrapper 경로·상태, airlock 버전 중 하나라도 바뀌었으면 점검한다. `Airlock: Run Self-Check`로 직접 실행할 수 있다.
   - (1) wrapper를 공식 확장처럼 shadow에서 실행해 로컬 툴 미노출, 허용 목록 적용, airlock MCP 연결과 툴 존재를 확인하고 (2) 실제 CLI를 제한 없이 실행해 허용·차단 어느 목록에도 없는 새 내장 툴을 알린다.
   - 오프라인 init 확인을 쓴다. API 주소는 빈 포트를 받아 닫은 루프백 주소이고, `--print --no-session-persistence`로 대화 기록을 남기지 않는다 (CLI 2.1.303에서 확인: 세션 파일 없이 빈 `memory` 디렉터리만 생김). 사용자 설정의 SessionStart 훅은 실행된다.
@@ -325,7 +326,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
      - `--restricted`는 쓰지 않는다. 코드 실행 툴을 제거하지만 사용자·프로젝트·로컬 설정 파일을 모두 무시해 공식 확장과 같은 경험을 깨뜨린다.
    - 정책 갱신 전파: 완료. airlock은 창이 열릴 때 세션 파일(메타데이터, `CLAUDE.md`)을 현재 정책으로 갱신한 뒤 프록시 서버를 시작하고, wrapper는 서버 준비 후 메타데이터를 다시 읽는다. airlock 업데이트 후 재 attach 없이, 복원된 대화에도 새 정책이 적용된다 (확인).
    - Windows 실사용 확인: 완료 (Windows 11 VS Code → Remote-SSH → Ubuntu 14.04, "현재 상태" 참고). 세션 시작 시 콘솔 창 미표시, 통합 터미널이 원격 프로젝트 경로에서 시작함도 확인. 남은 것: `airlock.storageRoot` 지정 시 동작
-   - 업데이트 감지·자가 점검: 완료 ("airlock 확장 구조"의 `src/selfcheck/` 참고). 실제 창에서 통과(약 25초)와, wrapper 설정이 사라진 상태의 경고를 확인했다. airlock이 공식 확장 버전 변화를 감지하면 오프라인 init 확인(아래 "개발 시 주의")으로 (1) 현재 내장 툴 중 허용·차단 어느 목록에도 없는 새 툴을 알리고 (2) shadow에서 wrapper를 실행해 로컬 툴이 남지 않았는지, airlock MCP 툴이 있는지 확인해 실패 시 경고한다.
+   - 업데이트 감지·자가 점검: 완료 ("airlock 확장 구조"의 `src/claude-code/selfcheck/` 참고). 실제 창에서 통과(약 25초)와, wrapper 설정이 사라진 상태의 경고를 확인했다. airlock이 공식 확장 버전 변화를 감지하면 오프라인 init 확인(아래 "개발 시 주의")으로 (1) 현재 내장 툴 중 허용·차단 어느 목록에도 없는 새 툴을 알리고 (2) shadow에서 wrapper를 실행해 로컬 툴이 남지 않았는지, airlock MCP 툴이 있는지 확인해 실패 시 경고한다.
    - 업데이트 후 점검 스크립트: 직접 호출 시험(MCP Read/Bash, wrapper 로그의 `final_args`)을 `scripts/`로 정리한다.
 
 1. ~~탐침으로 실제 호출 확인~~ 완료 ("탐침 기록" 참고)
@@ -357,11 +358,11 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - 회사 Windows(NAC)는 `%LOCALAPPDATA%\Temp\Home\airlock\bin\`을 사용한다.
 - 배포 절차 (macOS/Linux, 저장소 루트에서 실행):
   ```sh
-  cargo test --manifest-path airlock-wrapper/Cargo.toml
-  cargo build --release --manifest-path airlock-wrapper/Cargo.toml
+  cargo test --manifest-path airlock-claude-code-wrapper/Cargo.toml
+  cargo build --release --manifest-path airlock-claude-code-wrapper/Cargo.toml
   BIN_DIR="$HOME/Library/Application Support/airlock/bin"   # Linux: $HOME/.local/share/airlock/bin
   mkdir -p "$BIN_DIR"
-  cp -p airlock-wrapper/target/release/airlock-wrapper "$BIN_DIR/airlock-wrapper.new"
+  cp -p airlock-claude-code-wrapper/target/release/airlock-wrapper "$BIN_DIR/airlock-wrapper.new"
   mv -f "$BIN_DIR/airlock-wrapper.new" "$BIN_DIR/airlock-wrapper"
   ```
   - 대상 파일에 직접 덮어쓰지 않고 같은 디렉터리의 임시 파일에 복사한 뒤 `mv`로 교체한다. 새 세션이나 `auth status` 호출이 복사 도중의 불완전한 파일을 실행하는 것을 막는다.

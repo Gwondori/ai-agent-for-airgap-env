@@ -5,8 +5,8 @@
 import { timingSafeEqual } from 'node:crypto';
 import { posix, win32 } from 'node:path';
 
-import { EXEC_PROTOCOL_VERSION } from 'airlock-common/exec';
-import type { ExecRequest, ExecResult, RipgrepRequest } from 'airlock-common/exec';
+import { EXEC_PROTOCOL_VERSION } from 'airlock-common/claude-code/exec';
+import type { ExecRequest, ExecResult, RipgrepRequest } from 'airlock-common/claude-code/exec';
 
 import type { BashArgs, EditResult, GrepArgs, GrepOutputMode, PathResolution, ReadCheck, RemoteContext, ServerEndpoint, ToolOutput } from './model';
 

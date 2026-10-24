@@ -6,12 +6,12 @@ import { createHash } from 'node:crypto';
 import { chmod, copyFile, mkdir, readFile, rename, unlink } from 'node:fs/promises';
 import * as path from 'node:path';
 
-import { PING_COMMAND } from 'airlock-common/exec';
-import type { RemotePing } from 'airlock-common/exec';
+import { PING_COMMAND } from 'airlock-common/remote';
+import type { RemotePing } from 'airlock-common/remote';
 import * as vscode from 'vscode';
 
-import type { EnvironmentVariable } from '../selfcheck/model';
-import { parseEnvironmentVariables } from '../selfcheck/service';
+import type { EnvironmentVariable } from '../claude-code/selfcheck/model';
+import { parseEnvironmentVariables } from '../claude-code/selfcheck/service';
 import type { BundledRemote } from './model';
 
 const CLAUDE_SECTION = 'claudeCode';

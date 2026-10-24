@@ -4,8 +4,8 @@
 
 import { posix, win32 } from 'node:path';
 
-import { EXEC_PROTOCOL_VERSION } from 'airlock-common/exec';
-import type { ExecRequest, RipgrepRequest } from 'airlock-common/exec';
+import { EXEC_PROTOCOL_VERSION } from 'airlock-common/claude-code/exec';
+import type { ExecRequest, RipgrepRequest } from 'airlock-common/claude-code/exec';
 
 const FALLBACK_SHELL = '/bin/sh';
 const SHELL_COMMAND_FLAG = '-c';

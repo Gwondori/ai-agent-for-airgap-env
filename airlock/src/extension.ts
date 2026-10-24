@@ -5,13 +5,13 @@
 import { initLogger, logger } from 'airlock-common/logger';
 import * as vscode from 'vscode';
 
-import { HookHandler } from './hook/controller';
-import { LinkPlaceholders } from './link/controller';
-import { startProxyServer } from './mcp/controller';
-import type { RemoteContext } from './mcp/model';
-import { buildMcpConfig } from './mcp/service';
-import { runSelfCheck, watchWrapperSetting } from './selfcheck/controller';
-import type { SelfCheckTarget } from './selfcheck/controller';
+import { HookHandler } from './claude-code/hook/controller';
+import { LinkPlaceholders } from './claude-code/link/controller';
+import { startProxyServer } from './claude-code/mcp/controller';
+import type { RemoteContext } from './claude-code/mcp/model';
+import { buildMcpConfig } from './claude-code/mcp/service';
+import { runSelfCheck, watchWrapperSetting } from './claude-code/selfcheck/controller';
+import type { SelfCheckTarget } from './claude-code/selfcheck/controller';
 import { ensureLocalSetup, ensureRemoteExtension } from './setup/controller';
 import * as adapter from './shadow/adapter';
 import { attach, autoAttach, CLAUDE_EXTENSION_ID, detach, ensureEndpoint, isAirlockWorkspace, mcpConfigUriFor, refreshSessionFiles, saveEndpoint, sessionMarkerUriFor, shadowUriFor, writeProjectSettings } from './shadow/controller';

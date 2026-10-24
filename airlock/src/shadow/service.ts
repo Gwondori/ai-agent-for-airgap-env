@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, posix, relative, sep } from 'node:path';
 
-import type { HookSettings } from '../hook/model';
+import type { HookSettings } from '../claude-code/hook/model';
 import type { AutoAttachDecision, AutoAttachMode, FolderChoice, FolderRef, SessionMetadata, ShadowPlan, WorkspaceConfig, WorkspaceFolderEntry } from './model';
 
 /** 원격 워크스페이스 폴더 URI 스킴. */

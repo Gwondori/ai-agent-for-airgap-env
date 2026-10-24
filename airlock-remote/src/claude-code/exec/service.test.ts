@@ -1,4 +1,4 @@
-import { EXEC_PROTOCOL_VERSION } from 'airlock-common/exec';
+import { EXEC_PROTOCOL_VERSION } from 'airlock-common/claude-code/exec';
 import { describe, expect, it } from 'vitest';
 
 import { OutputBuffer, ripgrepCandidates, shellInvocation, validateRequest, validateRipgrepRequest } from './service';

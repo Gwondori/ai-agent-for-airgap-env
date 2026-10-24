@@ -10,10 +10,10 @@ import { randomBytes } from 'node:crypto';
 import { logger } from 'airlock-common/logger';
 import * as vscode from 'vscode';
 
-import { buildHookSettings } from '../hook/service';
-import * as mcpAdapter from '../mcp/adapter';
-import type { ServerEndpoint } from '../mcp/model';
-import { buildMcpConfig, SERVER_NAME, serverBaseUrl } from '../mcp/service';
+import { buildHookSettings } from '../claude-code/hook/service';
+import * as mcpAdapter from '../claude-code/mcp/adapter';
+import type { ServerEndpoint } from '../claude-code/mcp/model';
+import { buildMcpConfig, SERVER_NAME, serverBaseUrl } from '../claude-code/mcp/service';
 import * as adapter from './adapter';
 import type { FolderChoice, FolderRef, ShadowPlan } from './model';
 import { buildProjectInstructions, buildProjectSettings, buildSessionMetadata, buildWorkspaceConfig, decideAutoAttach, findRemoteRoot, isAutoAttachTarget, isUnderDirectory, mcpConfigFileName, parseAutoAttachMode, planShadow, PROJECT_INSTRUCTIONS_FILE, PROJECT_MCP_CONFIG_FILE, PROJECT_SETTINGS_DIR, PROJECT_SETTINGS_FILE, sessionMarkerFileName, sessionMetadataFileName } from './service';

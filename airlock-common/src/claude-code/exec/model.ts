@@ -1,5 +1,6 @@
 /**
- * airlock 과 airlock-remote 사이의 명령 실행 계약.
+ * airlock 과 airlock-remote 사이의 Claude Code 용 명령 실행 계약. airlock 프록시 MCP 의 Bash, Glob, Grep 툴이 사용한다.
+ * Codex 는 공식 exec-server 로 원격 실행하므로 이 계약을 쓰지 않는다.
  *
  * airlock(UI 확장 호스트)이 vscode.commands.executeCommand 로 airlock-remote(원격 확장 호스트)를 호출한다.
  * 요청과 응답은 확장 호스트 사이에서 JSON 으로 직렬화되므로 직렬화 가능한 값만 둔다.
@@ -22,17 +23,6 @@ export interface ExecRequest {
     timeoutMs: number;
     /** stdout, stderr 각각 보관할 최대 바이트 수. 넘는 부분은 버린다. */
     maxOutputBytes: number;
-}
-
-/** airlock-remote 가 등록하는 상태 확인 명령 ID. airlock 이 설치 여부와 버전을 확인해 자동 설치·업데이트한다. */
-export const PING_COMMAND = 'airlock-remote.ping';
-
-/** 상태 확인 응답. */
-export interface RemotePing {
-    /** airlock-remote 확장 버전. */
-    version: string;
-    /** 이 계약 버전. */
-    protocolVersion: number;
 }
 
 /** airlock-remote 가 등록하는 ripgrep 실행 명령 ID. Glob, Grep 툴이 사용한다. */

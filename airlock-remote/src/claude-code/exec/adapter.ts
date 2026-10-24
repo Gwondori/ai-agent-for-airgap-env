@@ -8,7 +8,7 @@
 import { spawn } from 'node:child_process';
 import { accessSync, constants } from 'node:fs';
 
-import type { ExecRequest, ExecResult, RipgrepRequest } from 'airlock-common/exec';
+import type { ExecRequest, ExecResult, RipgrepRequest } from 'airlock-common/claude-code/exec';
 
 import { OutputBuffer, ripgrepCandidates, shellInvocation } from './service';
 

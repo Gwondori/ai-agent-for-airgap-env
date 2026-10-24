@@ -13,7 +13,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $PSScriptRoot
-$Manifest = Join-Path $Root 'airlock-wrapper\Cargo.toml'
+$Manifest = Join-Path $Root 'airlock-claude-code-wrapper\Cargo.toml'
 $Arch = if ([Environment]::Is64BitOperatingSystem -and $env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
 $Out = Join-Path $Root "release\windows-$Arch"
 $Zip = Join-Path $Root "release\airlock-windows-$Arch.zip"
@@ -38,7 +38,7 @@ try {
         Invoke-Step 'npm typecheck' { npm run typecheck }
         Invoke-Step 'npm test' { npm test }
     }
-    $wrapper = Join-Path $Root 'airlock-wrapper\target\release\airlock-wrapper.exe'
+    $wrapper = Join-Path $Root 'airlock-claude-code-wrapper\target\release\airlock-wrapper.exe'
     Invoke-Step 'bundle airlock' { node (Join-Path $Root 'scripts\bundle-airlock.mjs') --wrapper $wrapper --target "win32-$Arch" }
 
     if (Test-Path $Out) {

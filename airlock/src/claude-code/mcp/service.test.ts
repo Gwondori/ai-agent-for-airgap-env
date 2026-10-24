@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { failedExecResult } from 'airlock-common/exec';
+import { failedExecResult } from 'airlock-common/claude-code/exec';
 
 import type { RemoteContext } from './model';
 import { applyEdit, buildExecRequest, buildGlobArgs, buildGrepArgs, buildMcpConfig, DEFAULT_BASH_TIMEOUT_MS, DEFAULT_GREP_HEAD_LIMIT, GLOB_RESULT_LIMIT, isAuthorized, isBinary, MAX_BASH_TIMEOUT_MS, MAX_LINE_LENGTH, MAX_TOOL_OUTPUT_CHARS, paginate, ReadTracker, remoteUnavailableMessage, renderExec, renderGlob, renderGrep, renderRead, resolveRemotePath } from './service';

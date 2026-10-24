@@ -11,7 +11,7 @@ import * as vscode from 'vscode';
 import { remoteUri } from '../mcp/adapter';
 import type { RemoteContext } from '../mcp/model';
 import { resolveRemotePath } from '../mcp/service';
-import { isUnderDirectory } from '../shadow/service';
+import { isUnderDirectory } from '../../shadow/service';
 import * as adapter from './adapter';
 import type { RemoteFileHint } from './model';
 import { placeholderRelativePath, placeholderText } from './service';

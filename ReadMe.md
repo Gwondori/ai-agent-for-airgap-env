@@ -60,7 +60,8 @@ npm workspaces + Cargo로 묶인 모노레포다.
 |---|---|---|---|
 | [`airlock/`](airlock) | 로컬 (UI 확장 호스트) | 메인 확장. 설치·설정 관리, shadow 워크스페이스 전환, 프록시 MCP 서버, CLI 훅 처리, 채팅 링크 처리, 자가 점검 | TypeScript |
 | [`airlock-remote/`](airlock-remote) | 원격 (workspace 확장 호스트) | 원격 셸 명령 실행, 원격 VS Code Server에 포함된 ripgrep 실행 | TypeScript |
-| [`airlock-wrapper/`](airlock-wrapper) | 로컬 (별도 프로세스) | `claudeCode.claudeProcessWrapper`로 지정되는 실행 파일. airlock 세션만 CLI 인자를 보정하고 나머지는 그대로 통과 | Rust |
+| [`airlock-claude-code-wrapper/`](airlock-claude-code-wrapper) | 로컬 (별도 프로세스) | `claudeCode.claudeProcessWrapper`로 지정되는 실행 파일. airlock 세션만 CLI 인자를 보정하고 나머지는 그대로 통과 | Rust |
+| [`airlock-codex-wrapper/`](airlock-codex-wrapper) | 로컬 (별도 프로세스) | Codex 공식 확장의 `chatgpt.cliExecutable`로 지정되는 실행 파일 (Codex 지원 진행 중) | Rust |
 | [`airlock-common/`](airlock-common) | - | 두 확장이 공유하는 로거와 airlock ↔ airlock-remote 명령 계약. TS 소스로 각 확장에 번들된다 | TypeScript |
 | [`scripts/`](scripts) | - | 확장 빌드, `airlock.vsix` 통합 패키징, 원격 배포, Windows 배포 묶음, 아이콘 변환 | Node / sh / PowerShell |
 | [`docs/`](docs) | - | 설치 안내 ([`install-windows.md`](docs/install-windows.md)) | Markdown |
@@ -74,18 +75,24 @@ npm workspaces + Cargo로 묶인 모노레포다.
 ```
 airlock/src/
   extension.ts         진입점. 창 종류에 따라 프록시 서버 시작 또는 자동 attach
-  shadow/              shadow 워크스페이스 (attach/detach, 세션 파일, 자동 attach 판단)
-  mcp/                 프록시 MCP 서버 (Read/Write/Edit/Glob/Grep/Bash, 경로 정규화)
-  hook/                CLI HTTP 훅 (PreToolUse 편집 미리보기, Stop 링크 수집)
-  link/                채팅 파일 링크용 대리 파일과 원격 파일 리다이렉트
-  setup/               wrapper 배치, 공식 확장 설정, airlock-remote 원격 자동 설치
-  selfcheck/           업데이트 감지 후 오프라인 init 점검
+  shadow/              (공용) shadow 워크스페이스 (attach/detach, 세션 파일, 자동 attach 판단)
+  setup/               (공용) wrapper 배치, 공식 확장 설정, airlock-remote 원격 자동 설치
+  claude-code/         Claude Code 전용
+    mcp/               프록시 MCP 서버 (Read/Write/Edit/Glob/Grep/Bash, 경로 정규화)
+    hook/              CLI HTTP 훅 (PreToolUse 편집 미리보기, Stop 링크 수집)
+    link/              채팅 파일 링크용 대리 파일과 원격 파일 리다이렉트
+    selfcheck/         업데이트 감지 후 오프라인 init 점검
 
 airlock-remote/src/
   extension.ts         ping / exec / ripgrep 명령 등록
-  exec/                요청 검증(service), 프로세스 실행·rg 탐색(adapter)
+  claude-code/exec/    (Claude Code 전용) 요청 검증(service), 프로세스 실행·rg 탐색(adapter)
 
-airlock-wrapper/src/
+airlock-common/src/
+  core/logger.ts       공용 로거
+  remote/model.ts      (공용) airlock-remote 상태 확인 계약
+  claude-code/exec/    (Claude Code 전용) 명령 실행·ripgrep 계약
+
+airlock-claude-code-wrapper/src/      실행 파일 이름은 airlock-wrapper
   main.rs              호출 해석 → (airlock 세션이면) 인자 보정 → CLI 실행
   launch/              argv 해석(service), CLI 결정·실행 / Job Object(adapter)
   shadow/              세션 메타데이터(model), 인자 보정(service), 파일·MCP 대기(adapter)
@@ -282,7 +289,7 @@ sequenceDiagram
 ```
 
 - **경로 정규화**: CLI의 시스템 프롬프트에는 shadow가 작업 디렉터리로 표시되므로 Claude가 shadow 경로를 넘길 수 있다. 문자열 치환이 아니라 `path.win32`/`path.posix`로 파싱해 원격 POSIX 경로로 바꾼다. Windows 드라이브 문자·대소문자도 처리하고, shadow 밖의 로컬 절대경로는 거부한다.
-- airlock ↔ airlock-remote 요청·응답 계약은 [`airlock-common/src/exec/model.ts`](airlock-common/src/exec/model.ts)에 있다. `EXEC_PROTOCOL_VERSION`이 바뀌면 두 확장을 함께 배포한다.
+- airlock ↔ airlock-remote 요청·응답 계약은 [`airlock-common/src/claude-code/exec/model.ts`](airlock-common/src/claude-code/exec/model.ts)에 있다. `EXEC_PROTOCOL_VERSION`이 바뀌면 두 확장을 함께 배포한다.
 - airlock-remote가 없으면 툴 오류에 설치 방법을 담아 돌려준다.
 
 ### 5. 훅: 승인 전 diff와 채팅 파일 링크
@@ -399,7 +406,7 @@ flowchart TD
   workspaces/<hash>/<폴더명>.code-workspace  airlock 워크스페이스 파일
 ```
 
-메타데이터·MCP 설정 파일을 shadow **옆**에 두는 것은 탐색기와 CLI에 보이지 않게 하기 위해서다. 세션 메타데이터 계약은 TS [`airlock/src/shadow/model.ts`](airlock/src/shadow/model.ts)와 Rust [`airlock-wrapper/src/shadow/model.rs`](airlock-wrapper/src/shadow/model.rs)가 공유하며, 필드를 바꾸면 양쪽과 `version`을 함께 바꾼다.
+메타데이터·MCP 설정 파일을 shadow **옆**에 두는 것은 탐색기와 CLI에 보이지 않게 하기 위해서다. 세션 메타데이터 계약은 TS [`airlock/src/shadow/model.ts`](airlock/src/shadow/model.ts)와 Rust [`airlock-claude-code-wrapper/src/shadow/model.rs`](airlock-claude-code-wrapper/src/shadow/model.rs)가 공유하며, 필드를 바꾸면 양쪽과 `version`을 함께 바꾼다.
 
 `globalState`에는 shadow별 `airlock.endpoint.<hash>`(포트·MCP 토큰·훅 토큰), `airlock.folderChoice.<hash>`(자동 attach 폴더별 선택), `airlock.skipAutoAttach.<hash>`(detach 직후 1회 건너뛰기)를 둔다.
 
@@ -495,8 +502,8 @@ npm install
 npm run typecheck && npm test && npm run build
 
 # Rust wrapper
-cargo test  --manifest-path airlock-wrapper/Cargo.toml
-cargo build --release --manifest-path airlock-wrapper/Cargo.toml
+cargo test  --manifest-path airlock-claude-code-wrapper/Cargo.toml
+cargo build --release --manifest-path airlock-claude-code-wrapper/Cargo.toml
 
 # airlock.vsix (현재 OS용 wrapper + airlock-remote.vsix 포함, 플랫폼별 패키지)
 node scripts/bundle-airlock.mjs [--wrapper <wrapper 경로>] [--target <예: win32-x64>]

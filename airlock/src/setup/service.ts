@@ -8,7 +8,7 @@
 
 import { posix, win32 } from 'node:path';
 
-import type { EnvironmentVariable } from '../selfcheck/model';
+import type { EnvironmentVariable } from '../claude-code/selfcheck/model';
 import type { WrapperDecision } from './model';
 
 /** wrapper 실행 파일 이름(확장자 제외). */

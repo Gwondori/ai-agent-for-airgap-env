@@ -12,10 +12,10 @@ TARGET="x86_64-pc-windows-gnu"
 OUT="$ROOT/release/windows-x64"
 ZIP="$ROOT/release/airlock-windows-x64.zip"
 
-cargo test --manifest-path "$ROOT/airlock-wrapper/Cargo.toml"
-cargo build --release --target "$TARGET" --manifest-path "$ROOT/airlock-wrapper/Cargo.toml"
+cargo test --manifest-path "$ROOT/airlock-claude-code-wrapper/Cargo.toml"
+cargo build --release --target "$TARGET" --manifest-path "$ROOT/airlock-claude-code-wrapper/Cargo.toml"
 (cd "$ROOT" && npm run typecheck && npm test)
-node "$ROOT/scripts/bundle-airlock.mjs" --wrapper "$ROOT/airlock-wrapper/target/$TARGET/release/airlock-wrapper.exe" --target win32-x64
+node "$ROOT/scripts/bundle-airlock.mjs" --wrapper "$ROOT/airlock-claude-code-wrapper/target/$TARGET/release/airlock-wrapper.exe" --target win32-x64
 
 rm -rf "$OUT" "$ZIP"
 mkdir -p "$OUT"

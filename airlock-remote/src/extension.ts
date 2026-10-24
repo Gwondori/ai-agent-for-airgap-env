@@ -2,13 +2,15 @@
  * Airlock Remote 확장 진입점. 원격 확장 호스트에서 실행되며 airlock 의 상태 확인, 명령 실행, ripgrep 실행 요청을 처리한다.
  */
 
-import { EXEC_COMMAND, EXEC_PROTOCOL_VERSION, failedExecResult, PING_COMMAND, RIPGREP_COMMAND } from 'airlock-common/exec';
-import type { ExecResult, RemotePing } from 'airlock-common/exec';
+import { EXEC_COMMAND, EXEC_PROTOCOL_VERSION, failedExecResult, RIPGREP_COMMAND } from 'airlock-common/claude-code/exec';
+import type { ExecResult } from 'airlock-common/claude-code/exec';
 import { initLogger, logger } from 'airlock-common/logger';
+import { PING_COMMAND } from 'airlock-common/remote';
+import type { RemotePing } from 'airlock-common/remote';
 import * as vscode from 'vscode';
 
-import { findRipgrep, runCommand, runRipgrep } from './exec/adapter';
-import { validateRequest, validateRipgrepRequest } from './exec/service';
+import { findRipgrep, runCommand, runRipgrep } from './claude-code/exec/adapter';
+import { validateRequest, validateRipgrepRequest } from './claude-code/exec/service';
 
 /** 로그에 남길 명령 문자열의 최대 길이. */
 const LOGGED_COMMAND_LENGTH = 200;

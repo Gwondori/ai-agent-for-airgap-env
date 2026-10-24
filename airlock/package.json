@@ -99,6 +99,8 @@
     "dependencies": {
         "@modelcontextprotocol/sdk": "^1.32.1",
         "airlock-common": "*",
+        "tar-stream": "^3.2.2",
+        "yauzl": "^3.4.0",
         "zod": "^4.6.7"
     }
 }

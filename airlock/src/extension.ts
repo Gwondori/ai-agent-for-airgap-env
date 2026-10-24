@@ -9,6 +9,7 @@ import * as vscode from 'vscode';
 import { logClaudeCodeKind, selfCheckCommand, startClaudeCodeWindow } from './claude-code/controller';
 import { claudeCodeSession } from './claude-code/session/controller';
 import { ensureClaudeCodeSetup } from './claude-code/setup/controller';
+import { prepareCodexWindow, startCodexWindow } from './codex/controller';
 import { codexSession } from './codex/session/controller';
 import { ensureCodexSetup } from './codex/setup/controller';
 import { ensureRemoteExtension } from './setup/controller';
@@ -51,9 +52,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         .then(() => setupCodex(context));
     migrate(context).catch((err) => logger().error(`workspace migration failed: ${err}`));
     if (isAirlockWorkspace(context)) {
+        // Codex 세션 메타데이터를 가장 먼저 준비 중으로 둔다. 없으면 Codex 가 shadow 에서 로컬로 명령을 실행한다.
+        const codexRemote = await prepareCodexWindow(context).catch((err) => {
+            logger().error(`codex session preparation failed: ${err}`);
+            return undefined;
+        });
         await startClaudeCodeWindow(context);
-        // 원격 설치는 파일 전송이 있으므로 활성화를 늦추지 않도록 기다리지 않는다.
-        ensureRemoteExtension(context).catch((err) => logger().error(`remote setup failed: ${err}`));
+        // 원격 설치와 Codex 준비는 파일 전송이 있으므로 활성화를 늦추지 않도록 기다리지 않는다.
+        // Codex 준비는 원격 airlock-remote 가 설치·업데이트된 뒤에 한다.
+        ensureRemoteExtension(context)
+            .catch((err) => logger().error(`remote setup failed: ${err}`))
+            .then(() => (codexRemote ? startCodexWindow(context, codexRemote) : undefined));
         return;
     }
     // 알림 응답을 기다리는 동안 활성화가 끝나지 않도록 결과를 기다리지 않는다.

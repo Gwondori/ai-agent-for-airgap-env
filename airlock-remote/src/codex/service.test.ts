@@ -7,11 +7,11 @@ describe('codexTargetFor', () => {
     it('maps supported remotes to the bundle directory of the official extension', () => {
         expect(codexTargetFor('linux', 'x64')).toEqual({ vsixTarget: 'linux-x64', binDir: 'linux-x86_64' });
         expect(codexTargetFor('linux', 'arm64')).toEqual({ vsixTarget: 'linux-arm64', binDir: 'linux-aarch64' });
-        expect(codexTargetFor('darwin', 'arm64')?.binDir).toBe('macos-aarch64');
     });
 
     it('rejects unsupported remotes', () => {
         expect(codexTargetFor('win32', 'x64')).toBeUndefined();
+        expect(codexTargetFor('darwin', 'arm64')).toBeUndefined();
         expect(codexTargetFor('linux', 'ia32')).toBeUndefined();
     });
 });

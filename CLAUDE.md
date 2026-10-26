@@ -213,6 +213,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - 처음 설치는 로컬 창이 필요하다. 원격 창에서만 쓰면 공식 확장 설정이 정해지지 않는다(README에 안내).
   - **wrapper를 확장 저장소(`globalStorage`)에 두지 않는다.** VS Code는 확장을 제거할 때 확장 저장소를 지운다(확인). 그 안에 두면 airlock 제거 후 `claudeProcessWrapper`가 없는 파일을 가리켜 모든 창에서 Claude Code가 시작되지 않는다. 로컬 데이터 위치의 wrapper는 airlock 제거 후에도 남아 세션을 그대로 통과시킨다(확인: 제거 후 `auth status` 정상). 그 위치에 쓸 수 없으면 확장 저장소에 두고 `airlock.storageRoot` 지정을 안내한다.
   - airlock 창: `airlock-remote.ping`으로 버전을 확인해(원격 확장 호스트가 늦게 뜨는 경우를 위해 3번) 없거나 오래되었으면 `workbench.extensions.command.installFromVSIX`(`Install from VSIX...`와 같은 명령)로 원격에 설치한다. 확인: 설치 0.5초, 새 설치는 다시 로드 없이 활성화.
+    - 중복 설치 정리: 원격에 ID가 다른 airlock-remote(예: publisher 실험 때 남은 `gwondori.airlock-remote`)가 함께 있으면 공용 명령(`airlock-remote.*`)을 먼저 등록한 쪽이 응답한다. 실제로 오래된 0.0.4가 응답해 "does not support Codex yet"가 났다(Windows 확인). 그래서 airlock-remote는 확장 ID별 명령 `<ID>.inventory`(예: `local.airlock-remote.inventory`)로 자기 버전, 같은 이름(`airlock-remote`)의 다른 ID 확장 목록, 등록하지 못한 공용 명령을 알려 준다. airlock은 이 명령을 먼저 부르고(없으면 `ping`), 다른 ID 확장을 `workbench.extensions.uninstallExtension`으로 제거한 뒤 다시 로드를 안내한다. 확장 ID는 airlock.vsix의 `resources/airlock-remote.json`(`version`, `id`)에서 읽는다. 확인: 정상 상태에서 inventory 경로로 0.4초 안에 최신 판정. 가짜 중복 설치로 자동 제거를 시험하는 것은 남았다.
   - `workbench.extensions.installExtension`에 VSIX URI를 넘기면 원격 창에서 응답이 없었다. 쓰지 않는다.
   - VS Code는 확장 설치를 차례로 처리한다. 폐쇄망 원격에서 다른 확장 자동 업데이트가 끝나지 않으면 설치가 그 뒤에서 기다리고 늦게 끝난다(관측). 120초가 지나면 기다리라고 안내한다. `extensions.autoUpdate`의 올바른 값은 `true`/`false`/`onlyEnabledExtensions`/`onlySelectedExtensions`이며 `"off"`는 무시된다.
 - `src/claude-code/hook/`: CLI 훅 도메인. `model` → `service`(순수 함수: 훅 설정, 링크 추출, 미리보기 판단) → `controller`(`HookHandler`: 편집 미리보기, 링크 대리 파일 미리 만들기).
@@ -249,13 +250,16 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - 실사용 확인 (VS Code 1.142.0, 공식 확장 v2.1.301, Remote-SSH 0.128.0, Windows 11 → Ubuntu 14.04 커널 4.4): 자동 attach → 워크스페이스 전환 → 공식 확장 UI 실행 → MCP 서버 기동 → 실제 대화에서 `mcp__airlock__Bash`로 `pwd`/`uname -a`/`ls` 실행(원격 실행 70ms). wrapper는 `--add-dir=\home\...`를 제거했고, `AIRLOCK_CLI_PATH`의 npm CLI로 실행했다
   - 원격 창의 `Install from VSIX...` 대화상자는 원격 파일시스템을 보여준다. `Show Local` 버튼으로 로컬 vsix를 고른다. airlock-remote가 없으면 Bash 툴이 `command 'airlock-remote.exec' not found` 오류를 반환한다
   - 격리 테스트: `code --user-data-dir <dir> --extensions-dir <dir>`로 별도 인스턴스를 띄우면 개발 중인 세션의 `claudeProcessWrapper`와 무관하게 시험할 수 있다. Claude Code 세션 셸에서 띄울 때는 `CLAUDE*`, `MCP_*`와 함께 `VSCODE_*`, `ELECTRON_RUN_AS_NODE`도 제거한다 (남아 있으면 `code`가 Node로 실행된다). `CLAUDE_CONFIG_DIR`은 남겨 로그인을 공유한다
+    - 회사 PC에서는 휴대용 VS Code 1.142.0(`%LOCALAPPDATA%\Temp\Home\VSCode-test\1.142.0`, 데이터 `...\Temp\Home\airlock-test\{data,extensions}`)을 쓴다. 설치형 `code`로 띄우면 기본 인스턴스의 업데이트와 엉켜 "Code is currently being updated"로 실패했다. 테스트 인스턴스 사용자 설정에 `"update.mode": "none"`을 둔다.
+    - Git Bash에서 띄우지 말고 PowerShell에서 띄운다. Git Bash의 `HOME=/c/Users/...`가 넘어가면 Codex가 `CODEX_HOME`을 그 POSIX 경로로 잡아 "The extension could not start its user interface"가 난다. `HOME`, `SHELL`, `MSYSTEM` 등도 지운다.
+    - `--extensions-dir`를 바꾸면 Codex wrapper가 기본 확장 위치에서 `codex.exe`를 찾지 못한다. airlock이 wrapper 설정 `extensionsDirs`에 Codex 확장의 상위 디렉터리를 기록해 해결한다("Codex 지원"의 로그·설정 항목 참고).
 - 배포 묶음: Windows에서 `scripts/package-windows.ps1`, macOS/Linux에서 `scripts/package-windows.sh` → `release/win32-x64/`(`airlock.vsix`(wrapper와 airlock-remote 포함), 예비용 `airlock-remote.vsix`, `INSTALL.md`)와 zip(`scripts/package-all.sh`의 Windows 묶음과 같은 이름). 두 확장의 최소 VS Code 버전은 공식 확장과 같은 1.94다.
 - `airlock` 확장 시제품: 로거, `Airlock: Attach Shadow Folder` / `Airlock: Detach Shadow Folder` 명령, 자동 attach, 프록시 MCP 서버(`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`), 자가 점검, 창이 열릴 때 세션 파일 갱신. 단위 테스트 92개 통과. 원격 단일 폴더 창에서 attach(세션 파일 생성 후 워크스페이스 열기) → 공식 확장이 로컬에서 shadow cwd로 실행되고, detach → 단일 폴더 창과 원격 실행으로 돌아옴을 확인했다. 이미 attach된 창에서 attach하면 세션 파일만 다시 기록한다. shadow `CLAUDE.md` 안내가 실제 대화에 반영됨을 확인했다.
-- `airlock-remote` 시제품: `airlock-remote.exec` 명령(요청 검증, `$SHELL -c` 실행, 출력 크기 제한, 시간 제한 시 프로세스 그룹 종료), `airlock-remote.ripgrep` 명령(번들 rg를 셸 없이 실행), `airlock-remote.ping` 명령(버전 확인). 단위 테스트 10개 통과. CM3588 VS Code Server에 VSIX로 설치해 동작을 확인했다.
+- `airlock-remote` 시제품: `airlock-remote.exec` 명령(요청 검증, `$SHELL -c` 실행, 출력 크기 제한, 시간 제한 시 프로세스 그룹 종료), `airlock-remote.ripgrep` 명령(번들 rg를 셸 없이 실행), `airlock-remote.ping` 명령(버전 확인), `local.airlock-remote.inventory` 명령(확장 ID별 상태와 중복 설치 확인). 단위 테스트 23개 통과. CM3588 VS Code Server에 VSIX로 설치해 동작을 확인했다.
 
 ## Codex 지원 (진행 중)
 
-2026-10-24 `codex` 브랜치를 `main`에 합쳤다(집 macOS → CM3588 WSL2 E2E 통과). Windows 로컬 확인이 남았다.
+2026-10-24 `codex` 브랜치를 `main`에 합쳤다(집 macOS → CM3588 WSL2 E2E 통과). 2026-10-26 회사 Windows 11 → Ubuntu 14.04(커널 4.4)에서 Codex 대화로 원격 명령 실행을 확인했다. 대화 목록 유지, 채팅 파일 링크 확인이 남았다.
 
 공식 Codex 확장(`openai.chatgpt`)도 같은 창에서 로컬로 실행한다. 탐침·실험 기록은 [docs/codex-probe-notes.md](docs/codex-probe-notes.md)에 있다(airlock-for-codex 저장소에서 옮겼고, 그 저장소는 2026-10-24 폐기했다). 2026-10-24 결정: 별도 확장을 만들지 않고 이 저장소의 airlock·airlock-remote 하나로 Claude와 Codex를 함께 지원한다.
 
@@ -263,11 +267,14 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 - 원격 실행: Codex CLI의 `exec-server`(실험 기능). 원격에서 `codex exec-server --listen ws://127.0.0.1:0 --ws-auth capability-token ...`을 실행하고, 로컬 app-server에 `environment/add`로 원격 환경을 등록하면 명령·`apply_patch`·`AGENTS.md` 읽기가 원격에서 처리된다. Claude 쪽 프록시 MCP에 해당하는 것을 Codex는 공식 기능으로 처리한다.
 - shadow 공유: Claude와 같은 shadow 우선 워크스페이스를 쓴다. 워크스페이스 설정 `remote.extensionKind`에 두 공식 확장을 함께 둔다. Codex 세션 메타데이터는 shadow 옆 `<hash>.codex.json`이다.
 - wrapper: 요청의 작업 폴더가 shadow(또는 그 세션의 원격 경로)이면 `thread/start`·`thread/resume`·`thread/fork`·`turn/start`의 `cwd`와 `environments`를 원격 환경 하나로 바꾸고, 그 전에 `environment/add`를 보낸다. 환경이 어긋나면 Codex가 로컬에서 명령을 실행하므로(관측) 원격 환경 하나로 고정한다.
+  - Windows 로컬: CLI는 바깥 `cwd`와 `runtimeWorkspaceRoots`를 로컬 절대경로로 해석한다. POSIX 원격 경로가 든 `runtimeWorkspaceRoots`는 `Invalid request: AbsolutePathBuf deserialized without a base path`로 거부되고("Could not start this chat"), 바깥 `cwd`는 현재 드라이브 경로(`C:\home\...`)로 바뀐다. 그래서 원격 경로가 로컬에서 절대경로가 아니면(`Path::is_absolute`) 이 두 필드에 shadow 경로를 넣고 `environments[].cwd`에만 원격 경로를 넣는다. macOS·Linux는 예전처럼 원격 경로를 넣는다.
+  - 확인 (Windows codex.exe 0.164.0-alpha.11.1, 직접 app-server 시험과 실제 창): 명령은 원격 `cwd`에서 실행되고, `apply_patch`로 만든 파일은 원격에 생기며, 원격 `AGENTS.md`는 `# AGENTS.md instructions for <원격 경로>`로 실린다. 바깥 `cwd` 기준 `AGENTS.md`·실행 환경 MCP 탐색은 shadow 경로라 `is invalid on 'linux'` 로그가 남지만 대화에는 영향이 없다. 원격 프로젝트 `.codex/` 설정의 MCP 서버는 Windows에서 찾지 못할 수 있다(미확인).
 - 채팅 파일 링크: Codex 화면은 대상이 절대경로(`/`, `C:\`)인 링크만 파일 링크로 보고 상대경로는 웹 링크로 브라우저에서 연다. 공식 확장은 절대경로를 `Uri.file`로만 연다(확인, 확장 26.1021.22027). 그래서 모델이 쓴 원격 절대경로 링크(`[a.c](/home/u/proj/a.c:12)`)는 그대로는 열리지 않는다.
   - wrapper가 세션을 알아 둔 뒤 CLI -> 확장의 `agentMessage`·`plan` 글(`item/completed`, `turn/completed`, 지난 대화를 담은 응답)에서 원격 절대경로 링크마다 로컬 대리 파일 `<hash>.codex-links/<원격 경로 FNV-1a 해시>/<파일 이름>`을 만들고, 링크 대상을 그 경로(`<...:12>`, 줄 위치 유지, `/` 구분)로 바꾼다. 스트리밍 조각은 바꾸지 않는다(`item/completed`가 같은 id 항목을 통째로 교체함, 확인).
   - 대리 파일 첫 줄은 `Airlock placeholder for the remote file <원격 경로>`, 나머지는 링크 줄 수만큼 빈 줄이다. airlock이 이 줄을 읽어 원격 파일로 바꿔 연다. 원격 프로젝트 밖 파일도 원격 파일로 열린다(확인: `/home/<사용자>/.bashrc`). 로컬에 같은 경로가 있는 파일(`/etc/hosts`)도 대리 파일을 거치므로 원격 파일이 열린다.
   - 원격 폴더 이름으로 시작하는 상대경로로 바꾸는 방식은 위 이유로 버렸다.
-- 로그: `<로컬 데이터>/airlock/logs/codex-wrapper.log`. 설정 파일은 실행 파일 옆 `airlock-codex-wrapper.json`(`cliPath`, `logDir`, `logLevel`).
+- 로그: `<로컬 데이터>/airlock/logs/codex-wrapper.log`. 설정 파일은 실행 파일 옆 `airlock-codex-wrapper.json`(`cliPath`, `logDir`, `logLevel`, `extensionsDirs`).
+  - `extensionsDirs`: `codex` 실행 파일을 찾을 확장 디렉터리 목록. `VSCODE_EXTENSIONS`, `~/.vscode/extensions`보다 먼저 찾는다. airlock이 창마다 실제 Codex 확장의 상위 디렉터리(`--extensions-dir` 반영)를 맨 앞에 넣는다(최대 4개). `chatgpt.cliExecutable`이 airlock-codex-wrapper일 때만 기록한다.
 - 원격 Linux codex: 공식 확장과 같은 버전의 linux VSIX에서 `extension/bin/linux-<arch>/`를 꺼내 원격 `~/.airlock/codex/<확장 버전>/linux-<arch>/`에 올린다(약 440MB, 버전마다 한 번. 탐침 때는 `~/.airlock-codex/`를 썼다).
 - 진행 계획
   1. ~~Codex wrapper를 이 저장소로 이동~~ (로그 위치와 메타데이터 이름을 통합 규칙으로 변경)
@@ -285,7 +292,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
      - `execServerUrl`이 비어 있어도(준비 중) airlock 세션으로 인식한다. 버리면 일반 세션이 되어 Codex가 로컬에서 명령을 실행한다.
      - 세션 요청이 오면 주소가 채워지고 TCP 접속이 될 때까지 메타데이터를 다시 읽으며 최대 15초 기다린다. 기다리는 동안 확장 -> CLI 요청이 모두 멈추므로 짧게 둔다. 한 번 포기한 주소로는 메타데이터가 바뀔 때까지 다시 기다리지 않는다.
      - 끝내 준비되지 않으면 원격 환경을 등록하지 않고 바꾼 요청만 보낸다. CLI가 알 수 없는 환경 오류를 내므로 로컬에서 실행되지 않는다(원격 Codex 첫 설치처럼 오래 걸리면 그동안의 대화는 오류).
-  6. 패키징(wrapper 2개 포함)과 집(macOS → CM3588) E2E ~~완료~~(Claude·Codex 대화, 원격 Codex 자동 준비, 채팅 파일 링크, 기존 워크스페이스 이전과 Claude 대화 목록 유지, 원격 창 wrapper 교체), 이후 Windows
+  6. 패키징(wrapper 2개 포함)과 집(macOS → CM3588) E2E ~~완료~~(Claude·Codex 대화, 원격 Codex 자동 준비, 채팅 파일 링크, 기존 워크스페이스 이전과 Claude 대화 목록 유지, 원격 창 wrapper 교체), Windows(회사 Windows 11 → Ubuntu 14.04)는 원격 Codex 자동 준비와 원격 명령·파일 수정까지 확인
   7. 문서 정리
 - 확장 ID: `local.airlock`을 유지한다(2026-10-24 결정). 표시 이름만 바꾼다. 저장소 위치, `globalState`(폴더별 선택, 프록시 접속 정보), 설정 `airlock.*`은 그대로 이어진다.
 - **shadow 경로 규칙을 바꾸지 않는다.** Claude Code는 대화 기록을 작업 폴더 경로별(`~/.claude/projects/<경로를 -로 바꾼 이름>/`)로 저장하고, airlock 창의 작업 폴더는 shadow(`<저장소>/shadows/<hash>`)다(확인: `...-globalStorage-local-airlock-shadows-<hash>`). 확장 ID·저장소 위치·해시 규칙이 바뀌면 기존 대화 목록이 보이지 않는다. 이전 작업은 워크스페이스 파일의 설정과 표시 이름만 고치고 경로는 바꾸지 않는다.
@@ -304,7 +311,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 |---|---|---|
 | Claude 대화 기록 | `~/.claude/projects/<이름표>/*.jsonl` | `%USERPROFILE%\.claude\projects\<이름표>\*.jsonl` |
 | 이름표 = shadow 경로의 영숫자 외 문자를 `-`로 | `-Users-<사용자>-Library-Application-Support-Code-User-globalStorage-local-airlock-shadows-<hash>` (확인) | `C--Users-<사용자>-AppData-Roaming-Code-User-globalStorage-local-airlock-shadows-<hash>` |
-| Codex 대화 기록 (날짜별, 대화마다 작업 폴더=원격 경로 기록. shadow 경로와 무관) | `~/.codex/sessions/<년>/<월>/<일>/rollout-*.jsonl`, `~/.codex/*.sqlite` (확인) | `%USERPROFILE%\.codex\sessions\...` |
+| Codex 대화 기록 (날짜별, 대화마다 작업 폴더 기록: macOS·Linux는 원격 경로, Windows는 shadow 경로) | `~/.codex/sessions/<년>/<월>/<일>/rollout-*.jsonl`, `~/.codex/*.sqlite` (확인) | `%USERPROFILE%\.codex\sessions\...` |
 | airlock 저장소: shadow, 워크스페이스 파일, Claude·Codex 세션 메타데이터(접속 토큰 포함), Codex 링크 대리 파일(`shadows/<hash>.codex-links/`) | `~/Library/Application Support/Code/User/globalStorage/local.airlock/` | `%APPDATA%\Code\User\globalStorage\local.airlock\` |
 | airlock 내부 상태(`globalState`: 폴더별 선택, 프록시 접속 정보) | `~/Library/Application Support/Code/User/globalStorage/state.vscdb` | `%APPDATA%\Code\User\globalStorage\state.vscdb` |
 | wrapper 2개, wrapper 로그 | `~/Library/Application Support/airlock/{bin,logs}/` | `%LOCALAPPDATA%\airlock\{bin,logs}\` |

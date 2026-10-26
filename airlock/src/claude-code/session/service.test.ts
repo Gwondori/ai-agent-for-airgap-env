@@ -35,6 +35,7 @@ describe('buildProjectInstructions', () => {
         const text = buildProjectInstructions(planShadow(REMOTE));
         expect(text).toContain('ssh-remote+host');
         expect(text).toContain('/home/user/proj');
+        expect(text).toContain('Do not offer to run commands or open files locally.');
         expect(text.endsWith('\n')).toBe(true);
     });
 

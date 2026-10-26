@@ -5,7 +5,7 @@
 //! 또 airlock 세션을 알아 둔 뒤에는 답변 속 원격 절대경로 파일 링크를 로컬 대리 파일 경로로 바꾼다(`link` 도메인).
 //! 두 방향은 서로 다른 스레드에서 돌므로 응답은 채널로 주고받고, 알아 둔 세션의 링크 규칙은 `SharedLinkRoots` 로 함께 쓴다.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::Path;
@@ -58,11 +58,13 @@ pub struct RequestRewriter {
     abandoned_url: Option<String>,
     /// 알아 둔 세션의 링크 규칙. CLI -> 확장 방향이 답변의 파일 링크를 바꿀 때 쓴다.
     link_roots: SharedLinkRoots,
+    /// 바꾼 요청의 스레드 id 와 그 세션의 shadow. 작업 폴더가 실리지 않은 턴 요청을 알아보는 데 쓴다.
+    threads: HashMap<String, String>,
 }
 
 impl RequestRewriter {
     pub fn new(responses: Receiver<WrapperResponse>, link_roots: SharedLinkRoots) -> Self {
-        Self { responses, registered: None, next_request: 0, sessions: Vec::new(), ordinary_paths: HashSet::new(), ready_timeout: READY_TIMEOUT, abandoned_url: None, link_roots }
+        Self { responses, registered: None, next_request: 0, sessions: Vec::new(), ordinary_paths: HashSet::new(), ready_timeout: READY_TIMEOUT, abandoned_url: None, link_roots, threads: HashMap::new() }
     }
 
     /// exec-server 준비를 기다리는 시간을 바꾼다. 테스트에서 기다리지 않게 할 때 쓴다.
@@ -200,9 +202,15 @@ impl LineForwarder for RequestRewriter {
             Err(_) => return pass(line, dst),
         };
         self.learn(&message);
-        let Some((shadow, session)) = service::session_cwd(&message).and_then(|cwd| self.resolve(&cwd)) else {
+        let thread_id = service::thread_id(&message);
+        let cwd = service::session_cwd(&message).or_else(|| thread_id.as_ref().and_then(|id| self.threads.get(id)).cloned());
+        let Some((shadow, session)) = cwd.and_then(|cwd| self.resolve(&cwd)) else {
             return pass(line, dst);
         };
+        if let Some(id) = thread_id
+        {
+            self.threads.insert(id, shadow.clone());
+        }
         let session = self.wait_until_ready(&shadow, session);
         self.ensure_environment(&session, dst)?;
         let local_path = service::local_field_path(&shadow, &session.remote_path, Path::new(&session.remote_path).is_absolute()).to_owned();
@@ -359,6 +367,28 @@ mod tests {
         let methods: Vec<&str> = sent.iter().map(|message| message["method"].as_str().unwrap_or_default()).collect();
         assert_eq!(methods, vec!["config/read", "environment/add", "thread/resume", "turn/start"]);
         assert_eq!(sent[3]["params"]["environments"], json!([{"environmentId": "airlock-proj", "cwd": REMOTE}]));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn turn_without_paths_on_resumed_thread_gets_remote_environment() {
+        let root = scratch_dir("rewrite-thread-id");
+        let shadow = make_shadow(&root);
+        let (sender, receiver) = mpsc::channel();
+        sender.send(WrapperResponse { id: service::wrapper_request_id(1), error: None }).expect("send");
+        let mut rewriter = RequestRewriter::new(receiver, SharedLinkRoots::default()).with_ready_timeout(Duration::ZERO);
+        let mut output: Vec<u8> = Vec::new();
+
+        let resume = format!("{}\n", json!({"id": "r", "method": "thread/resume", "params": {"threadId": "t1", "cwd": shadow}}));
+        rewriter.forward(resume.as_bytes(), &mut output).expect("forward");
+        let turn = format!("{}\n", json!({"id": "a", "method": "turn/start", "params": {"threadId": "t1", "cwd": null}}));
+        assert!(matches!(rewriter.forward(turn.as_bytes(), &mut output).expect("forward"), Forwarded::Rewritten(_)));
+        let other = format!("{}\n", json!({"id": "b", "method": "turn/start", "params": {"threadId": "t2", "cwd": null}}));
+        assert_eq!(rewriter.forward(other.as_bytes(), &mut output).expect("forward"), Forwarded::Passed);
+
+        let sent = lines(&output);
+        assert_eq!(sent[2]["params"]["environments"], json!([{"environmentId": "airlock-proj", "cwd": REMOTE}]));
+        assert!(sent[3]["params"].get("environments").is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 

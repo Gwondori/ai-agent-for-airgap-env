@@ -26,6 +26,7 @@ const FIELD_CWDS: &str = "cwds";
 const FIELD_ROOTS: &str = "runtimeWorkspaceRoots";
 const FIELD_ENVIRONMENTS: &str = "environments";
 const FIELD_ENVIRONMENT_ID: &str = "environmentId";
+const FIELD_THREAD_ID: &str = "threadId";
 const FIELD_EXEC_SERVER_URL: &str = "execServerUrl";
 const FIELD_AUTH_BEARER_TOKEN: &str = "authBearerToken";
 
@@ -36,14 +37,15 @@ pub fn wrapper_request_id(sequence: u64) -> String {
 
 /// 바꿔치기 대상 요청이면 airlock 세션 판별에 쓸 작업 폴더를 반환한다.
 ///
-/// 스레드 요청은 `cwd`, 턴 요청은 `cwd` 또는 첫 실행 환경의 `cwd` 를 쓴다. 응답과 알림은 대상이 아니다.
+/// 스레드 요청은 `cwd`, 턴 요청은 `cwd`, 첫 실행 환경의 `cwd`, 첫 작업 루트 순으로 쓴다. 응답과 알림은 대상이 아니다.
+/// 이어가는 대화의 턴 요청은 `cwd` 가 null 이고 `environments` 가 없으며 작업 루트에만 shadow 가 온다 (관측).
 pub fn session_cwd(message: &Value) -> Option<String> {
     message.get(FIELD_ID)?;
     let params = message.get(FIELD_PARAMS)?;
     let cwd = match message.get(FIELD_METHOD)?.as_str()?
     {
         THREAD_START | THREAD_RESUME | THREAD_FORK => params.get(FIELD_CWD)?.as_str(),
-        TURN_START => params.get(FIELD_CWD).and_then(Value::as_str).or_else(|| first_environment_cwd(params)),
+        TURN_START => params.get(FIELD_CWD).and_then(Value::as_str).or_else(|| first_environment_cwd(params)).or_else(|| first_root(params)),
         _ => None,
     };
     cwd.map(str::to_owned)
@@ -52,6 +54,22 @@ pub fn session_cwd(message: &Value) -> Option<String> {
 /// 첫 실행 환경의 작업 폴더를 반환한다.
 fn first_environment_cwd(params: &Value) -> Option<&str> {
     params.get(FIELD_ENVIRONMENTS)?.as_array()?.first()?.get(FIELD_CWD)?.as_str()
+}
+
+/// 첫 작업 루트를 반환한다.
+fn first_root(params: &Value) -> Option<&str> {
+    params.get(FIELD_ROOTS)?.as_array()?.first()?.as_str()
+}
+
+/// 기존 스레드를 대상으로 하는 요청(`thread/resume`, `thread/fork`, `turn/start`)의 스레드 id 를 반환한다.
+/// 작업 폴더가 실리지 않은 턴 요청을 앞서 바꾼 스레드로 알아보는 데 쓴다.
+pub fn thread_id(message: &Value) -> Option<String> {
+    message.get(FIELD_ID)?;
+    match message.get(FIELD_METHOD)?.as_str()?
+    {
+        THREAD_RESUME | THREAD_FORK | TURN_START => message.get(FIELD_PARAMS)?.get(FIELD_THREAD_ID)?.as_str().map(str::to_owned),
+        _ => None,
+    }
 }
 
 /// 요청에 실린 작업 폴더 후보를 모두 반환한다. airlock 세션을 미리 알아 두는 데 쓴다.
@@ -149,8 +167,11 @@ pub fn local_field_path<'a>(shadow: &'a str, remote_path: &'a str, remote_is_loc
 /// `local_path` 는 바깥 `cwd`, `runtimeWorkspaceRoots` 에 넣을 경로다 (`local_field_path` 참고).
 ///
 /// - `thread/start`: `cwd`, `runtimeWorkspaceRoots` 를 `local_path` 로 바꾸고 `environments` 를 원격 환경 하나로 정한다.
-/// - `thread/resume`, `thread/fork`: `cwd`, `runtimeWorkspaceRoots` 를 바꾼다. 이 요청에는 `environments` 가 없다.
-/// - `turn/start`: `environments` 가 있으면 원격 환경 하나로 바꾸고, `cwd`, `runtimeWorkspaceRoots` 가 있으면 바꾼다.
+/// - `thread/resume`, `thread/fork`: `cwd`, `runtimeWorkspaceRoots` 를 바꾼다. `environments` 는 넣지 않는다.
+///   `thread/resume` 에 `environments` 를 넣자 Windows 에서 명령이 로컬 셸로 실행됐다 (관측).
+/// - `turn/start`: `environments` 를 원격 환경 하나로 정하고, `cwd`, `runtimeWorkspaceRoots` 가 있으면 바꾼다.
+///   이어가는 대화는 실행 환경의 작업 폴더를 `thread/resume` 의 `cwd` 로 다시 정하므로, Windows 에서는 shadow 가 원격 작업 폴더가 되어
+///   명령이 거부된다 (`sandbox cwd URI ... is invalid`). 그래서 턴마다 원격 작업 폴더를 넣는다.
 pub fn rewrite(message: &mut Value, session: &SessionMetadata, local_path: &str) {
     let method = message.get(FIELD_METHOD).and_then(Value::as_str).map(str::to_owned);
     let Some(params) = message.get_mut(FIELD_PARAMS).and_then(Value::as_object_mut) else {
@@ -172,11 +193,8 @@ pub fn rewrite(message: &mut Value, session: &SessionMetadata, local_path: &str)
         }
         Some(TURN_START) =>
         {
-            let environment_roots = params.get(FIELD_ENVIRONMENTS).and_then(Value::as_array).map(|items| items.first().map_or(true, |item| has_roots(item.get(FIELD_ROOTS))));
-            if let Some(keep_roots) = environment_roots
-            {
-                params.insert(String::from(FIELD_ENVIRONMENTS), json!([environment_entry(session, keep_roots)]));
-            }
+            let keep_roots = params.get(FIELD_ENVIRONMENTS).and_then(Value::as_array).and_then(|items| items.first()).map_or(true, |item| has_roots(item.get(FIELD_ROOTS)));
+            params.insert(String::from(FIELD_ENVIRONMENTS), json!([environment_entry(session, keep_roots)]));
             replace_cwd(params, local_path);
             replace_roots(params, local_path);
         }
@@ -282,6 +300,7 @@ mod tests {
         assert_eq!(session_cwd(&json!({"id": "1", "method": "config/read", "params": {"cwd": SHADOW}})), None);
         assert_eq!(session_cwd(&json!({"method": "thread/start", "params": {"cwd": SHADOW}})), None);
         assert_eq!(session_cwd(&json!({"id": "1", "method": "turn/start", "params": {"cwd": null}})), None);
+        assert_eq!(session_cwd(&json!({"id": "1", "method": "turn/start", "params": {"cwd": null, "runtimeWorkspaceRoots": []}})), None);
     }
 
     #[test]
@@ -328,11 +347,29 @@ mod tests {
     }
 
     #[test]
-    fn turn_start_without_environments_keeps_thread_environment() {
+    fn turn_start_without_environments_gets_remote_environment() {
         let mut message = json!({"id": "1", "method": "turn/start", "params": {"threadId": "t", "cwd": SHADOW}});
         rewrite(&mut message, &session(None), REMOTE);
         assert_eq!(message["params"]["cwd"], REMOTE);
-        assert!(message["params"].get("environments").is_none());
+        assert_eq!(message["params"]["environments"], json!([{"environmentId": "airlock-proj", "cwd": REMOTE}]));
+    }
+
+    #[test]
+    fn resumed_windows_turn_is_found_by_root_and_gets_remote_environment() {
+        let mut message = json!({"id": "1", "method": "turn/start", "params": {"threadId": "t", "cwd": null, "runtimeWorkspaceRoots": [WINDOWS_SHADOW]}});
+        assert_eq!(session_cwd(&message).as_deref(), Some(WINDOWS_SHADOW));
+        rewrite(&mut message, &session(None), WINDOWS_SHADOW);
+        assert_eq!(message["params"]["cwd"], Value::Null);
+        assert_eq!(message["params"]["runtimeWorkspaceRoots"], json!([WINDOWS_SHADOW]));
+        assert_eq!(message["params"]["environments"], json!([{"environmentId": "airlock-proj", "cwd": REMOTE}]));
+    }
+
+    #[test]
+    fn thread_id_comes_from_requests_on_existing_threads() {
+        assert_eq!(thread_id(&json!({"id": "1", "method": "turn/start", "params": {"threadId": "t1"}})).as_deref(), Some("t1"));
+        assert_eq!(thread_id(&json!({"id": "2", "method": "thread/resume", "params": {"threadId": "t2", "cwd": SHADOW}})).as_deref(), Some("t2"));
+        assert_eq!(thread_id(&json!({"id": "3", "method": "thread/start", "params": {"threadId": "t3"}})), None);
+        assert_eq!(thread_id(&json!({"method": "turn/start", "params": {"threadId": "t4"}})), None);
     }
 
     #[test]

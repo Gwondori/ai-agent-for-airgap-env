@@ -34,7 +34,7 @@ fn main() {
     config::adapter::report(&loaded);
 
     let own_exe = std::env::current_exe().ok();
-    let cli = match locate::adapter::resolve_cli(loaded.config.cli_path.as_deref(), own_exe.as_deref())
+    let cli = match locate::adapter::resolve_cli(loaded.config.cli_path.as_deref(), &loaded.config.extensions_dirs, own_exe.as_deref())
     {
         Ok(cli) => cli,
         Err(err) =>

@@ -49,6 +49,13 @@ mod tests {
     }
 
     #[test]
+    fn extensions_dirs_are_parsed_and_default_to_empty() {
+        let config = parse(r#"{ "extensionsDirs": ["D:\\VSCode\\data\\extensions", "C:\\Users\\me\\.vscode\\extensions"] }"#).expect("parse");
+        assert_eq!(config.extensions_dirs, vec![PathBuf::from("D:\\VSCode\\data\\extensions"), PathBuf::from("C:\\Users\\me\\.vscode\\extensions")]);
+        assert!(parse("{}").expect("parse").extensions_dirs.is_empty());
+    }
+
+    #[test]
     fn bom_and_empty_content_are_accepted() {
         assert_eq!(parse("\u{feff}{}").expect("parse"), WrapperConfig::default());
         assert_eq!(parse("  \n").expect("parse"), WrapperConfig::default());

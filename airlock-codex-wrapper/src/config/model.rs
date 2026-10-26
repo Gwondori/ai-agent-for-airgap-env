@@ -11,6 +11,10 @@ pub struct WrapperConfig {
     /// 실행할 실제 codex CLI 경로. 없으면 VS Code 확장 폴더에서 찾는다.
     #[serde(default)]
     pub cli_path: Option<PathBuf>,
+    /// 공식 Codex 확장을 찾을 VS Code 확장 폴더. 기본 위치보다 먼저 찾는다.
+    /// airlock 이 공식 확장의 실제 설치 위치로 기록한다(`--extensions-dir`, 포터블 VS Code 대비).
+    #[serde(default)]
+    pub extensions_dirs: Vec<PathBuf>,
     /// 로그 디렉터리. 없으면 OS 로컬 데이터 디렉터리 아래를 사용한다.
     #[serde(default)]
     pub log_dir: Option<PathBuf>,

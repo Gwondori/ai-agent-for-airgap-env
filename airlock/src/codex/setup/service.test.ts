@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { decideWrapperSetting, executableFileName } from '../../setup/service';
-import { CODEX_WRAPPER_STEM, CODEX_WRAPPER_STEMS, mergeWrapperConfig, parseWrapperConfig, wrapperConfigFileName } from './service';
+import { CODEX_WRAPPER_STEM, CODEX_WRAPPER_STEMS, mergeWrapperConfig, parseWrapperConfig, withExtensionsDir, wrapperConfigFileName } from './service';
 
 const TARGET = '/Users/me/Library/Application Support/airlock/bin/airlock-codex-wrapper';
 
@@ -25,6 +25,20 @@ describe('wrapper config', () => {
     it('keeps only the fields the wrapper accepts', () => {
         expect(parseWrapperConfig({ cliPath: '/opt/codex', logLevel: 'debug', extra: 1, logDir: '' })).toEqual({ cliPath: '/opt/codex', logLevel: 'debug' });
         expect(parseWrapperConfig('nope')).toEqual({});
+    });
+
+    it('keeps extension folders as a list of non-empty strings', () => {
+        expect(parseWrapperConfig({ extensionsDirs: ['D:\\code\\extensions', '', 3] })).toEqual({ extensionsDirs: ['D:\\code\\extensions'] });
+        expect(parseWrapperConfig({ extensionsDirs: 'D:\\code\\extensions' })).toEqual({});
+    });
+
+    it('puts the running extension folder first and keeps other installations', () => {
+        const portable = 'C:\\Users\\me\\Temp\\airlock-test\\extensions';
+        const standard = 'C:\\Users\\me\\.vscode\\extensions';
+        expect(withExtensionsDir({ logLevel: 'debug' }, portable, true)).toEqual({ config: { logLevel: 'debug', extensionsDirs: [portable] }, changed: true });
+        expect(withExtensionsDir({ extensionsDirs: [standard, portable.toUpperCase()] }, portable, true)).toEqual({ config: { extensionsDirs: [portable, standard] }, changed: true });
+        expect(withExtensionsDir({ extensionsDirs: [portable, standard] }, portable, true)).toEqual({ config: { extensionsDirs: [portable, standard] }, changed: false });
+        expect(withExtensionsDir({ extensionsDirs: ['/a', '/b', '/c', '/d'] }, '/e', false).config.extensionsDirs).toEqual(['/e', '/a', '/b', '/c']);
     });
 
     it('fills airlock values without overriding the user', () => {

@@ -24,9 +24,19 @@ pub fn cli_file_name() -> String {
 }
 
 /// 확장 폴더를 찾을 위치 목록을 우선순위 순으로 반환한다. 중복은 제거한다.
-pub fn candidate_roots(env_dir: Option<PathBuf>, home: Option<PathBuf>) -> Vec<PathBuf> {
+///
+/// 설정 파일의 확장 폴더(airlock 이 공식 확장의 실제 설치 위치로 기록)가 가장 먼저다. VS Code 를 `--extensions-dir` 이나
+/// 포터블 모드로 실행하면 확장 폴더가 기본 위치가 아니고 그 위치를 알려주는 환경변수도 없다.
+pub fn candidate_roots(config_dirs: &[PathBuf], env_dir: Option<PathBuf>, home: Option<PathBuf>) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
-    if let Some(dir) = env_dir.filter(|dir| !dir.as_os_str().is_empty())
+    for dir in config_dirs.iter().filter(|dir| !dir.as_os_str().is_empty())
+    {
+        if !roots.contains(dir)
+        {
+            roots.push(dir.clone());
+        }
+    }
+    if let Some(dir) = env_dir.filter(|dir| !dir.as_os_str().is_empty() && !roots.contains(dir))
     {
         roots.push(dir);
     }
@@ -100,13 +110,22 @@ mod tests {
     fn env_dir_comes_first_and_duplicates_are_removed() {
         let home = PathBuf::from("home");
         let env_dir = home.join(".vscode").join("extensions");
-        let roots = candidate_roots(Some(env_dir.clone()), Some(home.clone()));
+        let roots = candidate_roots(&[], Some(env_dir.clone()), Some(home.clone()));
         assert_eq!(roots, vec![env_dir, home.join(".vscode-insiders").join("extensions")]);
     }
 
     #[test]
+    fn config_dirs_come_before_env_and_defaults() {
+        let home = PathBuf::from("home");
+        let portable = PathBuf::from("portable").join("extensions");
+        let default_dir = home.join(".vscode").join("extensions");
+        let roots = candidate_roots(&[portable.clone(), default_dir.clone(), PathBuf::new()], Some(PathBuf::from("env")), Some(home.clone()));
+        assert_eq!(roots, vec![portable, default_dir, PathBuf::from("env"), home.join(".vscode-insiders").join("extensions")]);
+    }
+
+    #[test]
     fn empty_env_dir_is_ignored() {
-        let roots = candidate_roots(Some(PathBuf::new()), None);
+        let roots = candidate_roots(&[], Some(PathBuf::new()), None);
         assert!(roots.is_empty());
     }
 }

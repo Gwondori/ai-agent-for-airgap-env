@@ -17,8 +17,9 @@ const SKIP_DIRS: [&str; 1] = ["node_modules"];
 /// 실행할 CLI 를 결정한다.
 ///
 /// 설정 파일 경로가 실제 파일이면 그대로 쓰고, 아니면 경고를 남기고 확장 폴더를 탐색한다.
+/// 확장 폴더는 설정 파일의 extensionsDirs, VSCODE_EXTENSIONS, 기본 위치 순으로 찾는다.
 /// wrapper 자신은 후보에서 제외한다. 복사본 이름이 `codex` 여도 자기 자신을 다시 실행하지 않도록 한다.
-pub fn resolve_cli(config_cli: Option<&Path>, own_exe: Option<&Path>) -> Result<ResolvedCli, String> {
+pub fn resolve_cli(config_cli: Option<&Path>, config_dirs: &[PathBuf], own_exe: Option<&Path>) -> Result<ResolvedCli, String> {
     if let Some(path) = config_cli.filter(|path| !path.as_os_str().is_empty())
     {
         if path.is_file() && !is_same_file(path, own_exe)
@@ -28,7 +29,7 @@ pub fn resolve_cli(config_cli: Option<&Path>, own_exe: Option<&Path>) -> Result<
         log::warn!("config cliPath={} is not a usable file; falling back to extension scan", path.display());
     }
 
-    let roots = service::candidate_roots(std::env::var_os(EXTENSIONS_DIR_ENV).map(PathBuf::from), dirs::home_dir());
+    let roots = service::candidate_roots(config_dirs, std::env::var_os(EXTENSIONS_DIR_ENV).map(PathBuf::from), dirs::home_dir());
     for root in &roots
     {
         if let Some(path) = find_in_root(root, own_exe)
@@ -37,7 +38,7 @@ pub fn resolve_cli(config_cli: Option<&Path>, own_exe: Option<&Path>) -> Result<
         }
     }
     let searched: Vec<String> = roots.iter().map(|root| root.display().to_string()).collect();
-    Err(format!("{} not found; searched [{}]. Set cliPath in the config file", service::cli_file_name(), searched.join(", ")))
+    Err(format!("{} not found; searched [{}]. Set cliPath or extensionsDirs in the config file", service::cli_file_name(), searched.join(", ")))
 }
 
 /// 확장 루트 아래에서 버전이 높은 공식 확장부터 CLI 를 찾는다.
@@ -137,8 +138,18 @@ mod tests {
         let root = scratch_dir("config");
         let cli = root.join("custom").join(service::cli_file_name());
         write_file(&cli, "");
-        let resolved = resolve_cli(Some(&cli), None).expect("resolve");
+        let resolved = resolve_cli(Some(&cli), &[], None).expect("resolve");
         assert_eq!(resolved, ResolvedCli { path: cli, source: CliSource::ConfigFile });
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn configured_extensions_dir_is_searched() {
+        let root = scratch_dir("extensions-dir");
+        let cli = root.join("openai.chatgpt-26.1021.22027-win32-x64").join("bin").join(service::cli_file_name());
+        write_file(&cli, "");
+        let resolved = resolve_cli(None, &[root.clone()], None).expect("resolve");
+        assert_eq!(resolved, ResolvedCli { path: cli, source: CliSource::ExtensionScan });
         let _ = std::fs::remove_dir_all(&root);
     }
 }

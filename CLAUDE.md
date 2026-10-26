@@ -260,7 +260,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 
 ## Codex 지원 (진행 중)
 
-2026-10-24 `codex` 브랜치를 `main`에 합쳤다(집 macOS → CM3588 WSL2 E2E 통과). 2026-10-26 회사 Windows 11 → Ubuntu 14.04(커널 4.4)에서 Codex 대화로 원격 명령 실행, 창을 다시 연 뒤 대화 목록 유지와 이어가기를 확인했다. 채팅 파일 링크 확인이 남았다.
+2026-10-24 `codex` 브랜치를 `main`에 합쳤다(집 macOS → CM3588 WSL2 E2E 통과). 2026-10-26 회사 Windows 11 → Ubuntu 14.04(커널 4.4)에서 Codex 대화로 원격 명령 실행, 창을 다시 연 뒤 대화 목록 유지와 이어가기, 채팅 파일 링크를 확인했다.
 
 공식 Codex 확장(`openai.chatgpt`)도 같은 창에서 로컬로 실행한다. 탐침·실험 기록은 [docs/codex-probe-notes.md](docs/codex-probe-notes.md)에 있다(airlock-for-codex 저장소에서 옮겼고, 그 저장소는 2026-10-24 폐기했다). 2026-10-24 결정: 별도 확장을 만들지 않고 이 저장소의 airlock·airlock-remote 하나로 Claude와 Codex를 함께 지원한다.
 
@@ -276,6 +276,8 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - wrapper가 세션을 알아 둔 뒤 CLI -> 확장의 `agentMessage`·`plan` 글(`item/completed`, `turn/completed`, 지난 대화를 담은 응답)에서 원격 절대경로 링크마다 로컬 대리 파일 `<hash>.codex-links/<원격 경로 FNV-1a 해시>/<파일 이름>`을 만들고, 링크 대상을 그 경로(`<...:12>`, 줄 위치 유지, `/` 구분)로 바꾼다. 스트리밍 조각은 바꾸지 않는다(`item/completed`가 같은 id 항목을 통째로 교체함, 확인).
   - 대리 파일 첫 줄은 `Airlock placeholder for the remote file <원격 경로>`, 나머지는 링크 줄 수만큼 빈 줄이다. airlock이 이 줄을 읽어 원격 파일로 바꿔 연다. 원격 프로젝트 밖 파일도 원격 파일로 열린다(확인: `/home/<사용자>/.bashrc`). 로컬에 같은 경로가 있는 파일(`/etc/hosts`)도 대리 파일을 거치므로 원격 파일이 열린다.
   - 원격 폴더 이름으로 시작하는 상대경로로 바꾸는 방식은 위 이유로 버렸다.
+  - Windows 확인 (2026-10-26): 링크 대상이 `<c:/Users/.../shadows/<hash>.codex-links/<해시>/AGENTS.md:6>` 형태로 바뀌고, Codex 화면이 이를 파일 링크로 열었다. airlock이 원격 파일의 해당 줄(1·6·7·8행)과 프로젝트 밖 `~/.bashrc`를 열었다.
+  - 답변을 복사하면 링크 대상은 대리 파일 경로로 나온다(macOS도 같음).
 - 로그: `<로컬 데이터>/airlock/logs/codex-wrapper.log`. 설정 파일은 실행 파일 옆 `airlock-codex-wrapper.json`(`cliPath`, `logDir`, `logLevel`, `extensionsDirs`).
   - `extensionsDirs`: `codex` 실행 파일을 찾을 확장 디렉터리 목록. `VSCODE_EXTENSIONS`, `~/.vscode/extensions`보다 먼저 찾는다. airlock이 창마다 실제 Codex 확장의 상위 디렉터리(`--extensions-dir` 반영)를 맨 앞에 넣는다(최대 4개). `chatgpt.cliExecutable`이 airlock-codex-wrapper일 때만 기록한다.
 - 원격 Linux codex: 공식 확장과 같은 버전의 linux VSIX에서 `extension/bin/linux-<arch>/`를 꺼내 원격 `~/.airlock/codex/<확장 버전>/linux-<arch>/`에 올린다(약 440MB, 버전마다 한 번. 탐침 때는 `~/.airlock-codex/`를 썼다).

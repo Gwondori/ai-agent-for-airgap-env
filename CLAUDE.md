@@ -252,6 +252,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - 격리 테스트: `code --user-data-dir <dir> --extensions-dir <dir>`로 별도 인스턴스를 띄우면 개발 중인 세션의 `claudeProcessWrapper`와 무관하게 시험할 수 있다. Claude Code 세션 셸에서 띄울 때는 `CLAUDE*`, `MCP_*`와 함께 `VSCODE_*`, `ELECTRON_RUN_AS_NODE`도 제거한다 (남아 있으면 `code`가 Node로 실행된다). `CLAUDE_CONFIG_DIR`은 남겨 로그인을 공유한다
     - 회사 PC에서는 휴대용 VS Code 1.142.0(`%LOCALAPPDATA%\Temp\Home\VSCode-test\1.142.0`, 데이터 `...\Temp\Home\airlock-test\{data,extensions}`)을 쓴다. 설치형 `code`로 띄우면 기본 인스턴스의 업데이트와 엉켜 "Code is currently being updated"로 실패했다. 테스트 인스턴스 사용자 설정에 `"update.mode": "none"`을 둔다.
     - Git Bash에서 띄우지 말고 PowerShell에서 띄운다. Git Bash의 `HOME=/c/Users/...`가 넘어가면 Codex가 `CODEX_HOME`을 그 POSIX 경로로 잡아 "The extension could not start its user interface"가 난다. `HOME`, `SHELL`, `MSYSTEM` 등도 지운다.
+    - 같은 문구가 `CODEX_HOME`이 맞는데도 났다. Codex 로그에 `renderer_ready_timeout receivedWebviewMessage=false`가 남고(화면이 30초 동안 메시지를 보내지 않음) CLI는 정상이었다. 창 다시 로드를 연달아 두 번 한 직후였고, VS Code를 완전히 닫았다 다시 띄우자 회복됐다. VS Code Windows webview 문제("Windows 10 노트북 시도" 기록과 같은 증상)로 보며 airlock과는 무관하다.
     - `--extensions-dir`를 바꾸면 Codex wrapper가 기본 확장 위치에서 `codex.exe`를 찾지 못한다. airlock이 wrapper 설정 `extensionsDirs`에 Codex 확장의 상위 디렉터리를 기록해 해결한다("Codex 지원"의 로그·설정 항목 참고).
 - 배포 묶음: Windows에서 `scripts/package-windows.ps1`, macOS/Linux에서 `scripts/package-windows.sh` → `release/win32-x64/`(`airlock.vsix`(wrapper와 airlock-remote 포함), 예비용 `airlock-remote.vsix`, `INSTALL.md`)와 zip(`scripts/package-all.sh`의 Windows 묶음과 같은 이름). 두 확장의 최소 VS Code 버전은 공식 확장과 같은 1.94다.
 - `airlock` 확장 시제품: 로거, `Airlock: Attach Shadow Folder` / `Airlock: Detach Shadow Folder` 명령, 자동 attach, 프록시 MCP 서버(`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`), 자가 점검, 창이 열릴 때 세션 파일 갱신. 단위 테스트 92개 통과. 원격 단일 폴더 창에서 attach(세션 파일 생성 후 워크스페이스 열기) → 공식 확장이 로컬에서 shadow cwd로 실행되고, detach → 단일 폴더 창과 원격 실행으로 돌아옴을 확인했다. 이미 attach된 창에서 attach하면 세션 파일만 다시 기록한다. shadow `CLAUDE.md` 안내가 실제 대화에 반영됨을 확인했다.
@@ -259,7 +260,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 
 ## Codex 지원 (진행 중)
 
-2026-10-24 `codex` 브랜치를 `main`에 합쳤다(집 macOS → CM3588 WSL2 E2E 통과). 2026-10-26 회사 Windows 11 → Ubuntu 14.04(커널 4.4)에서 Codex 대화로 원격 명령 실행을 확인했다. 대화 목록 유지, 채팅 파일 링크 확인이 남았다.
+2026-10-24 `codex` 브랜치를 `main`에 합쳤다(집 macOS → CM3588 WSL2 E2E 통과). 2026-10-26 회사 Windows 11 → Ubuntu 14.04(커널 4.4)에서 Codex 대화로 원격 명령 실행, 창을 다시 연 뒤 대화 목록 유지와 이어가기를 확인했다. 채팅 파일 링크 확인이 남았다.
 
 공식 Codex 확장(`openai.chatgpt`)도 같은 창에서 로컬로 실행한다. 탐침·실험 기록은 [docs/codex-probe-notes.md](docs/codex-probe-notes.md)에 있다(airlock-for-codex 저장소에서 옮겼고, 그 저장소는 2026-10-24 폐기했다). 2026-10-24 결정: 별도 확장을 만들지 않고 이 저장소의 airlock·airlock-remote 하나로 Claude와 Codex를 함께 지원한다.
 

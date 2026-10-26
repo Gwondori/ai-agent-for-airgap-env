@@ -10,6 +10,8 @@
 
 import { posix, win32 } from 'node:path';
 
+import type { RemoteExtensionInfo, RemoteInventory } from 'airlock-common/remote';
+
 import type { WrapperDecision, WrapperStems } from './model';
 
 const WINDOWS_PLATFORM = 'win32';
@@ -127,4 +129,23 @@ export function compareVersions(a: string, b: string): number {
 /** 원격의 airlock-remote 를 설치하거나 업데이트해야 하는지 확인한다. 설치되지 않았으면 installed 는 undefined. */
 export function needsRemoteInstall(installed: string | undefined, bundled: string): boolean {
     return installed === undefined || compareVersions(installed, bundled) < 0;
+}
+
+function isExtensionInfo(value: unknown): value is RemoteExtensionInfo {
+    const info = value as RemoteExtensionInfo | null;
+    return typeof info === 'object' && info !== null && typeof info.id === 'string' && typeof info.version === 'string';
+}
+
+/** 확장 ID 별 상태 확인 응답을 검증한다. 형식이 다르면 undefined. */
+export function parseInventory(raw: unknown): RemoteInventory | undefined {
+    if (!isExtensionInfo(raw)) {
+        return undefined;
+    }
+    const inventory = raw as Partial<RemoteInventory>;
+    if (typeof inventory.protocolVersion !== 'number') {
+        return undefined;
+    }
+    const duplicates = Array.isArray(inventory.duplicates) ? inventory.duplicates.filter(isExtensionInfo) : [];
+    const conflicts = Array.isArray(inventory.conflicts) ? inventory.conflicts.filter((command): command is string => typeof command === 'string') : [];
+    return { ...(inventory as RemoteInventory), duplicates, conflicts };
 }

@@ -28,4 +28,6 @@ export interface WrapperSetting {
 /** airlock.vsix 에 함께 들어 있는 airlock-remote 정보. 패키징 스크립트가 기록한다. */
 export interface BundledRemote {
     version: string;
+    /** 확장 ID(`<publisher>.<name>`). 이전 패키지에는 없다. 확장 ID 별 상태 확인 명령을 부르는 데 쓴다. */
+    id?: string;
 }

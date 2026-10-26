@@ -11,7 +11,7 @@ import type { CodexRequest, CodexStatus, CodexTarget } from 'airlock-common/code
 import { logger } from 'airlock-common/logger';
 import * as vscode from 'vscode';
 
-import { pingRemote } from '../setup/adapter';
+import { currentRemotePing } from '../setup/controller';
 import * as shadowAdapter from '../shadow/adapter';
 import type { FolderRef } from '../shadow/model';
 import { findRemoteRoot, planShadow } from '../shadow/service';
@@ -45,9 +45,9 @@ export async function prepareCodexWindow(context: vscode.ExtensionContext): Prom
 }
 
 /** 원격 airlock-remote 가 Codex 계약을 지원할 때까지 기다린다. 끝내 지원하지 않으면 false. */
-async function waitForCodexRemote(): Promise<boolean> {
+async function waitForCodexRemote(context: vscode.ExtensionContext): Promise<boolean> {
     for (let attempt = 1; attempt <= PING_ATTEMPTS; attempt++) {
-        if (supportsCodex(await pingRemote())) {
+        if (supportsCodex(await currentRemotePing(context))) {
             return true;
         }
         if (attempt < PING_ATTEMPTS) {
@@ -130,7 +130,7 @@ export async function startCodexWindow(context: vscode.ExtensionContext, remote:
     }
     const codexRequest: CodexRequest = { version: CODEX_PROTOCOL_VERSION, extensionVersion: codex.packageJSON.version };
     try {
-        if (!(await waitForCodexRemote())) {
+        if (!(await waitForCodexRemote(context))) {
             throw new Error('Airlock Remote on the remote host does not support Codex yet. Reload the window after it is updated');
         }
         const status = await adapter.remoteStatus(codexRequest);

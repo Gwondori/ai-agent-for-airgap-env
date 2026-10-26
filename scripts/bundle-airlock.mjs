@@ -48,8 +48,10 @@ for (const wrapper of WRAPPERS) {
     copyFileSync(wrapper.source, join(AIRLOCK, 'bin', wrapper.name));
 }
 copyFileSync(join(REMOTE, 'airlock-remote.vsix'), join(AIRLOCK, 'resources', 'airlock-remote.vsix'));
-const remoteVersion = JSON.parse(readFileSync(join(REMOTE, 'package.json'), 'utf8')).version;
-writeFileSync(join(AIRLOCK, 'resources', 'airlock-remote.json'), `${JSON.stringify({ version: remoteVersion }, null, 4)}\n`);
+const remoteManifest = JSON.parse(readFileSync(join(REMOTE, 'package.json'), 'utf8'));
+const remoteVersion = remoteManifest.version;
+// id 는 airlock 이 확장 ID 별 상태 확인 명령(<id>.inventory)을 부르는 데 쓴다.
+writeFileSync(join(AIRLOCK, 'resources', 'airlock-remote.json'), `${JSON.stringify({ version: remoteVersion, id: `${remoteManifest.publisher}.${remoteManifest.name}` }, null, 4)}\n`);
 
 run('npm run build', AIRLOCK);
 run(`npx vsce package --no-dependencies --skip-license --allow-missing-repository --target ${target} --out airlock.vsix`, AIRLOCK);

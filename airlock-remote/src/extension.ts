@@ -9,13 +9,14 @@ import { EXEC_COMMAND, EXEC_PROTOCOL_VERSION, failedExecResult, RIPGREP_COMMAND 
 import type { ExecResult } from 'airlock-common/claude-code/exec';
 import { CODEX_INSTALL_COMMAND, CODEX_PROTOCOL_VERSION, CODEX_START_COMMAND, CODEX_STATUS_COMMAND } from 'airlock-common/codex';
 import { initLogger, logger } from 'airlock-common/logger';
-import { PING_COMMAND } from 'airlock-common/remote';
-import type { RemotePing } from 'airlock-common/remote';
+import { inventoryCommand, PING_COMMAND } from 'airlock-common/remote';
+import type { RemoteInventory, RemotePing } from 'airlock-common/remote';
 import * as vscode from 'vscode';
 
 import { findRipgrep, runCommand, runRipgrep } from './claude-code/exec/adapter';
 import { validateRequest, validateRipgrepRequest } from './claude-code/exec/service';
 import { CodexRemote } from './codex/controller';
+import { findDuplicates } from './inventory/service';
 
 /** 로그에 남길 명령 문자열의 최대 길이. */
 const LOGGED_COMMAND_LENGTH = 200;
@@ -27,15 +28,33 @@ export function activate(context: vscode.ExtensionContext): void {
     const ping: RemotePing = { version: context.extension.packageJSON.version, protocolVersion: EXEC_PROTOCOL_VERSION, codexProtocolVersion: CODEX_PROTOCOL_VERSION };
     // 확장 호스트가 끝나면 subscriptions 를 정리하면서 exec-server 도 종료한다.
     const codex = new CodexRemote(os.homedir());
-    context.subscriptions.push(
-        codex,
-        vscode.commands.registerCommand(PING_COMMAND, () => ping),
-        vscode.commands.registerCommand(EXEC_COMMAND, (raw: unknown) => exec(raw)),
-        vscode.commands.registerCommand(RIPGREP_COMMAND, (raw: unknown) => ripgrep(rgPath, raw)),
-        vscode.commands.registerCommand(CODEX_STATUS_COMMAND, (raw: unknown) => codex.status(raw)),
-        vscode.commands.registerCommand(CODEX_INSTALL_COMMAND, (raw: unknown) => codex.install(raw)),
-        vscode.commands.registerCommand(CODEX_START_COMMAND, (raw: unknown) => codex.start(raw)),
-    );
+    context.subscriptions.push(codex);
+    // 확장 ID 별 상태 확인 명령을 가장 먼저 등록한다. 다른 ID 의 airlock-remote 가 공용 명령을 먼저 가져가도
+    // airlock 이 이 명령으로 중복을 알아내 제거할 수 있다.
+    const conflicts: string[] = [];
+    context.subscriptions.push(vscode.commands.registerCommand(inventoryCommand(context.extension.id), (): RemoteInventory => ({
+        ...ping,
+        id: context.extension.id,
+        duplicates: findDuplicates(context.extension.id, vscode.extensions.all),
+        conflicts: [...conflicts],
+    })));
+    const shared: [string, (raw: unknown) => unknown][] = [
+        [PING_COMMAND, () => ping],
+        [EXEC_COMMAND, (raw) => exec(raw)],
+        [RIPGREP_COMMAND, (raw) => ripgrep(rgPath, raw)],
+        [CODEX_STATUS_COMMAND, (raw) => codex.status(raw)],
+        [CODEX_INSTALL_COMMAND, (raw) => codex.install(raw)],
+        [CODEX_START_COMMAND, (raw) => codex.start(raw)],
+    ];
+    // 공용 명령은 하나씩 등록한다. 다른 확장이 먼저 등록한 명령이 있어도 나머지와 상태 확인 명령은 동작해야 한다.
+    for (const [command, handler] of shared) {
+        try {
+            context.subscriptions.push(vscode.commands.registerCommand(command, handler));
+        } catch (err) {
+            conflicts.push(command);
+            logger().warn(`command ${command} is already registered by another extension: ${err}`);
+        }
+    }
 }
 
 function describeResult(result: ExecResult): string {

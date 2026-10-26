@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { compareVersions, decideWrapperSetting, deployedWrapperPath, executableFileName, localDataDir, needsRemoteInstall, wrapperBaseDir } from './service';
+import { compareVersions, decideWrapperSetting, deployedWrapperPath, executableFileName, localDataDir, needsRemoteInstall, parseInventory, wrapperBaseDir } from './service';
 
 const TARGET = 'C:\\Users\\me\\AppData\\Local\\airlock\\bin\\airlock-wrapper.exe';
 /** Claude Code 기준 판단 이름. 값은 claude-code/setup 의 CLAUDE_WRAPPER_STEMS 와 같다. */
@@ -81,5 +81,21 @@ describe('versions', () => {
         expect(needsRemoteInstall('0.0.2', '0.0.3')).toBe(true);
         expect(needsRemoteInstall('0.0.3', '0.0.3')).toBe(false);
         expect(needsRemoteInstall('0.0.4', '0.0.3')).toBe(false);
+    });
+});
+
+describe('parseInventory', () => {
+    const inventory = { id: 'local.airlock-remote', version: '0.1.1', protocolVersion: 1, codexProtocolVersion: 1, duplicates: [{ id: 'gwondori.airlock-remote', version: '0.0.4' }], conflicts: ['airlock-remote.ping'] };
+
+    it('accepts a well formed answer from the per-id status command', () => {
+        expect(parseInventory(inventory)).toEqual(inventory);
+    });
+
+    it('drops malformed duplicate and conflict entries and rejects answers without identity', () => {
+        expect(parseInventory({ ...inventory, duplicates: [{ id: 'x' }, 'y', { id: 'z', version: '1' }], conflicts: [1, 'airlock-remote.exec'] })).toEqual({ ...inventory, duplicates: [{ id: 'z', version: '1' }], conflicts: ['airlock-remote.exec'] });
+        expect(parseInventory({ ...inventory, duplicates: undefined, conflicts: undefined })).toEqual({ ...inventory, duplicates: [], conflicts: [] });
+        expect(parseInventory({ version: '0.0.4', protocolVersion: 1 })).toBeUndefined();
+        expect(parseInventory({ id: 'local.airlock-remote', version: '0.1.1' })).toBeUndefined();
+        expect(parseInventory(undefined)).toBeUndefined();
     });
 });

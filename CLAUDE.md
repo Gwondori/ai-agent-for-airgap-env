@@ -162,7 +162,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 - 원격 경로는 로컬에 없으므로 CLI는 로컬 shadow 디렉터리를 cwd로 실행한다.
 - cwd 전환은 wrapper가 아니라 워크스페이스 폴더로 한다. airlock이 생성한 워크스페이스 파일에서 shadow를 첫 번째 폴더로 두면 공식 확장이 shadow를 cwd로 spawn하고, 원격 폴더는 `--add-dir`로 넘어온다 ("airlock 시제품 검증" 참고).
 - 위치: 저장소 루트(기본 `context.globalStorageUri`) 하위 `shadows/<hash>/`, 워크스페이스 파일은 `workspaces/<hash>/<원격폴더명>.code-workspace`. `<hash>`는 remote authority + remote path의 SHA-256 앞 16자. 경로 하드코딩 금지.
-- NAC 등으로 쓰기 가능 경로가 제한된 환경을 위해 저장소 루트 설정 `airlock.storageRoot`(machine 범위)를 제공한다 (미검증).
+- NAC 등으로 쓰기 가능 경로가 제한된 환경을 위해 저장소 루트 설정 `airlock.storageRoot`(machine 범위)를 제공한다 (미검증). 회사 Windows 11(NAC)에서는 기본 위치가 막히지 않아 지정할 필요가 없었다 (2026-10-26, 아래 "개발 시 주의" 참고).
 - CLI 시스템 프롬프트에는 shadow 경로가 작업 디렉터리로 표시되므로, 프록시 툴은 원격 절대경로 / 상대경로 / shadow 경로를 모두 받아 원격 POSIX 경로로 정규화한다. 문자열 치환이 아니라 `path.win32`/`path.posix`로 파싱하며, Windows 대소문자 무시와 드라이브 문자를 처리한다.
 - shadow의 `.claude/settings.json`: airlock이 attach 때와 창이 열릴 때 기록하는 프로젝트 설정. `permissions.deny`에 `LOCAL_TOOLS`, `enabledMcpjsonServers`에 `airlock`, `hooks`에 airlock HTTP 훅을 둔다. wrapper를 거치지 않은 세션도 이 설정으로 보호된다.
 - shadow의 `.mcp.json`: `--mcp-config` 파일과 같은 내용(airlock 서버 주소와 MCP 토큰)의 프로젝트 MCP 설정. wrapper 없이 시작된 세션도 원격 툴을 쓰게 한다. MCP 토큰이 shadow 안에 있지만 로컬 파일 툴은 막혀 있다.
@@ -311,7 +311,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 
 ### 데이터 저장 위치
 
-대화 기록과 airlock 상태는 모두 로컬(공식 확장이 실행되는 PC)에 있다. 원격에는 프로젝트 파일 외에 airlock이 설치·실행하는 프로그램과 로그만 남는다. Windows 경로는 VS Code·CLI 기본 위치로 예상한 값이며 회사 PC에서 확인한다.
+대화 기록과 airlock 상태는 모두 로컬(공식 확장이 실행되는 PC)에 있다. 원격에는 프로젝트 파일 외에 airlock이 설치·실행하는 프로그램과 로그만 남는다. Windows의 wrapper·로그(`%LOCALAPPDATA%\airlock`)와 airlock 저장소(`%APPDATA%\Code\User\globalStorage\local.airlock`)는 회사 PC에서 확인했다(2026-10-26). 나머지 Windows 경로는 VS Code·CLI 기본 위치로 예상한 값이다. `CLAUDE_CONFIG_DIR`을 지정한 PC에서는 Claude 대화 기록이 그 아래 `projects/`에 있다(회사 PC 확인).
 
 | 항목 (로컬) | macOS | Windows (예상) |
 |---|---|---|
@@ -361,7 +361,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
      - 확인 사항: 없는 툴 이름은 무시됨, `Agent`는 `Task`의 별칭, MCP 툴은 `--tools ""`에서도 유지, 공식 확장은 SDK `tools` 옵션을 넘기지 않음
      - `--restricted`는 쓰지 않는다. 코드 실행 툴을 제거하지만 사용자·프로젝트·로컬 설정 파일을 모두 무시해 공식 확장과 같은 경험을 깨뜨린다.
    - 정책 갱신 전파: 완료. airlock은 창이 열릴 때 세션 파일(메타데이터, `CLAUDE.md`)을 현재 정책으로 갱신한 뒤 프록시 서버를 시작하고, wrapper는 서버 준비 후 메타데이터를 다시 읽는다. airlock 업데이트 후 재 attach 없이, 복원된 대화에도 새 정책이 적용된다 (확인).
-   - Windows 실사용 확인: 완료 (Windows 11 VS Code → Remote-SSH → Ubuntu 14.04, "현재 상태" 참고). 세션 시작 시 콘솔 창 미표시, 통합 터미널이 원격 프로젝트 경로에서 시작함도 확인. 남은 것: `airlock.storageRoot` 지정 시 동작
+   - Windows 실사용 확인: 완료 (Windows 11 VS Code → Remote-SSH → Ubuntu 14.04, "현재 상태" 참고). 세션 시작 시 콘솔 창 미표시, 통합 터미널이 원격 프로젝트 경로에서 시작함도 확인. 회사 NAC PC에서 기본 위치로 동작해 `airlock.storageRoot`는 필요하지 않았다(지정 시 동작은 미검증).
    - 업데이트 감지·자가 점검: 완료 ("airlock 확장 구조"의 `src/claude-code/selfcheck/` 참고). 실제 창에서 통과(약 25초)와, wrapper 설정이 사라진 상태의 경고를 확인했다. airlock이 공식 확장 버전 변화를 감지하면 오프라인 init 확인(아래 "개발 시 주의")으로 (1) 현재 내장 툴 중 허용·차단 어느 목록에도 없는 새 툴을 알리고 (2) shadow에서 wrapper를 실행해 로컬 툴이 남지 않았는지, airlock MCP 툴이 있는지 확인해 실패 시 경고한다.
    - 업데이트 후 점검 스크립트: 직접 호출 시험(MCP Read/Bash, wrapper 로그의 `final_args`)을 `scripts/`로 정리한다.
 
@@ -373,7 +373,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
      - 탐색기: shadow 폴더가 루트 폴더로 표시된다. 루트 폴더는 `files.exclude` 대상이 아니어서 숨길 공개 방법을 아직 찾지 못했다. 폴더 이름(`name`)을 명확히 하고, 원격 `CLAUDE.md`·`.claude/` 읽기 전용 동기화 위치로 활용하는 방안을 검토한다.
      - 원격 폴더의 창 범위 설정: 멀티 루트에서는 폴더 설정(`.vscode/settings.json`) 중 리소스 범위 설정만 적용된다. 원격 폴더의 창 범위 설정이 필요하면 워크스페이스 파일로 복사하는 방안을 검토한다.
    - 현재 attach는 원격 단일 폴더 창만 지원한다. 사용자가 저장한 `.code-workspace` 창 지원 방식은 미정.
-   - 남은 확인: 검색·SCM(git)·작업(tasks)·디버그 구성 영향, Windows에서 동일 동작 여부, `airlock.storageRoot` 지정 시 동작
+   - 남은 확인: 검색·SCM(git)·작업(tasks)·디버그 구성 영향 (Windows 동작은 확인, `airlock.storageRoot` 지정 시 동작은 미검증)
 3. wrapper에 세션 인자 주입 구현: 완료 (세션 메타데이터 + shadow `CLAUDE.md` 방식)
    - 남은 확인: CLI가 `--disallowedTools`를 이미 받은 경우 반복 지정 동작, 새 대화 시작 시 `CLAUDE.md` 로드 (진행 중 대화 반영은 확인)
 4. 프록시 MCP 서버
@@ -391,7 +391,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 - 공식 확장으로 Claude Code를 쓰면서 개발하면 **개발 중인 wrapper를 통해 자기 자신이 실행된다.** `claudeProcessWrapper`는 `target/release`를 직접 가리키지 말고 검증된 빌드를 배포 디렉터리에 복사해 지정한다. (Windows에서 실행 중인 exe 잠금으로 `cargo build`가 실패하는 문제도 회피) 인자 주입 작업 중에는 터미널 CLI로 작업하는 것도 방법이다.
 - 배포 디렉터리: `dirs::data_local_dir()/airlock/bin/` (로그와 같은 루트)
   - macOS: `~/Library/Application Support/airlock/bin/`, Linux: `~/.local/share/airlock/bin/`, Windows: `%LOCALAPPDATA%\airlock\bin\`
-  - 회사 Windows(NAC)는 `%LOCALAPPDATA%\Temp\Home\airlock\bin\`을 사용한다.
+  - 회사 Windows(NAC)에서도 기본 위치 `%LOCALAPPDATA%\airlock\bin\`에 배치·교체·실행할 수 있었다 (2026-10-26 확인).
 - 배포 절차 (macOS/Linux, 저장소 루트에서 실행):
   ```sh
   cargo test --manifest-path airlock-claude-code-wrapper/Cargo.toml
@@ -428,7 +428,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - 로그는 출력 패널 "Airlock for AI Agent"에 남는다. 파일은 VS Code 로그 디렉터리의 `windowN/exthost/local.airlock/` 아래에 있다.
 - publisher는 확장 ID의 일부다(`local.airlock`, `local.airlock-remote`). 바꾸면 VS Code가 다른 확장으로 취급해 저장소 위치(`globalStorage/<publisher>.airlock`)와 `globalState`가 새로 시작되고, 예전 확장과 새 확장이 같은 명령 ID로 충돌한다. 그래서 `local`을 유지한다 (2026-10-20 `gwondori`로 바꿨다가 되돌림). 바꿀 때는 예전 ID를 정리하는 이전 절차가 함께 필요하다.
   - TypeScript 6 이후 `@types` 자동 포함이 꺼졌으므로 `tsconfig.json`의 `types`에 `node`를 명시한다.
-- 회사 Windows 환경은 NAC로 쓰기 가능 경로가 제한된다. 로그는 `AIRLOCK_LOG_DIR`을 `%LOCALAPPDATA%\Temp\Home` 하위로 지정한다.
+- 회사 Windows(NAC) 실측 (2026-10-26): `%LOCALAPPDATA%\airlock\{bin,logs}`, `%APPDATA%\Code\User\globalStorage\local.airlock`에 쓰기와 실행 파일 실행이 막히지 않았고 `airlock.storageRoot` 없이 Claude·Codex 모두 동작했다. 이 경로들이 막히는 환경에서만 `airlock.storageRoot`(와 필요하면 `AIRLOCK_LOG_DIR`)를 `%LOCALAPPDATA%\Temp\Home` 아래로 지정한다.
 - macOS에서 Xcode 업데이트 후 라이선스에 동의하지 않으면 `cargo build`가 링크 단계에서 `cc` exit 69로 실패한다. 사용자가 `sudo xcodebuild -license`로 직접 동의해야 한다.
 - 오프라인 init 확인: CLI를 `--input-format stream-json --output-format stream-json --verbose`로 실행하고 사용자 메시지 한 줄을 넣되 `ANTHROPIC_BASE_URL=http://127.0.0.1:9`(닫힌 포트)로 지정하면, API 요청이 기기 밖으로 나가지 않은 채 첫 `system/init` 메시지에서 실제 툴 목록(`tools`)과 MCP 서버 상태(`mcp_servers`)를 볼 수 있다. 메시지를 넣지 않으면 init이 나오지 않는다. API 재시도 때문에 프로세스는 `timeout`으로 끊는다.
   - shadow 디렉터리에서 wrapper를 `airlock-wrapper <번들 CLI> --input-format stream-json --output-format stream-json --verbose`로 실행하면 메타데이터 보정까지 포함한 실제 경로를 확인할 수 있다.

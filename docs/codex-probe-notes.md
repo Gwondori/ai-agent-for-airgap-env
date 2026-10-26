@@ -125,6 +125,7 @@ airlock-for-codex 저장소(2026-10-23 ~ 10-24, 이후 폐기)에서 공식 Code
 - Codex 화면이 로컬 창과 airlock 창 모두에서 뜨지 않았다: "Codex could not start its user interface", 로그 `renderer_ready_timeout receivedWebviewMessage=false`(30초 동안 webview 메시지 없음). CLI와 무관하게 webview 로드 단계에서 막힌 것이다. VS Code 1.140 이후 Windows에서 Claude·Codex 사이드바 webview가 안 뜨는 보고(microsoft/vscode #339079, #341534, 이전 버전으로 내리면 회복)와 증상이 같다. 이 노트북에서는 Claude 화면은 떴다.
 - Codex 로그인이 되지 않은 상태였다(`401 Unauthorized`). 화면이 떠야 로그인할 수 있다.
 - 남은 확인은 회사 Windows에서 한다: Codex 화면이 뜨는 환경에서 airlock 창 E2E, Windows 경로(shadow·대리 파일 `C:/...` 링크), NAC `airlock.storageRoot`.
+  - 2026-10-26 회사 Windows 11(NAC, VS Code 1.142.0)에서 확인했다. airlock 창 E2E(새 대화, 다시 연 뒤 이어가기, 파일 수정, AGENTS.md), `c:/...` 대리 파일 링크 모두 동작했다. Windows 경로 처리 수정 내용은 CLAUDE.md "Codex 지원"에 있다. NAC는 기본 위치를 막지 않아 `airlock.storageRoot`가 필요 없었다.
 
 ## 실험 절차 (당시 README)
 

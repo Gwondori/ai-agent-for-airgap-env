@@ -129,12 +129,29 @@ fn normalize_remote_path(path: &str) -> &str {
     }
 }
 
-/// 요청의 작업 폴더와 실행 환경을 원격으로 바꾼다. 대상 메서드가 아니면 그대로 둔다.
+/// 요청의 바깥 `cwd`, `runtimeWorkspaceRoots` 에 넣을 경로를 고른다. CLI 는 이 두 필드를 로컬 경로로 해석한다.
 ///
-/// - `thread/start`: `cwd`, `runtimeWorkspaceRoots` 를 원격 경로로 바꾸고 `environments` 를 원격 환경 하나로 정한다.
+/// 원격 경로가 로컬에서도 절대경로이면(macOS, Linux) 원격 경로를 쓴다. Windows CLI 는 POSIX 원격 경로가 든 작업 루트를
+/// 거부하고(`AbsolutePathBuf deserialized without a base path`) `cwd` 는 현재 드라이브 경로(`C:\home\...`)로 바꾸므로 shadow 를 쓴다.
+/// 어느 쪽이든 명령 실행과 파일 수정은 실행 환경의 `cwd`(원격 경로)를 따라 원격에서 처리된다 (확인).
+pub fn local_field_path<'a>(shadow: &'a str, remote_path: &'a str, remote_is_local_absolute: bool) -> &'a str {
+    if remote_is_local_absolute
+    {
+        remote_path
+    }
+    else
+    {
+        shadow
+    }
+}
+
+/// 요청의 작업 폴더와 실행 환경을 원격으로 바꾼다. 대상 메서드가 아니면 그대로 둔다.
+/// `local_path` 는 바깥 `cwd`, `runtimeWorkspaceRoots` 에 넣을 경로다 (`local_field_path` 참고).
+///
+/// - `thread/start`: `cwd`, `runtimeWorkspaceRoots` 를 `local_path` 로 바꾸고 `environments` 를 원격 환경 하나로 정한다.
 /// - `thread/resume`, `thread/fork`: `cwd`, `runtimeWorkspaceRoots` 를 바꾼다. 이 요청에는 `environments` 가 없다.
 /// - `turn/start`: `environments` 가 있으면 원격 환경 하나로 바꾸고, `cwd`, `runtimeWorkspaceRoots` 가 있으면 바꾼다.
-pub fn rewrite(message: &mut Value, session: &SessionMetadata) {
+pub fn rewrite(message: &mut Value, session: &SessionMetadata, local_path: &str) {
     let method = message.get(FIELD_METHOD).and_then(Value::as_str).map(str::to_owned);
     let Some(params) = message.get_mut(FIELD_PARAMS).and_then(Value::as_object_mut) else {
         return;
@@ -144,14 +161,14 @@ pub fn rewrite(message: &mut Value, session: &SessionMetadata) {
         Some(THREAD_START) =>
         {
             let keep_roots = has_roots(params.get(FIELD_ROOTS));
-            replace_cwd(params, session);
-            replace_roots(params, session);
+            replace_cwd(params, local_path);
+            replace_roots(params, local_path);
             params.insert(String::from(FIELD_ENVIRONMENTS), json!([environment_entry(session, keep_roots)]));
         }
         Some(THREAD_RESUME) | Some(THREAD_FORK) =>
         {
-            replace_cwd(params, session);
-            replace_roots(params, session);
+            replace_cwd(params, local_path);
+            replace_roots(params, local_path);
         }
         Some(TURN_START) =>
         {
@@ -160,8 +177,8 @@ pub fn rewrite(message: &mut Value, session: &SessionMetadata) {
             {
                 params.insert(String::from(FIELD_ENVIRONMENTS), json!([environment_entry(session, keep_roots)]));
             }
-            replace_cwd(params, session);
-            replace_roots(params, session);
+            replace_cwd(params, local_path);
+            replace_roots(params, local_path);
         }
         _ => {}
     }
@@ -172,19 +189,19 @@ fn has_roots(roots: Option<&Value>) -> bool {
     !matches!(roots, Some(Value::Array(items)) if items.is_empty())
 }
 
-/// 문자열 `cwd` 를 원격 경로로 바꾼다. 없거나 null 이면 그대로 둔다.
-fn replace_cwd(params: &mut Map<String, Value>, session: &SessionMetadata) {
+/// 문자열 `cwd` 를 지정한 경로로 바꾼다. 없거나 null 이면 그대로 둔다.
+fn replace_cwd(params: &mut Map<String, Value>, path: &str) {
     if let Some(cwd) = params.get_mut(FIELD_CWD).filter(|cwd| cwd.is_string())
     {
-        *cwd = json!(session.remote_path);
+        *cwd = json!(path);
     }
 }
 
-/// 비어 있지 않은 작업 루트 목록을 원격 경로 하나로 바꾼다. shadow 와 로컬에서 본 원격 경로를 함께 대신한다.
-fn replace_roots(params: &mut Map<String, Value>, session: &SessionMetadata) {
+/// 비어 있지 않은 작업 루트 목록을 지정한 경로 하나로 바꾼다. shadow 와 로컬에서 본 원격 경로를 함께 대신한다.
+fn replace_roots(params: &mut Map<String, Value>, path: &str) {
     if let Some(roots) = params.get_mut(FIELD_ROOTS).filter(|roots| has_roots(Some(roots)) && roots.is_array())
     {
-        *roots = json!([session.remote_path]);
+        *roots = json!([path]);
     }
 }
 
@@ -238,6 +255,7 @@ mod tests {
 
     const SHADOW: &str = "/local/shadow/proj";
     const REMOTE: &str = "/home/u/proj";
+    const WINDOWS_SHADOW: &str = "c:\\Users\\me\\shadows\\proj";
 
     fn session(token: Option<&str>) -> SessionMetadata {
         SessionMetadata {
@@ -269,7 +287,7 @@ mod tests {
     #[test]
     fn thread_start_moves_to_remote_environment() {
         let mut message = json!({"id": "1", "method": "thread/start", "params": {"cwd": SHADOW, "runtimeWorkspaceRoots": [SHADOW, REMOTE], "permissions": ":workspace"}});
-        rewrite(&mut message, &session(None));
+        rewrite(&mut message, &session(None), REMOTE);
         let params = &message["params"];
         assert_eq!(params["cwd"], REMOTE);
         assert_eq!(params["runtimeWorkspaceRoots"], json!([REMOTE]));
@@ -278,9 +296,25 @@ mod tests {
     }
 
     #[test]
+    fn local_fields_use_shadow_when_remote_path_is_not_local_absolute() {
+        assert_eq!(local_field_path(SHADOW, REMOTE, true), REMOTE);
+        assert_eq!(local_field_path(WINDOWS_SHADOW, REMOTE, false), WINDOWS_SHADOW);
+    }
+
+    #[test]
+    fn windows_thread_start_keeps_shadow_outside_and_remote_in_environment() {
+        let mut message = json!({"id": "1", "method": "thread/start", "params": {"cwd": WINDOWS_SHADOW, "runtimeWorkspaceRoots": [WINDOWS_SHADOW, "\\home\\u\\proj"]}});
+        rewrite(&mut message, &session(None), WINDOWS_SHADOW);
+        let params = &message["params"];
+        assert_eq!(params["cwd"], WINDOWS_SHADOW);
+        assert_eq!(params["runtimeWorkspaceRoots"], json!([WINDOWS_SHADOW]));
+        assert_eq!(params["environments"], json!([{"environmentId": "airlock-proj", "cwd": REMOTE}]));
+    }
+
+    #[test]
     fn thread_without_roots_keeps_empty_roots() {
         let mut message = json!({"id": "1", "method": "thread/start", "params": {"cwd": SHADOW, "runtimeWorkspaceRoots": [], "ephemeral": true}});
-        rewrite(&mut message, &session(None));
+        rewrite(&mut message, &session(None), REMOTE);
         assert_eq!(message["params"]["runtimeWorkspaceRoots"], json!([]));
         assert_eq!(message["params"]["environments"], json!([{"environmentId": "airlock-proj", "cwd": REMOTE, "runtimeWorkspaceRoots": []}]));
     }
@@ -288,7 +322,7 @@ mod tests {
     #[test]
     fn turn_start_replaces_local_environment() {
         let mut message = json!({"id": "1", "method": "turn/start", "params": {"threadId": "t", "cwd": null, "environments": [{"environmentId": "local", "cwd": SHADOW, "runtimeWorkspaceRoots": [SHADOW, REMOTE]}]}});
-        rewrite(&mut message, &session(None));
+        rewrite(&mut message, &session(None), REMOTE);
         assert_eq!(message["params"]["environments"], json!([{"environmentId": "airlock-proj", "cwd": REMOTE}]));
         assert_eq!(message["params"]["cwd"], Value::Null);
     }
@@ -296,7 +330,7 @@ mod tests {
     #[test]
     fn turn_start_without_environments_keeps_thread_environment() {
         let mut message = json!({"id": "1", "method": "turn/start", "params": {"threadId": "t", "cwd": SHADOW}});
-        rewrite(&mut message, &session(None));
+        rewrite(&mut message, &session(None), REMOTE);
         assert_eq!(message["params"]["cwd"], REMOTE);
         assert!(message["params"].get("environments").is_none());
     }
@@ -304,7 +338,7 @@ mod tests {
     #[test]
     fn thread_resume_changes_paths_only() {
         let mut message = json!({"id": "1", "method": "thread/resume", "params": {"threadId": "t", "cwd": SHADOW, "runtimeWorkspaceRoots": [SHADOW]}});
-        rewrite(&mut message, &session(None));
+        rewrite(&mut message, &session(None), REMOTE);
         assert_eq!(message["params"]["cwd"], REMOTE);
         assert_eq!(message["params"]["runtimeWorkspaceRoots"], json!([REMOTE]));
         assert!(message["params"].get("environments").is_none());

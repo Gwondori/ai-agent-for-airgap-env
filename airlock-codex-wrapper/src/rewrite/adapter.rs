@@ -205,7 +205,8 @@ impl LineForwarder for RequestRewriter {
         };
         let session = self.wait_until_ready(&shadow, session);
         self.ensure_environment(&session, dst)?;
-        service::rewrite(&mut message, &session);
+        let local_path = service::local_field_path(&shadow, &session.remote_path, Path::new(&session.remote_path).is_absolute()).to_owned();
+        service::rewrite(&mut message, &session, &local_path);
         let sent = write_message(&message, dst)?;
         Ok(Forwarded::Rewritten(sent))
     }
@@ -329,7 +330,10 @@ mod tests {
         assert_eq!(sent.len(), 3);
         assert_eq!(sent[0]["method"], "environment/add");
         assert_eq!(sent[0]["id"], "airlock-codex:1");
-        assert_eq!(sent[1]["params"]["cwd"], REMOTE);
+        // Windows 에서는 원격 POSIX 경로가 로컬 절대경로가 아니므로 바깥 cwd 에 shadow 가 남는다.
+        let expected_cwd = if Path::new(REMOTE).is_absolute() { REMOTE } else { shadow.as_str() };
+        assert_eq!(sent[1]["params"]["cwd"], expected_cwd);
+        assert_eq!(sent[1]["params"]["environments"], json!([{"environmentId": "airlock-proj", "cwd": REMOTE}]));
         assert_eq!(sent[2]["params"]["environments"][0]["environmentId"], "airlock-proj");
         assert!(matches!(first, Forwarded::Rewritten(_)));
         let _ = std::fs::remove_dir_all(&root);

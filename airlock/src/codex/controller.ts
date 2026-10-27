@@ -112,7 +112,7 @@ function statusProblem(status: CodexStatus | undefined): string | undefined {
         return status.error;
     }
     if (!status.target || status.uploadPath === undefined) {
-        return `remote platform ${status.platform}-${status.arch} is not supported (Linux only)`;
+        return `remote platform ${status.platform}-${status.arch} is not supported (Linux and macOS only)`;
     }
     return undefined;
 }

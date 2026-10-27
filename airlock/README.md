@@ -29,7 +29,7 @@ Windows that Airlock has not attached are not affected. The agents run there exa
 
 - VS Code 1.94 or later with the Remote-SSH extension.
 - The official Claude Code extension (`anthropic.claude-code`), the official Codex extension (`openai.chatgpt`), or both, installed on the local PC and signed in.
-- A Linux remote host. For Codex, x64 or arm64.
+- A Linux or macOS remote host, x64 or arm64. macOS remote hosts are not tested yet.
 - For Codex, the local PC must be able to reach the Visual Studio Marketplace the first time Airlock prepares a Codex version for the remote host. See [Limitations](#limitations) for offline PCs.
 
 ## Installation
@@ -90,7 +90,7 @@ If you uninstall Airlock, the wrappers stay where they are and pass every sessio
 ## Limitations
 
 - Only single-folder remote windows can be attached.
-- Codex needs a Linux x64 or arm64 remote host.
+- Codex needs a Linux or macOS remote host, x64 or arm64.
 - On a local PC that cannot reach the Marketplace, download the Codex VSIX for the remote platform yourself. Save it at the path shown in Airlock's error message, then reload the window.
 - In Airlock windows, Codex runs every shell command on the remote host. Codex features that read local files through the shell, such as its memories, do not work there.
 - Codex chat file links become clickable when a reply has finished.

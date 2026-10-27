@@ -36,12 +36,15 @@ const HASH_ALGORITHM = 'sha256';
 const WEBSOCKET_SCHEMES: Readonly<Record<string, string>> = { 'http:': 'ws:', 'https:': 'wss:' };
 
 /**
- * process.platform·arch 와 공식 Codex 확장의 VSIX 플랫폼·번들 디렉터리 이름의 대응 (확장 26.1007.21434 에서 확인).
- * 원격(폐쇄망 서버)은 Linux 만 지원한다. 로컬은 macOS·Linux·Windows 어느 것이든 된다.
+ * process.platform·arch 와 공식 Codex 확장의 VSIX 플랫폼·번들 디렉터리 이름의 대응.
+ * Linux 는 확장 26.1007.21434, macOS 는 26.1007.21434(arm64)와 26.1021.22027(x64) VSIX 에서 확인했다.
+ * 원격은 POSIX(Linux, macOS)만 지원한다. 로컬은 macOS·Linux·Windows 어느 것이든 된다.
  */
 const TARGETS: Readonly<Record<string, CodexTarget>> = {
     'linux-x64': { vsixTarget: 'linux-x64', binDir: 'linux-x86_64' },
     'linux-arm64': { vsixTarget: 'linux-arm64', binDir: 'linux-aarch64' },
+    'darwin-arm64': { vsixTarget: 'darwin-arm64', binDir: 'macos-aarch64' },
+    'darwin-x64': { vsixTarget: 'darwin-x64', binDir: 'macos-x86_64' },
 };
 
 /** 원격 Codex 파일 위치. 모두 POSIX 절대경로다. */

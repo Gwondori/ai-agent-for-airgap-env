@@ -281,7 +281,9 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
   - 답변을 복사하면 링크 대상은 대리 파일 경로로 나온다(macOS도 같음).
 - 로그: `<로컬 데이터>/airlock/logs/codex-wrapper.log`. 설정 파일은 실행 파일 옆 `airlock-codex-wrapper.json`(`cliPath`, `logDir`, `logLevel`, `extensionsDirs`).
   - `extensionsDirs`: `codex` 실행 파일을 찾을 확장 디렉터리 목록. `VSCODE_EXTENSIONS`, `~/.vscode/extensions`보다 먼저 찾는다. airlock이 창마다 실제 Codex 확장의 상위 디렉터리(`--extensions-dir` 반영)를 맨 앞에 넣는다(최대 4개). `chatgpt.cliExecutable`이 airlock-codex-wrapper일 때만 기록한다.
-- 원격 Linux codex: 공식 확장과 같은 버전의 linux VSIX에서 `extension/bin/linux-<arch>/`를 꺼내 원격 `~/.airlock/codex/<확장 버전>/linux-<arch>/`에 올린다(약 440MB, 버전마다 한 번. 탐침 때는 `~/.airlock-codex/`를 썼다).
+- 원격 codex: 공식 확장과 같은 버전의 원격 플랫폼 VSIX에서 `extension/bin/<binDir>/`를 꺼내 원격 `~/.airlock/codex/<확장 버전>/<binDir>/`에 올린다(약 440MB, 버전마다 한 번. 탐침 때는 `~/.airlock-codex/`를 썼다).
+  - 원격 플랫폼 대응(`airlock-remote/src/codex/service.ts`의 `TARGETS`): `linux-x64` → `linux-x86_64`, `linux-arm64` → `linux-aarch64`, `darwin-arm64` → `macos-aarch64`, `darwin-x64` → `macos-x86_64`. macOS는 2026-10-27 Windows → macOS 원격 창에서 "unsupported remote platform darwin-arm64"가 나서 추가했다(airlock·airlock-remote 0.1.2). darwin-x64 디렉터리 이름은 Marketplace VSIX(26.1021.22027)를 받으며 확인했다. macOS 원격 실동작은 미확인.
+  - 원격 쪽 프로세스 명령행 확인은 Linux `/proc`, 그 외 `ps`를 쓰고, 압축 해제는 `tar`라 macOS에서도 같은 코드로 동작하도록 되어 있다.
 - 진행 계획
   1. ~~Codex wrapper를 이 저장소로 이동~~ (로그 위치와 메타데이터 이름을 통합 규칙으로 변경)
   2. ~~`airlock-common`: Codex 원격 명령 계약~~ (`airlock-common/codex`: `airlock-remote.codexStatus`·`codexInstall`·`codexStart`, `RemotePing.codexProtocolVersion`)

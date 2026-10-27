@@ -2,7 +2,7 @@
     "name": "airlock-remote",
     "displayName": "Airlock Remote",
     "description": "Remote side of Airlock for AI Agent. Runs commands and the Codex exec-server on the remote host for the local Airlock extension.",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "license": "MIT",
     "publisher": "local",
     "icon": "media/icon.png",

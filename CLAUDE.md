@@ -241,7 +241,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 - 단위 테스트 36개 통과, Linux에서 stdout/stdin 통과와 종료 코드 전파 확인. 원격 창 attach 후 세션에서 원격 `--add-dir` 제거, `--disallowedTools`·`--mcp-config` 추가, MCP 서버 준비 대기, CLI 정상 기동, 실제 대화에서 차단 툴(서브에이전트 포함) 미사용을 확인했다.
 - Windows x64(`x86_64-pc-windows-gnu`) 크로스 빌드로 Job Object·콘솔 처리 코드의 컴파일을 확인했다.
 - Windows 11 직접 빌드(`x86_64-pc-windows-msvc`, C 런타임 정적 링크)와 실행 확인 (공식 확장 v2.1.292 번들 CLI, npm CLI 2.1.303). 실행 파일은 Windows 시스템 DLL에만 의존한다 (`VCRUNTIME140.dll` 없음).
-  - 단위 테스트 36개(Rust), 42개(TS) Windows에서 통과
+  - 단위 테스트 Windows에서 통과 (당시 Rust 36개, TS 42개. Codex 지원 합치기 전 기준)
   - 공식 확장처럼 Node `spawn(windowsHide: true)`로 shadow cwd에서 실행: Windows 형태 `--add-dir=\home\user\proj` 제거, `--tools`·`--disallowedTools`·`--mcp-config` 추가, 오프라인 init에서 내장 툴이 허용 목록만 남음(`Task`, `WebFetch`, `WebSearch`), 세션 표시 파일 기록
   - 메타데이터 `shadowPath`가 8.3 짧은 이름(`WINS_G~1`)이고 cwd가 긴 이름이어도 canonicalize로 일치
   - wrapper 강제 종료 시 Job Object로 `claude.exe`(와 `conhost.exe`)가 함께 종료됨. `windowsHide` 실행에서 wrapper는 숨겨진 콘솔을 받으므로 자식은 그 콘솔을 물려받는다
@@ -255,8 +255,9 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
     - Git Bash에서 띄우지 말고 PowerShell에서 띄운다. Git Bash의 `HOME=/c/Users/...`가 넘어가면 Codex가 `CODEX_HOME`을 그 POSIX 경로로 잡아 "The extension could not start its user interface"가 난다. `HOME`, `SHELL`, `MSYSTEM` 등도 지운다.
     - 같은 문구가 `CODEX_HOME`이 맞는데도 났다. Codex 로그에 `renderer_ready_timeout receivedWebviewMessage=false`가 남고(화면이 30초 동안 메시지를 보내지 않음) CLI는 정상이었다. 창 다시 로드를 연달아 두 번 한 직후였고, VS Code를 완전히 닫았다 다시 띄우자 회복됐다. VS Code Windows webview 문제("Windows 10 노트북 시도" 기록과 같은 증상)로 보며 airlock과는 무관하다.
     - `--extensions-dir`를 바꾸면 Codex wrapper가 기본 확장 위치에서 `codex.exe`를 찾지 못한다. airlock이 wrapper 설정 `extensionsDirs`에 Codex 확장의 상위 디렉터리를 기록해 해결한다("Codex 지원"의 로그·설정 항목 참고).
+- `airlock-codex-wrapper`: 공식 Codex 확장과 CLI 사이의 stdio JSON-RPC를 중계하고, airlock 세션 요청의 작업 폴더·환경을 원격 exec-server 하나로 바꾸며, 채팅 파일 링크의 대리 파일을 만든다. 단위 테스트 88개 통과. 자세한 내용은 "Codex 지원" 참고.
 - 배포 묶음: Windows에서 `scripts/package-windows.ps1`, macOS/Linux에서 `scripts/package-windows.sh` → `release/win32-x64/`(`airlock.vsix`(wrapper와 airlock-remote 포함), 예비용 `airlock-remote.vsix`, `INSTALL.md`)와 zip(`scripts/package-all.sh`의 Windows 묶음과 같은 이름). 두 확장의 최소 VS Code 버전은 공식 확장과 같은 1.94다.
-- `airlock` 확장 시제품: 로거, `Airlock: Attach Shadow Folder` / `Airlock: Detach Shadow Folder` 명령, 자동 attach, 프록시 MCP 서버(`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`), 자가 점검, 창이 열릴 때 세션 파일 갱신. 단위 테스트 92개 통과. 원격 단일 폴더 창에서 attach(세션 파일 생성 후 워크스페이스 열기) → 공식 확장이 로컬에서 shadow cwd로 실행되고, detach → 단일 폴더 창과 원격 실행으로 돌아옴을 확인했다. 이미 attach된 창에서 attach하면 세션 파일만 다시 기록한다. shadow `CLAUDE.md` 안내가 실제 대화에 반영됨을 확인했다.
+- `airlock` 확장 시제품: 로거, `Airlock: Attach Shadow Folder` / `Airlock: Detach Shadow Folder` 명령, 자동 attach, 프록시 MCP 서버(`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`), 자가 점검, 창이 열릴 때 세션 파일 갱신. 단위 테스트 121개 통과. 원격 단일 폴더 창에서 attach(세션 파일 생성 후 워크스페이스 열기) → 공식 확장이 로컬에서 shadow cwd로 실행되고, detach → 단일 폴더 창과 원격 실행으로 돌아옴을 확인했다. 이미 attach된 창에서 attach하면 세션 파일만 다시 기록한다. shadow `CLAUDE.md` 안내가 실제 대화에 반영됨을 확인했다.
 - `airlock-remote` 시제품: `airlock-remote.exec` 명령(요청 검증, `$SHELL -c` 실행, 출력 크기 제한, 시간 제한 시 프로세스 그룹 종료), `airlock-remote.ripgrep` 명령(번들 rg를 셸 없이 실행), `airlock-remote.ping` 명령(버전 확인), `local.airlock-remote.inventory` 명령(확장 ID별 상태와 중복 설치 확인). 단위 테스트 23개 통과. CM3588 VS Code Server에 VSIX로 설치해 동작을 확인했다.
 
 ## Codex 지원 (진행 중)

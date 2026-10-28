@@ -1,16 +1,16 @@
 # Airlock for AI Agent
 
-> 저장소 이름이 airlock-for-claude-code에서 airlock-for-ai-agent로 바뀌었다. Codex 공식 확장도 지원한다(macOS 로컬에서 확인, Windows 확인 중). 아래 설명은 아직 Claude Code 기준이다.
+> 저장소 이름이 airlock-for-claude-code에서 airlock-for-ai-agent로 바뀌었다. 공식 Claude Code 확장(`anthropic.claude-code`)과 공식 Codex 확장(`openai.chatgpt`)을 함께 지원하며, 둘 다 Windows·macOS 로컬에서 실사용을 확인했다. 아래 상세 설명은 Claude Code를 예로 들어 쓰여 있다. Codex도 같은 shadow 워크스페이스와 원격 실행 구조를 쓰고, 원격 명령 실행만 Codex CLI의 exec-server를 거친다.
 
-폐쇄망(인터넷 불가) 원격 서버를 VS Code Remote-SSH로 열었을 때, **Claude Code는 인터넷이 되는 로컬 PC에서 실행하고 파일·명령 작업만 원격으로 프록시**하는 VS Code 확장이다.
+폐쇄망(인터넷 불가) 원격 서버를 VS Code Remote-SSH로 열었을 때, **Claude Code와 Codex는 인터넷이 되는 로컬 PC에서 실행하고 파일·명령 작업만 원격으로 프록시**하는 VS Code 확장이다.
 
 [justimyhxu/claude-code-local-for-vscode](https://github.com/justimyhxu/claude-code-local-for-vscode)를 밑바탕부터 재구현했다. 원본은 공식 확장의 minified `extension.js`에 앵커 기반 패치를 적용하는 구조라 Claude Code가 업데이트될 때마다 깨지고, CLI를 버전 고정으로 번들하며, Local Mode가 macOS ARM64 전용이었다. Airlock은 이 세 가지를 모두 없앤다.
 
 - Windows / macOS / Linux 로컬 모두 동작한다.
-- 공식 Claude Code 확장·CLI 업데이트(새 모델, 새 기능)가 그대로 반영된다.
-- UI는 공식 Claude Code 확장 그 자체다.
+- 공식 확장·CLI 업데이트(새 모델, 새 기능)가 그대로 반영된다.
+- UI는 공식 Claude Code·Codex 확장 그 자체다.
 
-> 상태: 시제품. Windows 11 / macOS(arm64) → Remote-SSH → Linux(Ubuntu 14.04, CM3588 WSL2) 구성에서 실사용 확인.
+> 상태: 시제품. Windows 11 / macOS(arm64) → Remote-SSH → Linux(Ubuntu 14.04, CM3588 WSL2) 구성에서 Claude Code와 Codex 모두 실사용 확인.
 
 ---
 
@@ -61,7 +61,7 @@ npm workspaces + Cargo로 묶인 모노레포다.
 | [`airlock/`](airlock) | 로컬 (UI 확장 호스트) | 메인 확장. 설치·설정 관리, shadow 워크스페이스 전환, 프록시 MCP 서버, CLI 훅 처리, 채팅 링크 처리, 자가 점검 | TypeScript |
 | [`airlock-remote/`](airlock-remote) | 원격 (workspace 확장 호스트) | 원격 셸 명령 실행, 원격 VS Code Server에 포함된 ripgrep 실행 | TypeScript |
 | [`airlock-claude-code-wrapper/`](airlock-claude-code-wrapper) | 로컬 (별도 프로세스) | `claudeCode.claudeProcessWrapper`로 지정되는 실행 파일. airlock 세션만 CLI 인자를 보정하고 나머지는 그대로 통과 | Rust |
-| [`airlock-codex-wrapper/`](airlock-codex-wrapper) | 로컬 (별도 프로세스) | Codex 공식 확장의 `chatgpt.cliExecutable`로 지정되는 실행 파일 (Codex 지원 진행 중) | Rust |
+| [`airlock-codex-wrapper/`](airlock-codex-wrapper) | 로컬 (별도 프로세스) | Codex 공식 확장의 `chatgpt.cliExecutable`로 지정되는 실행 파일. airlock 세션의 작업 폴더·실행 환경을 원격 exec-server로 바꾸고 채팅 파일 링크를 처리 | Rust |
 | [`airlock-common/`](airlock-common) | - | 두 확장이 공유하는 로거와 airlock ↔ airlock-remote 명령 계약. TS 소스로 각 확장에 번들된다 | TypeScript |
 | [`scripts/`](scripts) | - | 확장 빌드, `airlock.vsix` 통합 패키징, 원격 배포, Windows 배포 묶음, 아이콘 변환, 버전 일괄 변경 | Node / sh / PowerShell |
 | [`docs/`](docs) | - | 설치 안내 ([`install-windows.md`](docs/install-windows.md)) | Markdown |
@@ -421,6 +421,7 @@ flowchart TD
 
 - VS Code 1.94 이상, Remote-SSH
 - 공식 Claude Code 확장(`anthropic.claude-code`)이 **로컬**에 설치되어 있고 로그인되어 있다
+- Codex도 쓰려면 공식 Codex 확장(`openai.chatgpt`)이 **로컬**에 설치되어 있고 로그인되어 있다. 처음 쓸 때 airlock이 원격에 Codex 프로그램(약 440MB)을 올린다 (확장 버전마다 한 번)
 - 사용자 설정에 `remote.extensionKind`가 없다 (airlock이 창별로 관리한다)
 - 원본 프로젝트 확장(`justimyhxu.claude-code-local`)은 비활성화한다
 - 원격은 POSIX(Linux)

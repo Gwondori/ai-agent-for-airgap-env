@@ -63,7 +63,7 @@ npm workspaces + Cargo로 묶인 모노레포다.
 | [`airlock-claude-code-wrapper/`](airlock-claude-code-wrapper) | 로컬 (별도 프로세스) | `claudeCode.claudeProcessWrapper`로 지정되는 실행 파일. airlock 세션만 CLI 인자를 보정하고 나머지는 그대로 통과 | Rust |
 | [`airlock-codex-wrapper/`](airlock-codex-wrapper) | 로컬 (별도 프로세스) | Codex 공식 확장의 `chatgpt.cliExecutable`로 지정되는 실행 파일 (Codex 지원 진행 중) | Rust |
 | [`airlock-common/`](airlock-common) | - | 두 확장이 공유하는 로거와 airlock ↔ airlock-remote 명령 계약. TS 소스로 각 확장에 번들된다 | TypeScript |
-| [`scripts/`](scripts) | - | 확장 빌드, `airlock.vsix` 통합 패키징, 원격 배포, Windows 배포 묶음, 아이콘 변환 | Node / sh / PowerShell |
+| [`scripts/`](scripts) | - | 확장 빌드, `airlock.vsix` 통합 패키징, 원격 배포, Windows 배포 묶음, 아이콘 변환, 버전 일괄 변경 | Node / sh / PowerShell |
 | [`docs/`](docs) | - | 설치 안내 ([`install-windows.md`](docs/install-windows.md)) | Markdown |
 
 사용자가 설치하는 파일은 `airlock.vsix` 하나다. 그 안에 플랫폼별 `airlock-wrapper` 실행 파일과 `airlock-remote.vsix`가 들어 있고, 나머지는 airlock이 알아서 배치한다.
@@ -520,6 +520,7 @@ node scripts/bundle-airlock.mjs [--wrapper <wrapper 경로>] [--target <예: win
 | `scripts/package-windows.sh` | macOS/Linux에서 Windows x64 크로스 빌드 |
 | `scripts/deploy-remote.sh <ssh 호스트>` | airlock-remote를 빌드해 원격 VS Code Server CLI로 직접 설치 |
 | `scripts/render-icons.mjs` (`npm run icons`) | `media/icon.svg` → 256px `icon.png` |
+| `scripts/set-version.mjs` (`npm run set-version -- <버전>`) | 확장·wrapper·lock 파일의 버전을 한 번에 변경 (인자 없이 실행하면 현재 버전 표시) |
 
 결과물은 `release/win32-x64/`(`airlock.vsix`, 예비용 `airlock-remote.vsix`, `INSTALL.md`)와 zip이다.
 

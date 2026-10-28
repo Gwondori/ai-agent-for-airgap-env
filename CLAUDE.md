@@ -46,7 +46,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 | `airlock/` | 로컬(UI) 확장. wrapper 설정 관리, 프록시 MCP 서버, shadow 디렉터리 관리 | TypeScript (시제품) |
 | `airlock-remote/` | 원격(workspace) 확장. 원격 명령 실행 | TypeScript (시제품) |
 | `airlock-common/` | 두 확장이 공유하는 코드(로거, exec 계약). TS 소스로 참조되어 각 확장에 번들된다 | TypeScript |
-| `scripts/` | 확장 빌드(`build-extension.mjs`), airlock-remote 원격 설치(`deploy-remote.sh`), airlock.vsix 통합 패키징(`bundle-airlock.mjs`: wrapper 실행 파일과 airlock-remote.vsix를 넣음), 확장 아이콘 변환(`render-icons.mjs`: `media/icon.svg` → `icon.png`), Windows 배포 묶음(`package-windows.ps1` Windows 직접 빌드 / `package-windows.sh` 크로스 빌드) | Node / sh / PowerShell |
+| `scripts/` | 확장 빌드(`build-extension.mjs`), airlock-remote 원격 설치(`deploy-remote.sh`), airlock.vsix 통합 패키징(`bundle-airlock.mjs`: wrapper 실행 파일과 airlock-remote.vsix를 넣음), 확장 아이콘 변환(`render-icons.mjs`: `media/icon.svg` → `icon.png`), 버전 일괄 변경(`set-version.mjs`), Windows 배포 묶음(`package-windows.ps1` Windows 직접 빌드 / `package-windows.sh` 크로스 빌드) | Node / sh / PowerShell |
 | `docs/` | 설치 안내(`install-windows.md`) | Markdown |
 
 - TS 패키지는 루트 npm workspaces(`package.json`)로 묶는다. 개발 도구(TypeScript, esbuild, vitest, vsce, 타입)는 루트에만 두고 각 패키지는 런타임 의존성만 가진다. `tsconfig`는 루트 `tsconfig.base.json`을 확장한다.
@@ -420,6 +420,7 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 - 테스트 인스턴스에 설치할 vsix도 `scripts/package-windows.ps1`로 만든 `release/` 것을 쓴다. 따로 만들면 release가 오래된 채로 남는다.
 - Windows 직접 빌드: 저장소 루트 `.cargo/config.toml`이 MSVC 타깃에 `+crt-static`을 지정한다. cargo는 실행 위치에서 상위로 설정을 찾으므로 저장소 안에서 실행해야 적용된다. 배포 묶음은 `scripts/package-windows.ps1`.
 - Windows 11에는 `wmic`이 없다. 프로세스 확인은 PowerShell `Get-CimInstance Win32_Process`를 사용한다.
+- 버전 올리기: 저장소 루트에서 `npm run set-version -- <버전>`. 확장 2개의 `package.json`, wrapper 2개의 `Cargo.toml`과 `Cargo.lock`, 루트 `package-lock.json` 8곳을 한 번에 바꾼다. 인자 없이 실행하면 현재 버전만 보여 준다. 한 파일에서 버전을 한 곳에서 찾지 못하면 아무것도 쓰지 않고 멈춘다. `airlock.vsix`의 `resources/airlock-remote.json`은 패키징할 때 manifest에서 만들어지고, `airlock-common`은 패키징되지 않아 대상이 아니다. 바꾼 뒤 `npm run build`와 배포 묶음 스크립트를 다시 실행해야 배포물에 반영된다.
 - 로컬 OS 별 배포 묶음(전체): `scripts/package-all.sh` (macOS arm64에서 실행). darwin-arm64(기본 빌드), linux-x64(`cargo zigbuild`, musl 정적 링크), win32-x64(mingw 교차 빌드, Windows 기본 DLL만 의존)를 `release/<target>/`와 `release/airlock-<target>.zip`으로 만든다. 마지막에 win32-x64를 묶으므로 실행 뒤 `airlock/airlock.vsix`는 Windows용이다. 로컬에 설치할 때는 `release/<target>/airlock.vsix`를 쓴다.
   - 전제: `rustup target add x86_64-pc-windows-gnu x86_64-unknown-linux-musl`, mingw-w64, zig, `cargo install cargo-zigbuild --locked` (macOS 27에서는 Homebrew가 OS 버전을 몰라 `brew install cargo-zigbuild`가 실패했다). 원격(airlock-remote)은 TS뿐이라 플랫폼과 무관하다.
 - Windows 크로스 빌드 배포 묶음: `scripts/package-windows.sh`. 전제는 `rustup target add x86_64-pc-windows-gnu`와 mingw-w64(`x86_64-w64-mingw32-gcc`, Homebrew `mingw-w64`). 결과물 `release/`는 git에 올리지 않는다.

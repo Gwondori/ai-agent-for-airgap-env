@@ -1,6 +1,6 @@
 [package]
 name = "airlock-wrapper"
-version = "0.1.0"
+version = "0.1.2"
 edition = "2021"
 description = "Process wrapper for the official Claude Code VS Code extension (Airlock for AI Agent)"
 publish = false

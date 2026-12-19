@@ -1,10 +1,9 @@
 // 저장소의 릴리스 버전을 한 번에 맞춘다. 저장소 루트에서 실행한다.
 //
 // 사용법: npm run set-version -- 0.1.3   (인자 없이 실행하면 현재 버전만 보여준다)
-// 버전은 확장 manifest 2개, wrapper 의 Cargo.toml·Cargo.lock 4개, 루트 package-lock.json 에 박혀 있다.
-// airlock-common 은 패키징되지 않는 내부 패키지라 대상에서 뺀다.
-// airlock.vsix 의 resources/airlock-remote.json 은 scripts/bundle-airlock.mjs 가 manifest 에서 읽어 만들므로 손대지 않는다.
-// Cargo.lock 은 자기 패키지 항목만 바꾼다. cargo 를 실행하지 않으므로 lock 형식이 함께 올라가지 않는다.
+// 버전은 확장 manifest 2개와 루트 package-lock.json(2곳)에 박혀 있다.
+// airgap-agent-common 은 패키징되지 않는 내부 패키지라 대상에서 뺀다.
+// 로컬 확장 패키지의 resources/remote.json 은 scripts/bundle.mjs 가 manifest 에서 읽어 만들므로 손대지 않는다.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,14 +16,10 @@ const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
  * 한 번이 아니면 파일 구조가 바뀐 것이므로 아무것도 고치지 않고 멈춘다.
  */
 const TARGETS = [
-    { label: 'airlock', file: 'airlock/package.json', pattern: /("version":\s*")([^"]+)(")/ },
-    { label: 'airlock-remote', file: 'airlock-remote/package.json', pattern: /("version":\s*")([^"]+)(")/ },
-    { label: 'airlock-wrapper', file: 'airlock-claude-code-wrapper/Cargo.toml', pattern: /(\[package\][\s\S]*?\nversion = ")([^"]+)(")/ },
-    { label: 'airlock-wrapper (lock)', file: 'airlock-claude-code-wrapper/Cargo.lock', pattern: /(\[\[package\]\]\nname = "airlock-wrapper"\nversion = ")([^"]+)(")/ },
-    { label: 'airlock-codex-wrapper', file: 'airlock-codex-wrapper/Cargo.toml', pattern: /(\[package\][\s\S]*?\nversion = ")([^"]+)(")/ },
-    { label: 'airlock-codex-wrapper (lock)', file: 'airlock-codex-wrapper/Cargo.lock', pattern: /(\[\[package\]\]\nname = "airlock-codex-wrapper"\nversion = ")([^"]+)(")/ },
-    { label: 'airlock (npm lock)', file: 'package-lock.json', pattern: /("airlock":\s*\{\s*"version":\s*")([^"]+)(")/ },
-    { label: 'airlock-remote (npm lock)', file: 'package-lock.json', pattern: /("airlock-remote":\s*\{\s*"version":\s*")([^"]+)(")/ },
+    { label: 'airgap-agent', file: 'airgap-agent/package.json', pattern: /("version":\s*")([^"]+)(")/ },
+    { label: 'airgap-agent-remote', file: 'airgap-agent-remote/package.json', pattern: /("version":\s*")([^"]+)(")/ },
+    { label: 'airgap-agent (npm lock)', file: 'package-lock.json', pattern: /("airgap-agent":\s*\{\s*"name":\s*"[^"]+",\s*"version":\s*")([^"]+)(")/ },
+    { label: 'airgap-agent-remote (npm lock)', file: 'package-lock.json', pattern: /("airgap-agent-remote":\s*\{\s*"name":\s*"[^"]+",\s*"version":\s*")([^"]+)(")/ },
 ];
 
 /** 대상 파일을 읽어 버전 부분을 찾는다. 맞는 곳이 하나가 아니면 오류를 낸다. */
@@ -45,7 +40,7 @@ function fail(message) {
 }
 
 function report(label, file, text) {
-    process.stdout.write(`${label.padEnd(28)} ${file.padEnd(38)} ${text}\n`);
+    process.stdout.write(`${label.padEnd(32)} ${file.padEnd(34)} ${text}\n`);
 }
 
 const [input, ...rest] = process.argv.slice(2);
@@ -81,4 +76,4 @@ if (changed === 0) {
     process.stdout.write('바뀐 파일 없음\n');
     process.exit(0);
 }
-process.stdout.write(`${changed}곳을 ${input} 로 바꿨다. npm run build 와 scripts/package-all.sh 로 다시 묶어야 배포물에 반영된다.\n`);
+process.stdout.write(`${changed}곳을 ${input} 로 바꿨다. npm run package 로 다시 묶어야 배포물에 반영된다.\n`);

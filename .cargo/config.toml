@@ -1,8 +1,0 @@
-# Windows MSVC 빌드는 C 런타임을 정적으로 링크한다.
-# 폐쇄망 PC 에 Visual C++ 재배포 패키지(VCRUNTIME140.dll)가 없어도 wrapper 가 실행되도록 한다.
-# cargo 는 실행 위치에서 상위로 설정을 찾으므로 저장소 루트와 각 wrapper 디렉터리 어디서 실행해도 적용된다.
-[target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
-
-[target.aarch64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]

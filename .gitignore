@@ -1,9 +1,7 @@
-target/
 node_modules/
 dist/
 *.vsix
 release/
-airlock/bin/
-airlock/resources/
-airlock/LICENSE
-airlock-remote/LICENSE
+airgap-agent/resources/
+airgap-agent/LICENSE
+airgap-agent-remote/LICENSE

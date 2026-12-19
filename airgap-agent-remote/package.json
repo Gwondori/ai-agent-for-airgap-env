@@ -1,0 +1,53 @@
+{
+    "name": "ai-agent-for-airgap-env-remote",
+    "displayName": "AI Agent for Airgap Env (Remote)",
+    "description": "Remote side of AI Agent for Airgap Env. The local extension installs it on the remote host.",
+    "publisher": "local",
+    "version": "0.1.2",
+    "license": "MIT",
+    "icon": "media/icon.png",
+    "engines": {
+        "vscode": "^1.94.0"
+    },
+    "extensionKind": [
+        "workspace"
+    ],
+    "main": "./dist/extension.js",
+    "activationEvents": [],
+    "contributes": {
+        "commands": [
+            {
+                "command": "airgapAgentRemote.ping",
+                "title": "Remote Status (internal)",
+                "category": "Airgap Agent"
+            },
+            {
+                "command": "local.ai-agent-for-airgap-env-remote.inventory",
+                "title": "Remote Inventory (internal)",
+                "category": "Airgap Agent"
+            }
+        ],
+        "menus": {
+            "commandPalette": [
+                {
+                    "command": "airgapAgentRemote.ping",
+                    "when": "false"
+                },
+                {
+                    "command": "local.ai-agent-for-airgap-env-remote.inventory",
+                    "when": "false"
+                }
+            ]
+        }
+    },
+    "scripts": {
+        "build": "node ../scripts/build-extension.mjs",
+        "watch": "node ../scripts/build-extension.mjs --watch",
+        "typecheck": "tsc --noEmit -p .",
+        "test": "vitest run",
+        "package": "npm run build && vsce package --no-dependencies --skip-license --allow-missing-repository --out ai-agent-for-airgap-env-remote.vsix"
+    },
+    "dependencies": {
+        "airgap-agent-common": "*"
+    }
+}

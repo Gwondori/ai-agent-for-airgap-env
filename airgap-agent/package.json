@@ -1,0 +1,38 @@
+{
+    "name": "ai-agent-for-airgap-env",
+    "displayName": "AI Agent for Airgap Env",
+    "description": "Runs the official Claude Code and Codex extensions on an air-gapped remote host and relays their internet access through your local machine.",
+    "publisher": "local",
+    "version": "0.1.2",
+    "license": "MIT",
+    "icon": "media/icon.png",
+    "engines": {
+        "vscode": "^1.94.0"
+    },
+    "extensionKind": [
+        "ui"
+    ],
+    "main": "./dist/extension.js",
+    "activationEvents": [
+        "onStartupFinished"
+    ],
+    "contributes": {
+        "commands": [
+            {
+                "command": "airgapAgent.removeLegacyAirlock",
+                "title": "Remove Old Airlock",
+                "category": "Airgap Agent"
+            }
+        ]
+    },
+    "scripts": {
+        "build": "node ../scripts/build-extension.mjs",
+        "watch": "node ../scripts/build-extension.mjs --watch",
+        "typecheck": "tsc --noEmit -p .",
+        "test": "vitest run",
+        "package": "node ../scripts/bundle.mjs"
+    },
+    "dependencies": {
+        "airgap-agent-common": "*"
+    }
+}

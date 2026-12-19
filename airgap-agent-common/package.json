@@ -1,0 +1,14 @@
+{
+    "name": "airgap-agent-common",
+    "version": "0.0.1",
+    "license": "MIT",
+    "description": "Shared code for the AI Agent for Airgap Env extensions. Consumed as TypeScript source and bundled by each extension.",
+    "private": true,
+    "exports": {
+        "./logger": "./src/core/logger.ts",
+        "./remote": "./src/remote/model.ts"
+    },
+    "scripts": {
+        "typecheck": "tsc --noEmit -p ."
+    }
+}

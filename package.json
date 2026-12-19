@@ -3,23 +3,22 @@
     "private": true,
     "license": "MIT",
     "workspaces": [
-        "airlock-common",
-        "airlock",
-        "airlock-remote"
+        "airgap-agent-common",
+        "airgap-agent",
+        "airgap-agent-remote"
     ],
     "scripts": {
         "typecheck": "npm run typecheck --workspaces --if-present",
         "test": "npm test --workspaces --if-present",
         "build": "npm run build --workspaces --if-present",
         "icons": "node scripts/render-icons.mjs",
-        "set-version": "node scripts/set-version.mjs"
+        "set-version": "node scripts/set-version.mjs",
+        "package": "node scripts/bundle.mjs"
     },
     "devDependencies": {
         "@resvg/resvg-js": "^2.6.2",
         "@types/node": "^26.6.5",
-        "@types/tar-stream": "^3.1.5",
         "@types/vscode": "~1.94.0",
-        "@types/yauzl": "^3.4.0",
         "@vscode/vsce": "^4.0.0",
         "esbuild": "^0.28.2",
         "typescript": "^7.0.2",

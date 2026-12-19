@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { Resvg } from '@resvg/resvg-js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const PACKAGES = ['airlock', 'airlock-remote'];
+const PACKAGES = ['airgap-agent', 'airgap-agent-remote'];
 const ICON_SIZE = 256;
 
 for (const name of PACKAGES) {

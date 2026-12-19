@@ -4,6 +4,25 @@
 
 [justimyhxu/claude-code-local-for-vscode](https://github.com/justimyhxu/claude-code-local-for-vscode)를 밑바탕부터 재구현한다. 원본은 공식 확장의 minified `extension.js`에 앵커 기반 패치 21개를 적용하는 구조라 Claude Code 업데이트마다 깨지고, CLI 바이너리를 버전 고정으로 번들하며, Local Mode가 macOS ARM64 전용이었다.
 
+## 전환 진행 중: 원격 CLI 방식 (`remote-cli` 브랜치)
+
+2026-12-19 결정. 이 문서의 나머지 설계 설명은 전환 전 방식(로컬 CLI + shadow + 프록시 MCP/exec-server) 기준이다.
+
+- 공식 확장(Claude Code, Codex)과 CLI를 **원격에서 실행**하고, 원격의 인터넷은 로컬 확장을 거쳐 허용한 도메인으로만 내보낸다. 대화 기록과 로그인 정보는 원격에 남는다. 회사 보안 정책상 허용됨을 사용자가 확인했다.
+- 전환 전 방식은 버린다. 기존 사용자의 로컬 대화 기록은 원격으로 옮긴다: 사용자에게 묻기 → 이전 → 검증(원격에서 다시 읽어 바이트 비교) → 로컬 원본 삭제. Codex 기록도 같은 방식으로 옮긴다.
+- 새 이름: 확장 식별자 `ai-agent-for-airgap-env`, 표시 이름 "AI Agent for Airgap Env". VS Code Marketplace 게시 예정이라 publisher는 등록한 ID로 바꿔야 한다(`local`은 쓸 수 없음). ID가 바뀌므로 VS Code는 새 확장으로 설치하고, 옛 확장(`local.airlock`)의 저장소는 이전할 때 파일로 직접 읽는다. 옛 확장을 제거하면 VS Code가 그 저장소를 지우므로 제거는 이전이 끝난 뒤에 한다.
+- Gitea 저장소 이름을 `ai-agent-for-airgap-env`로 바꿨다(옛 주소는 새 주소로 넘어감).
+- 관문 시험 (2026-12-19, 원격 WSL2 Ubuntu 24.04, sudo 없이 `unshare -rn`으로 네트워크 격리, SSH 역방향 포워딩으로 원격 Unix 소켓 → 로컬 CONNECT 프록시):
+  - 공식 확장 번들 CLI 2.1.352(linux-x64)가 원격에서 실행된다. 격리 상태에서 프록시 없이는 아무 데도 접속하지 못한다(DNS 실패).
+  - `HTTPS_PROXY`(환경변수, 또는 `CLAUDE_CONFIG_DIR/settings.json`의 `env`)만으로 api.anthropic.com에 도달한다(요청당 약 250ms). 프록시 URL의 Basic 인증 정보는 CLI가 보낸다. CLI가 실행하는 `git`(github.com)은 보내지 않았다.
+  - 처음 실행 때 접속한 도메인: api.anthropic.com, downloads.claude.ai, github.com(git).
+  - 남은 확인: 원격 로그인, 옮긴 대화 이어 가기(옛 `mcp__airlock__*` 툴 호출이 남아 있음), Codex. 회사 Ubuntu 14.04(glibc 2.19)에서 공식 CLI 실행 여부는 미확인.
+- Claude 대화 기록 이전 규칙 (`airlock/src/claude-code/migration/`):
+  - 대화 기록 폴더 이름: 작업 폴더 경로의 영숫자가 아닌 UTF-16 글자를 하나씩 `-`로 바꾼다. 200자를 넘으면 앞 200자 + `-` + Java 문자열 해시(31 곱 누적, 32비트, 절댓값, 36진수)다 (CLI 2.1.352에서 실행해 확인).
+  - 폴더 구성: `<세션 id>.jsonl`(대화 하나), `<세션 id>/subagents/*.jsonl|*.meta.json`, `<세션 id>/subagents/model-calls/calls.jsonl.record`, `<세션 id>/tool-results/`, `memory/`.
+  - cwd는 `"cwd":"<경로>"`(공백 없음, JSON 문자열 인코딩) 형태로 최상위와 중첩 객체에 들어 있다. 바이트 단위로 이 토큰만 바꾼다. 실제 기록(118MB, 49,141줄)에서 27,923개를 92ms에 바꿨고 다른 바이트는 그대로였다.
+  - `~/.claude/history.jsonl`(입력 기록)에는 airlock 대화가 없었다(확장에서 보낸 입력은 남지 않는 것으로 보임).
+
 ## 목표
 
 - Windows / macOS / Linux 로컬 모두 제약 없이 동작

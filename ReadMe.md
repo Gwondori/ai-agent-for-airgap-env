@@ -1,6 +1,6 @@
 # Airlock for AI Agent
 
-> 저장소 이름이 airlock-for-claude-code에서 airlock-for-ai-agent로 바뀌었다. 공식 Claude Code 확장(`anthropic.claude-code`)과 공식 Codex 확장(`openai.chatgpt`)을 함께 지원하며, 둘 다 Windows·macOS 로컬에서 실사용을 확인했다. 아래 상세 설명은 Claude Code를 예로 들어 쓰여 있다. Codex도 같은 shadow 워크스페이스와 원격 실행 구조를 쓰고, 원격 명령 실행만 Codex CLI의 exec-server를 거친다.
+> 저장소 이름이 airlock-for-claude-code → airlock-for-ai-agent → ai-agent-for-airgap-env로 바뀌었다. 공식 Claude Code 확장(`anthropic.claude-code`)과 공식 Codex 확장(`openai.chatgpt`)을 함께 지원하며, 둘 다 Windows·macOS 로컬에서 실사용을 확인했다. 아래 상세 설명은 Claude Code를 예로 들어 쓰여 있다. Codex도 같은 shadow 워크스페이스와 원격 실행 구조를 쓰고, 원격 명령 실행만 Codex CLI의 exec-server를 거친다.
 
 폐쇄망(인터넷 불가) 원격 서버를 VS Code Remote-SSH로 열었을 때, **Claude Code와 Codex는 인터넷이 되는 로컬 PC에서 실행하고 파일·명령 작업만 원격으로 프록시**하는 VS Code 확장이다.
 

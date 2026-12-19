@@ -1,5 +1,5 @@
 {
-    "name": "airlock-for-ai-agent",
+    "name": "ai-agent-for-airgap-env",
     "private": true,
     "license": "MIT",
     "workspaces": [

@@ -457,5 +457,5 @@ minified 코드의 함수/변수 이름(`vC`, `e8`, `eH1` 등)은 분석 참고�
 
 ## 커밋
 
-- 커밋과 푸시는 Claude가 판단해서 진행해도 된다 (2026-10-19 사용자 허용). 작업 단위로 나눠 커밋하고 `origin`(`https://git.gwondori.org/Public/airlock-for-ai-agent.git`)의 `main`에 푸시한다.
+- 커밋과 푸시는 Claude가 판단해서 진행해도 된다 (2026-10-19 사용자 허용). 작업 단위로 나눠 커밋하고 `origin`(`https://git.gwondori.org/Public/ai-agent-for-airgap-env.git`)의 `main`에 푸시한다.
 - 커밋 메시지는 기존처럼 한국어로 요약한다.

@@ -19,8 +19,8 @@
     "contributes": {
         "commands": [
             {
-                "command": "airgapAgent.removeLegacyAirlock",
-                "title": "Remove Old Airlock",
+                "command": "airgapAgent.openSetup",
+                "title": "Open Setup",
                 "category": "Airgap Agent"
             }
         ]

@@ -12,6 +12,9 @@
 import { createHash } from 'node:crypto';
 import { posix, win32 } from 'node:path';
 
+import { REMOTE_SCHEME } from '../core/remote';
+import type { RemoteFolder } from '../core/remote';
+
 import type { AgentSettings, EnvironmentVariable, ExtensionEntry, LegacyExtension, LegacySession, SettingsCleanup } from './model';
 
 /** 옛 확장 이름(publisher 제외). publisher 를 바꿔 설치한 경우(예: 실험용 publisher)도 찾도록 이름으로 찾는다. */
@@ -237,4 +240,26 @@ export function parseLegacySessionList(text: string): LegacySession[] {
 
 function isNonEmptyString(value: unknown): value is string {
     return typeof value === 'string' && value.length > 0;
+}
+
+/** 워크스페이스 폴더에서 확인에 쓰는 부분. vscode.WorkspaceFolder.uri 와 같은 모양이다. */
+export interface WorkspaceFolderInfo {
+    scheme: string;
+    authority: string;
+    path: string;
+    fsPath: string;
+}
+
+/** 옛 shadow 폴더 경로의 끝(`.../shadows/<16자리 16진수>`). */
+const LEGACY_SHADOW_DIR = /[\\/]shadows[\\/][0-9a-f]{16}$/;
+const LOCAL_SCHEME = 'file';
+
+/**
+ * 이 창이 옛 Airlock 워크스페이스(로컬 shadow 폴더 + 원격 폴더)면 원격 폴더를 반환한다. 아니면 undefined.
+ * 옛 확장을 제거하면 워크스페이스 파일과 shadow 가 지워지고, 워크스페이스 설정이 공식 확장을 로컬에서 실행하게 하므로 원격 폴더로 다시 열어야 한다.
+ */
+export function legacyWorkspaceRemote(folders: readonly WorkspaceFolderInfo[]): RemoteFolder | undefined {
+    const hasShadow = folders.some((folder) => folder.scheme === LOCAL_SCHEME && LEGACY_SHADOW_DIR.test(folder.fsPath));
+    const remote = folders.find((folder) => folder.scheme === REMOTE_SCHEME);
+    return hasShadow && remote ? { authority: remote.authority, path: remote.path } : undefined;
 }

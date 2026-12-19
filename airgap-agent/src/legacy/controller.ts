@@ -1,13 +1,12 @@
 /**
- * 옛 Airlock 확인 경계. 이 확장이 켜질 때마다, 그리고 확장 목록·설정이 바뀔 때마다 확인한다.
+ * 옛 Airlock 확인 경계. 이 확장이 켜질 때마다, 그리고 확장 목록·설정이 바뀔 때마다 확인하고 결과를 상태로 들고 있는다.
+ * 화면(마법사, 상태 표시줄)은 이 상태를 보고 그린다.
  *
- * 1) 옛 확장 유무: 이 프로필에 옛 확장이 켜져 있으면 이 확장의 기능을 멈추고 제거를 요청한다(강제).
+ * 1) 옛 확장 유무: 이 프로필에 옛 확장이 켜져 있으면 이 확장의 기능을 멈춘다(강제). 제거는 사용자가 마법사에서 한다.
  *    옛 확장은 창이 열릴 때마다 공식 확장 설정을 옛 wrapper 로 되돌리고 원격 창을 옛 방식으로 바꾸기 때문이다.
  * 2) 남은 설정: 공식 확장 설정이 옛 wrapper 를 가리키면 묻지 않고 지운다. 옛 Airlock 이 만든 값이며, 남아 있으면
- *    원격에서 실행되는 공식 확장이 시작에 실패한다. 프로필·창이 달라 1) 이 보지 못하는 옛 확장이 다시 바꾸면 한 번 알린다.
+ *    원격에서 실행되는 공식 확장이 시작에 실패한다. 옛 확장이 실행 중인 창에서는 지워도 되돌리므로 창을 다시 연 뒤에 한다.
  * 옛 저장소의 세션 메타데이터는 확인할 때마다 이 확장 저장소에 복사해 둔다. 옛 확장을 제거하면 VS Code 가 옛 저장소를 지운다.
- *
- * 알림은 임시 화면이다. 처음 실행 마법사가 생기면 그 화면으로 옮긴다.
  */
 
 import * as path from 'node:path';
@@ -17,31 +16,41 @@ import * as vscode from 'vscode';
 
 import { uninstallExtension } from '../core/extensions';
 import * as adapter from './adapter';
-import type { LegacyExtension, SettingsCleanup } from './model';
+import type { AgentSettings, LegacyExtension, LegacySession, LegacyStatus, SettingsCleanup, SettingsStatus } from './model';
 import { isLegacyWrapper, LEGACY_CODEX_WRAPPER_STEM, legacyCodexConfigPath, legacyShadowsDir, legacyStorageRoots, mergeLegacySessions, needsSettingsCleanup, planSettingsCleanup } from './service';
 
-/** 옛 확장을 제거하는 명령. package.json 에도 선언되어 있다. */
-export const REMOVE_LEGACY_COMMAND = 'airgapAgent.removeLegacyAirlock';
 /** 이 확장 저장소에 복사해 두는 옛 세션 목록 파일. */
 const SAVED_SESSIONS_FILE = 'legacy-sessions.json';
+/** 정리한 설정 내용을 창을 다시 연 뒤에도 보여 주기 위한 globalState 키. */
+const SETTINGS_REPORT_KEY = 'airgapAgent.legacySettingsReport';
 const WINDOWS_PLATFORM = 'win32';
-const MESSAGE_PREFIX = 'AI Agent for Airgap Env:';
-const REMOVE_ACTION = 'Remove Old Airlock';
-const RELOAD_ACTION = 'Reload Window';
-const RELOAD_WINDOW_COMMAND = 'workbench.action.reloadWindow';
-const STATUS_TEXT = '$(warning) Old Airlock';
-const STATUS_BACKGROUND = 'statusBarItem.warningBackground';
-/** 상태 표시줄에서 오른쪽 항목들보다 앞에 두는 우선순위. */
-const STATUS_PRIORITY = 100;
+
+/** 저장해 두는 설정 정리 내용. */
+interface SettingsReport {
+    cleaned: string[];
+    previousCliPaths: string[];
+}
 
 export class LegacyGuard implements vscode.Disposable {
     private readonly disposables: vscode.Disposable[] = [];
+    private readonly changed = new vscode.EventEmitter<void>();
     private readonly windows = process.platform === WINDOWS_PLATFORM;
-    private statusItem: vscode.StatusBarItem | undefined;
-    /** 이 창에서 설정을 한 번이라도 정리했는지. 정리한 뒤 다시 바뀌면 다른 창·프로필의 옛 확장 때문이다. */
-    private cleanedSettings = false;
-    private warnedOtherWindows = false;
+    /** 이 창에서 제거한 옛 확장 ID(소문자). 제거한 확장은 창을 다시 열 때까지 목록에 남을 수 있다. */
+    private readonly removed = new Set<string>();
+    private removeFailed: string[] = [];
     private blocked = false;
+    private failedSettings: string[] = [];
+    private cleanedInThisWindow = false;
+    private cameBack = false;
+    /** 이 창에서 정리한 설정 이름. 이 설정이 다시 옛 값을 가지면 다른 창이나 프로필의 옛 확장이 되돌린 것이다. */
+    private readonly cleanedNames = new Set<string>();
+    /** 이 창에서 쓰지 못한 설정과 그때 쓰려던 값. 같은 값이면 다시 쓰지 않는다. */
+    private readonly failedWrites = new Map<string, string>();
+    /** 진행 중인 설정 정리. 정리가 바꾼 설정이 다시 변경 이벤트를 부르므로 겹치지 않게 차례로 돌린다. */
+    private cleaning: Promise<void> = Promise.resolve();
+
+    /** 상태가 바뀌면 알린다. */
+    readonly onDidChange = this.changed.event;
 
     constructor(private readonly context: vscode.ExtensionContext) {}
 
@@ -49,83 +58,77 @@ export class LegacyGuard implements vscode.Disposable {
     async start(): Promise<boolean> {
         await this.saveLegacySessions();
         this.disposables.push(
+            this.changed,
             vscode.extensions.onDidChange(() => this.onExtensionsChanged()),
             vscode.workspace.onDidChangeConfiguration((event) => this.onConfigurationChanged(event)),
         );
-        const legacy = adapter.installedLegacyExtensions();
+        const legacy = this.installed();
         if (legacy.length > 0) {
-            this.block(legacy);
+            this.blocked = true;
+            logger().warn(`old extension installed (${describe(legacy)}); features are paused until it is removed`);
             return false;
         }
         await this.cleanSettings();
         return true;
     }
 
-    /** 옛 확장을 제거한다. 제거하기 직전에 세션 메타데이터를 한 번 더 복사한다. */
+    /** 현재 상태. */
+    status(): LegacyStatus {
+        const report = this.context.globalState.get<SettingsReport>(SETTINGS_REPORT_KEY);
+        const settings: SettingsStatus = {
+            cleaned: report?.cleaned ?? [],
+            failed: [...this.failedSettings],
+            previousCliPaths: report?.previousCliPaths ?? [],
+            cameBack: this.cameBack,
+            cleanedInThisWindow: this.cleanedInThisWindow,
+        };
+        return { installed: this.installed(), removedInThisWindow: this.removed.size > 0, removeFailed: [...this.removeFailed], blocked: this.blocked, settings };
+    }
+
+    /** 옛 확장을 제거한다. 제거하기 직전에 세션 메타데이터를 한 번 더 복사한다. 결과는 상태로 알린다. */
     async removeLegacyExtensions(): Promise<void> {
         const log = logger();
-        const legacy = adapter.installedLegacyExtensions();
+        const legacy = this.installed();
         if (legacy.length === 0) {
-            void vscode.window.showInformationMessage(`${MESSAGE_PREFIX} the old Airlock extension is not installed in this profile.`);
             return;
         }
         await this.saveLegacySessions();
-        const failed: string[] = [];
+        this.removeFailed = [];
         for (const extension of legacy) {
             try {
                 await uninstallExtension(extension.id);
+                this.removed.add(extension.id.toLowerCase());
                 log.info(`uninstalled old extension ${extension.id} ${extension.version}`);
             } catch (err) {
-                failed.push(extension.id);
+                this.removeFailed.push(extension.id);
                 log.warn(`could not uninstall ${extension.id}: ${err}`);
             }
         }
-        if (failed.length > 0) {
-            void vscode.window.showWarningMessage(`${MESSAGE_PREFIX} could not remove ${failed.join(', ')}. Uninstall it from the Extensions view.`);
-            return;
-        }
-        // 제거한 확장은 창을 다시 열어야 내려간다. 다시 열면 시작 확인에서 설정을 정리한다.
-        const choice = await vscode.window.showInformationMessage(`${MESSAGE_PREFIX} the old Airlock was removed. Reload the window to finish. Other open windows still run it until they are reloaded.`, RELOAD_ACTION);
-        if (choice === RELOAD_ACTION) {
-            await vscode.commands.executeCommand(RELOAD_WINDOW_COMMAND);
-        }
+        this.changed.fire();
+    }
+
+    /** 이 확장 저장소에 복사해 둔 옛 세션 목록. */
+    async savedSessions(): Promise<LegacySession[]> {
+        return adapter.readSavedSessions(this.savedSessionsFile());
     }
 
     dispose(): void {
-        this.statusItem?.dispose();
         for (const disposable of this.disposables) {
             disposable.dispose();
         }
     }
 
-    /** 이 확장의 기능을 멈춘 상태를 알린다. */
-    private block(legacy: LegacyExtension[]): void {
-        this.blocked = true;
-        const names = legacy.map((extension) => `${extension.id} ${extension.version}`).join(', ');
-        logger().warn(`old extension installed (${names}); features are paused until it is removed`);
-        if (!this.statusItem) {
-            this.statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, STATUS_PRIORITY);
-            this.statusItem.text = STATUS_TEXT;
-            this.statusItem.command = REMOVE_LEGACY_COMMAND;
-            this.statusItem.backgroundColor = new vscode.ThemeColor(STATUS_BACKGROUND);
-        }
-        this.statusItem.tooltip = `The old Airlock (${names}) is installed. AI Agent for Airgap Env is paused until it is removed. Click to remove it.`;
-        this.statusItem.show();
-        void vscode.window.showWarningMessage(`${MESSAGE_PREFIX} the old Airlock extension (${names}) is still installed. It switches Claude Code and Codex back to the old mode, so this extension is paused until it is removed.`, REMOVE_ACTION).then((choice) => (choice === REMOVE_ACTION ? this.removeLegacyExtensions() : undefined));
+    private installed(): LegacyExtension[] {
+        return adapter.installedLegacyExtensions().filter((extension) => !this.removed.has(extension.id.toLowerCase()));
     }
 
     private onExtensionsChanged(): void {
-        const legacy = adapter.installedLegacyExtensions();
-        if (legacy.length > 0 && !this.blocked) {
+        if (this.installed().length > 0 && !this.blocked) {
             // 이 창이 실행되는 동안 옛 확장이 설치되었다. 이미 시작한 기능은 창을 다시 열면 멈춘다.
-            this.block(legacy);
-            return;
+            this.blocked = true;
+            logger().warn('old extension installed while this window was running');
         }
-        if (legacy.length === 0 && this.statusItem) {
-            this.statusItem.text = '$(sync) Reload to finish';
-            this.statusItem.tooltip = 'The old Airlock was removed. Reload the window to start AI Agent for Airgap Env.';
-            this.statusItem.command = RELOAD_WINDOW_COMMAND;
-        }
+        this.changed.fire();
     }
 
     private onConfigurationChanged(event: vscode.ConfigurationChangeEvent): void {
@@ -135,8 +138,14 @@ export class LegacyGuard implements vscode.Disposable {
         void this.cleanSettings();
     }
 
-    /** 옛 wrapper 를 가리키는 공식 확장 설정을 지운다. 지울 것이 없으면 아무것도 하지 않는다. */
-    private async cleanSettings(): Promise<void> {
+    /** 옛 wrapper 를 가리키는 공식 확장 설정을 지운다. 앞선 정리가 끝난 뒤에 돈다. */
+    private cleanSettings(): Promise<void> {
+        this.cleaning = this.cleaning.then(() => this.cleanSettingsOnce()).catch((err) => logger().warn(`could not clean the old wrapper settings: ${err}`));
+        return this.cleaning;
+    }
+
+    /** 설정을 한 번 읽어 정리한다. 지울 것이 없으면 아무것도 하지 않는다. */
+    private async cleanSettingsOnce(): Promise<void> {
         const log = logger();
         const settings = adapter.readAgentSettings();
         const codexCliPath = settings.codexExecutable !== undefined && isLegacyWrapper(settings.codexExecutable, LEGACY_CODEX_WRAPPER_STEM, this.windows) ? await adapter.readLegacyCodexCliPath(legacyCodexConfigPath(settings.codexExecutable, this.windows)) : undefined;
@@ -144,49 +153,55 @@ export class LegacyGuard implements vscode.Disposable {
         if (!needsSettingsCleanup(plan)) {
             return;
         }
-        if (this.cleanedSettings && !this.warnedOtherWindows) {
-            this.warnedOtherWindows = true;
+        const steps = settingSteps(settings, plan);
+        if (!this.cameBack && steps.some((step) => this.cleanedNames.has(step.name))) {
+            // 이 창에서 지운 설정이 다시 옛 값을 가진다. 이 프로필에는 옛 확장이 없으므로 다른 창이나 프로필의 옛 확장이 되돌린 것이다.
+            this.cameBack = true;
             log.warn('the old wrapper settings came back after they were removed');
-            void vscode.window.showWarningMessage(`${MESSAGE_PREFIX} the Claude Code or Codex settings were changed back to the old Airlock wrapper. The old Airlock is still running in another VS Code window or profile. Remove it there and reload those windows.`);
         }
-        const failed = await this.applySettingsCleanup(plan);
-        this.cleanedSettings = true;
-        if (failed.length > 0) {
-            void vscode.window.showWarningMessage(`${MESSAGE_PREFIX} could not remove the old Airlock wrapper from ${failed.join(', ')}. Remove it in Settings (JSON).`);
-            return;
-        }
-        const kept = plan.previousCliPaths.length > 0 ? ` Your own CLI (${plan.previousCliPaths.join(', ')}) was not put back, because a local path in these settings also reaches remote windows, where it does not exist.` : '';
-        const choice = await vscode.window.showInformationMessage(`${MESSAGE_PREFIX} removed the old Airlock wrapper from the Claude Code and Codex settings.${kept} Reload the window so that they start without it.`, RELOAD_ACTION);
-        if (choice === RELOAD_ACTION) {
-            await vscode.commands.executeCommand(RELOAD_WINDOW_COMMAND);
-        }
-    }
-
-    /** 설정 정리 계획을 적용하고, 실패한 설정 이름을 반환한다. */
-    private async applySettingsCleanup(plan: SettingsCleanup): Promise<string[]> {
-        const log = logger();
-        const steps: [boolean, string, () => Promise<void>][] = [
-            [plan.clearClaudeWrapper, 'claudeCode.claudeProcessWrapper', () => adapter.clearClaudeWrapper()],
-            [plan.claudeEnvironment !== undefined, 'claudeCode.environmentVariables', () => adapter.writeClaudeEnvironment(plan.claudeEnvironment ?? [])],
-            [plan.clearCodexExecutable, 'chatgpt.cliExecutable', () => adapter.clearCodexExecutable()],
-        ];
+        const cleaned: string[] = [];
         const failed: string[] = [];
-        for (const [needed, name, apply] of steps) {
-            if (!needed) {
+        let attempted = false;
+        for (const step of steps) {
+            if (this.failedWrites.get(step.name) === step.value) {
+                // 같은 값으로 이미 실패했다. 다시 해도 같은 결과다.
+                failed.push(step.name);
                 continue;
             }
+            attempted = true;
             try {
-                await apply();
-                log.info(`removed the old wrapper from ${name}`);
+                await step.apply();
+                cleaned.push(step.name);
+                this.cleanedNames.add(step.name);
+                this.failedWrites.delete(step.name);
+                log.info(`removed the old wrapper from ${step.name}`);
             } catch (err) {
-                failed.push(name);
-                log.warn(`could not update ${name}: ${err}`);
+                failed.push(step.name);
+                this.failedWrites.set(step.name, step.value);
+                log.warn(`could not update ${step.name}: ${err}`);
             }
         }
-        if (plan.previousCliPaths.length > 0) {
-            log.info(`not restored (local paths break remote windows): ${plan.previousCliPaths.join(', ')}`);
+        this.failedSettings = failed;
+        if (!attempted) {
+            return;
         }
-        return failed;
+        this.cleanedInThisWindow = this.cleanedInThisWindow || cleaned.length > 0;
+        const previous = this.context.globalState.get<SettingsReport>(SETTINGS_REPORT_KEY);
+        const knownPaths = previous?.previousCliPaths ?? [];
+        const newPaths = plan.previousCliPaths.filter((cliPath) => !knownPaths.includes(cliPath));
+        if (newPaths.length > 0) {
+            log.info(`not restored (local paths break remote windows): ${newPaths.join(', ')}`);
+        }
+        const report: SettingsReport = {
+            cleaned: [...new Set([...(previous?.cleaned ?? []), ...cleaned])],
+            previousCliPaths: [...knownPaths, ...newPaths],
+        };
+        await this.context.globalState.update(SETTINGS_REPORT_KEY, report);
+        this.changed.fire();
+    }
+
+    private savedSessionsFile(): string {
+        return path.join(this.context.globalStorageUri.fsPath, SAVED_SESSIONS_FILE);
     }
 
     /** 옛 저장소의 세션 메타데이터를 읽어 이 확장 저장소의 목록에 합친다. 대화 기록 이전에서 원격 위치를 알아내는 데 쓴다. */
@@ -199,7 +214,7 @@ export class LegacyGuard implements vscode.Disposable {
         if (found.length === 0) {
             return;
         }
-        const file = path.join(globalStorage, SAVED_SESSIONS_FILE);
+        const file = this.savedSessionsFile();
         const saved = await adapter.readSavedSessions(file);
         const merged = mergeLegacySessions(saved, found);
         if (JSON.stringify(merged) === JSON.stringify(saved)) {
@@ -212,4 +227,31 @@ export class LegacyGuard implements vscode.Disposable {
             log.warn(`could not save the old Airlock sessions: ${err}`);
         }
     }
+}
+
+function describe(extensions: LegacyExtension[]): string {
+    return extensions.map((extension) => `${extension.id} ${extension.version}`).join(', ');
+}
+
+/** 설정 정리 한 단계: 설정 이름, 지금 값(같은 값에서 실패했는지 비교하는 데 쓴다), 적용 함수. */
+interface SettingStep {
+    name: string;
+    value: string;
+    apply: () => Promise<void>;
+}
+
+/** 정리 계획에서 실제로 쓸 단계만 고른다. */
+function settingSteps(settings: AgentSettings, plan: SettingsCleanup): SettingStep[] {
+    const steps: SettingStep[] = [];
+    if (plan.clearClaudeWrapper) {
+        steps.push({ name: 'claudeCode.claudeProcessWrapper', value: JSON.stringify(settings.claudeWrapper), apply: () => adapter.clearClaudeWrapper() });
+    }
+    if (plan.claudeEnvironment !== undefined) {
+        const environment = plan.claudeEnvironment;
+        steps.push({ name: 'claudeCode.environmentVariables', value: JSON.stringify(settings.claudeEnvironment), apply: () => adapter.writeClaudeEnvironment(environment) });
+    }
+    if (plan.clearCodexExecutable) {
+        steps.push({ name: 'chatgpt.cliExecutable', value: JSON.stringify(settings.codexExecutable), apply: () => adapter.clearCodexExecutable() });
+    }
+    return steps;
 }

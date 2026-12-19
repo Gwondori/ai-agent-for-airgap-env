@@ -1,0 +1,177 @@
+import { describe, expect, it } from 'vitest';
+
+import type { LegacyStatus } from '../legacy/model';
+import { legacyShadowDirName } from '../legacy/service';
+
+import type { ConversationInput, WizardInput } from './model';
+import { buildWizardView, folderLabel, formatBytes, formatDate, isNewRun, matchPendingMove, needsAttention, parsePendingMove, parseWizardRequest, pendingChats, shouldResetShownMarker, statusSummary } from './service';
+
+const CLEAN: LegacyStatus = {
+    installed: [],
+    removedInThisWindow: false,
+    removeFailed: [],
+    blocked: false,
+    settings: { cleaned: [], failed: [], previousCliPaths: [], cameBack: false, cleanedInThisWindow: false },
+};
+const ORIGIN = { authority: 'ssh-remote+cm3588-local', path: '/home/u/works/clearfog-bsp' };
+
+function conversation(overrides: Partial<ConversationInput> = {}): ConversationInput {
+    return { id: '/l/a', shadowKey: legacyShadowDirName(ORIGIN.authority, ORIGIN.path), origin: ORIGIN, chats: 3, bytes: 2048, lastModifiedMs: Date.UTC(2026, 10, 1), settled: false, run: undefined, ...overrides };
+}
+
+function input(overrides: Partial<WizardInput> = {}): WizardInput {
+    return { legacy: CLEAN, legacyWorkspace: undefined, remoteFolders: [], conversations: [], ...overrides };
+}
+
+describe('buildWizardView', () => {
+    it('asks to remove the old Airlock first and holds the other steps', () => {
+        const legacy: LegacyStatus = { ...CLEAN, installed: [{ id: 'local.airlock', version: '0.1.2' }], blocked: true };
+        const view = buildWizardView(input({ legacy, remoteFolders: [ORIGIN], conversations: [conversation()] }));
+        expect(view.legacy).toMatchObject({ state: 'action', extensions: ['local.airlock 0.1.2'] });
+        expect(view.settings.state).toBe('waiting');
+        expect(view.reload.state).toBe('waiting');
+        expect(view.conversations).toMatchObject({ state: 'waiting', blocked: true });
+        expect(view.conversations.items[0].actions).toEqual([]);
+        expect(view.complete).toBe(false);
+    });
+
+    it('asks to reload after the old Airlock was removed in this window', () => {
+        const legacy: LegacyStatus = { ...CLEAN, removedInThisWindow: true, blocked: true };
+        const view = buildWizardView(input({ legacy }));
+        expect(view.legacy.state).toBe('done');
+        expect(view.reload).toEqual({ state: 'action', reopenFolder: undefined });
+        expect(view.conversations.blocked).toBe(true);
+    });
+
+    it('reopens the remote folder of an old Airlock workspace', () => {
+        const view = buildWizardView(input({ legacyWorkspace: ORIGIN }));
+        expect(view.reload).toEqual({ state: 'action', reopenFolder: 'cm3588-local:/home/u/works/clearfog-bsp' });
+    });
+
+    it('reports cleaned settings and asks to reload once', () => {
+        const legacy: LegacyStatus = { ...CLEAN, settings: { ...CLEAN.settings, cleaned: ['claudeCode.claudeProcessWrapper'], previousCliPaths: ['/usr/local/bin/claude'], cleanedInThisWindow: true } };
+        const view = buildWizardView(input({ legacy }));
+        expect(view.settings).toEqual({ state: 'done', cleaned: ['claudeCode.claudeProcessWrapper'], failed: [], previousCliPaths: ['/usr/local/bin/claude'] });
+        expect(view.reload.state).toBe('action');
+    });
+
+    it('warns when the settings came back from another window', () => {
+        const legacy: LegacyStatus = { ...CLEAN, settings: { ...CLEAN.settings, cameBack: true } };
+        const view = buildWizardView(input({ legacy }));
+        expect(view.legacy).toMatchObject({ state: 'warning', otherWindows: true });
+        expect(statusSummary(view)?.warning).toBe(true);
+    });
+
+    it('offers to move here when this window is the original remote folder', () => {
+        const view = buildWizardView(input({ remoteFolders: [{ authority: 'ssh-remote+CM3588-local', path: ORIGIN.path }], conversations: [conversation()] }));
+        expect(view.conversations.state).toBe('action');
+        expect(view.conversations.items[0]).toMatchObject({ host: 'cm3588-local', remotePath: ORIGIN.path, chats: 3, size: '2.0 KB', lastUsed: '2026-11-01', status: 'pending', actions: ['moveHere'] });
+    });
+
+    it('offers to open the folder elsewhere, or to use another alias of the same path', () => {
+        const away = buildWizardView(input({ conversations: [conversation()] }));
+        expect(away.conversations.items[0].actions).toEqual(['openAndMove']);
+        const alias = buildWizardView(input({ remoteFolders: [{ authority: 'ssh-remote+cm3588-ext', path: ORIGIN.path }], conversations: [conversation()] }));
+        expect(alias.conversations.items[0]).toMatchObject({ actions: ['moveToThisHost', 'openAndMove'], thisHost: 'cm3588-ext' });
+    });
+
+    it('recognizes chats without session details by the folder hash', () => {
+        const orphan = conversation({ origin: undefined });
+        const away = buildWizardView(input({ conversations: [orphan] }));
+        expect(away.conversations.items[0]).toMatchObject({ host: undefined, actions: [] });
+        expect(away.conversations.items[0].message).toContain('unknown');
+        const here = buildWizardView(input({ remoteFolders: [ORIGIN], conversations: [orphan] }));
+        expect(here.conversations.items[0]).toMatchObject({ host: 'cm3588-local', remotePath: ORIGIN.path, actions: ['moveHere'], message: undefined });
+    });
+
+    it('hides settled folders unless they were handled in this window', () => {
+        expect(buildWizardView(input({ conversations: [conversation({ settled: true })] })).conversations.items).toEqual([]);
+        const view = buildWizardView(input({ conversations: [conversation({ settled: true, run: { status: 'kept' } })] }));
+        expect(view.conversations.items[0]).toMatchObject({ status: 'kept', actions: [] });
+        expect(view.conversations.items[0].message).toContain('stayed on this computer');
+    });
+
+    it('lets a failed move be retried and finishes when everything moved', () => {
+        const failed = buildWizardView(input({ remoteFolders: [ORIGIN], conversations: [conversation({ run: { status: 'failed', message: 'boom' } })] }));
+        expect(failed.conversations.state).toBe('warning');
+        expect(failed.conversations.items[0]).toMatchObject({ actions: ['moveHere'], message: 'boom' });
+        const moved = buildWizardView(input({ conversations: [conversation({ run: { status: 'moved', percent: 100 } })] }));
+        expect(moved.conversations.state).toBe('done');
+        expect(moved.complete).toBe(true);
+    });
+});
+
+describe('status bar and attention', () => {
+    it('counts the chats left to move', () => {
+        const view = buildWizardView(input({ conversations: [conversation(), conversation({ id: '/l/b', chats: 1, run: { status: 'failed' } }), conversation({ id: '/l/c', run: { status: 'moved' } })] }));
+        expect(pendingChats(view)).toBe(4);
+        expect(statusSummary(view)?.text).toBe('$(cloud-upload) 4 chats to move');
+        expect(needsAttention(view)).toBe(true);
+    });
+
+    it('stays quiet when nothing is left', () => {
+        const view = buildWizardView(input());
+        expect(statusSummary(view)).toBeUndefined();
+        expect(needsAttention(view)).toBe(false);
+        expect(view.complete).toBe(true);
+    });
+
+    it('shows progress while moving', () => {
+        const view = buildWizardView(input({ conversations: [conversation({ run: { status: 'moving', percent: 40 } })] }));
+        expect(statusSummary(view)?.text).toBe('$(sync~spin) Moving chats');
+        expect(view.conversations.items[0].percent).toBe(40);
+    });
+});
+
+describe('formatting', () => {
+    it('formats sizes and dates', () => {
+        expect(formatBytes(512)).toBe('512 B');
+        expect(formatBytes(145_123_456)).toBe('138.4 MB');
+        expect(formatDate(Date.UTC(2026, 11, 19, 23, 0))).toBe('2026-12-19');
+        expect(formatDate(0)).toBe('');
+        expect(folderLabel(ORIGIN)).toBe('cm3588-local:/home/u/works/clearfog-bsp');
+    });
+});
+
+describe('parseWizardRequest', () => {
+    it('accepts known requests only', () => {
+        expect(parseWizardRequest({ type: 'ready' })).toEqual({ type: 'ready' });
+        expect(parseWizardRequest({ type: 'move', id: '/l/a', action: 'openAndMove' })).toEqual({ type: 'move', id: '/l/a', action: 'openAndMove' });
+        expect(parseWizardRequest({ type: 'move', id: '/l/a', action: 'deleteAll' })).toBeUndefined();
+        expect(parseWizardRequest({ type: 'move', action: 'moveHere' })).toBeUndefined();
+        expect(parseWizardRequest({ type: 'eval' })).toBeUndefined();
+        expect(parseWizardRequest(null)).toBeUndefined();
+    });
+});
+
+describe('once per VS Code run', () => {
+    it('starts a new run when no other window is alive', () => {
+        expect(isNewRun([], 1000, 180)).toBe(true);
+        expect(isNewRun([500], 1000, 180)).toBe(true);
+        expect(isNewRun([900], 1000, 180)).toBe(false);
+    });
+
+    it('resets the marker of a window that is gone, and keeps one a live window has just written', () => {
+        expect(shouldResetShownMarker('old-window', [])).toBe(true);
+        expect(shouldResetShownMarker('', [])).toBe(true);
+        expect(shouldResetShownMarker('restored-window', ['restored-window'])).toBe(false);
+        expect(shouldResetShownMarker(undefined, [])).toBe(false);
+    });
+});
+
+describe('pending move', () => {
+    const pending = { id: '/l/a', folder: ORIGIN, requestedAt: 1000 };
+
+    it('is taken by the window that opened that folder while it is fresh', () => {
+        expect(matchPendingMove(pending, [ORIGIN], 2000, 600_000)).toEqual(ORIGIN);
+        expect(matchPendingMove(pending, [{ authority: 'ssh-remote+other', path: ORIGIN.path }], 2000, 600_000)).toBeUndefined();
+        expect(matchPendingMove(pending, [ORIGIN], 1000 + 600_001, 600_000)).toBeUndefined();
+        expect(matchPendingMove(undefined, [ORIGIN], 2000, 600_000)).toBeUndefined();
+    });
+
+    it('parses the request file', () => {
+        expect(parsePendingMove(JSON.stringify(pending))).toEqual(pending);
+        expect(parsePendingMove('{"id":"/l/a"}')).toBeUndefined();
+        expect(parsePendingMove('nope')).toBeUndefined();
+    });
+});

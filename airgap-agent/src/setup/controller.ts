@@ -6,6 +6,7 @@
 import * as path from 'node:path';
 
 import { logger } from 'airgap-agent-common/logger';
+import { REMOTE_PROTOCOL_VERSION } from 'airgap-agent-common/remote';
 import type { RemoteInventory, RemotePing } from 'airgap-agent-common/remote';
 import * as vscode from 'vscode';
 
@@ -21,6 +22,8 @@ const BUNDLED_REMOTE_INFO = 'remote.json';
 /** 원격 확장 호스트가 막 시작해 명령이 아직 등록되지 않은 경우를 위해 다시 확인하는 횟수와 간격. */
 const PING_ATTEMPTS = 3;
 const PING_RETRY_MS = 2000;
+/** 원격 기능을 쓰기 전에 원격 확장을 기다리는 최대 시간. 원격 확장 설치(파일 전송 포함)가 끝나기를 기다린다. */
+const REMOTE_READY_TIMEOUT_MS = 150_000;
 const RELOAD_ACTION = 'Reload Window';
 const RELOAD_WINDOW_COMMAND = 'workbench.action.reloadWindow';
 const MESSAGE_PREFIX = 'AI Agent for Airgap Env:';
@@ -130,4 +133,34 @@ export async function ensureRemoteExtension(context: vscode.ExtensionContext): P
     }
     const after = (await remoteStatus(bundled.id)).ping?.version;
     log.info(needsRemoteInstall(after, bundled.version) ? `remote extension ${bundled.version} installed; reload the window to activate it (running: ${after ?? '<none>'})` : `remote extension ${after} is active`);
+}
+
+/** 원격 확장 준비 결과. ready 가 아니면 reason 에 사용자에게 보여 줄 이유가 있다. */
+export interface RemoteReadiness {
+    ready: boolean;
+    reason?: string;
+}
+
+/**
+ * 원격 확장이 이 확장과 같은 계약 버전으로 응답할 때까지 기다린다. 원격 기능(대화 기록 이전 등)을 쓰기 전에 부른다.
+ * 창이 열릴 때 시작한 설치(ensureRemoteExtension)가 끝나기를 기다리는 것이므로 여기서 설치하지는 않는다.
+ * 예전 버전이 실행 중이면 새 버전을 설치해도 창을 다시 열어야 바뀐다.
+ */
+export async function waitForRemoteExtension(context: vscode.ExtensionContext): Promise<RemoteReadiness> {
+    const id = (await bundledRemote(context))?.id;
+    const deadline = Date.now() + REMOTE_READY_TIMEOUT_MS;
+    let last: RemotePing | undefined;
+    for (;;) {
+        const status = id ? await probeRemote(id) : { ping: await adapter.pingRemote() };
+        last = status.ping ?? last;
+        if (last && last.protocolVersion >= REMOTE_PROTOCOL_VERSION) {
+            return { ready: true };
+        }
+        if (Date.now() >= deadline) {
+            break;
+        }
+        await delay(PING_RETRY_MS);
+    }
+    logger().warn(`remote extension not ready (running: ${last ? `${last.version} protocol ${last.protocolVersion}` : '<none>'})`);
+    return last ? { ready: false, reason: 'An older remote extension is still running on the remote host. Reload the window and try again.' } : { ready: false, reason: 'The remote extension is not installed on the remote host yet. Wait for the installation to finish, or reload the window, and try again.' };
 }

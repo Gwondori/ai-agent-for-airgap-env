@@ -58,3 +58,30 @@ export interface LegacySession {
     /** 원격 프로젝트의 POSIX 경로. */
     remotePath: string;
 }
+
+/** 설정 정리 상태. 정리한 내용은 창을 다시 연 뒤에도 보여 주도록 저장해 둔다. */
+export interface SettingsStatus {
+    /** 옛 wrapper 를 지운 설정 이름. */
+    cleaned: string[];
+    /** 바꾸지 못한 설정 이름. */
+    failed: string[];
+    /** 되돌리지 않은 사용자 CLI 경로. */
+    previousCliPaths: string[];
+    /** 정리한 뒤 다른 창·프로필의 옛 확장이 설정을 다시 바꿨다. */
+    cameBack: boolean;
+    /** 이 창에서 정리했다. 이미 실행 중인 공식 확장에 반영하려면 창을 다시 열어야 한다. */
+    cleanedInThisWindow: boolean;
+}
+
+/** 옛 Airlock 확인 결과. */
+export interface LegacyStatus {
+    /** 이 프로필에 설치되어 있고 아직 제거하지 않은 옛 확장. */
+    installed: LegacyExtension[];
+    /** 이 창이 실행되는 동안 옛 확장을 제거했다. 창을 다시 열어야 내려간다. */
+    removedInThisWindow: boolean;
+    /** 제거하지 못한 옛 확장 ID. */
+    removeFailed: string[];
+    /** 이 창이 옛 확장이 있는 상태로 시작했다. 설정 정리는 창을 다시 연 뒤에 한다. */
+    blocked: boolean;
+    settings: SettingsStatus;
+}

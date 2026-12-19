@@ -1,0 +1,224 @@
+/**
+ * 처음 실행 마법사 웹뷰 페이지. vscode 에 의존하지 않는다.
+ *
+ * 페이지는 확장이 보내는 WizardView 를 받아 그리기만 하고, 버튼은 WizardRequest 를 보낸다.
+ * 외부 자원을 읽지 않으며, 콘텐츠 보안 정책으로 이 페이지의 nonce 가 붙은 스크립트·스타일만 허용한다.
+ * 데이터는 textContent 로만 넣어 경로나 호스트 이름이 HTML 로 해석되지 않게 한다. 색과 글꼴은 VS Code 테마 변수를 쓴다.
+ */
+
+const STYLE = `
+body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); padding: 0 24px 32px; max-width: 820px; }
+h1 { font-size: 1.5em; font-weight: 600; margin: 24px 0 8px; }
+h2 { font-size: 1.1em; font-weight: 600; margin: 0; flex: 1; }
+p { margin: 6px 0; line-height: 1.5; }
+ul { margin: 4px 0 8px; padding-left: 20px; }
+code, .path { font-family: var(--vscode-editor-font-family); font-size: 0.95em; word-break: break-all; }
+.muted { color: var(--vscode-descriptionForeground); }
+.intro { margin-bottom: 20px; }
+.step { border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); border-radius: 6px; padding: 12px 16px; margin: 12px 0; }
+.step.action { border-color: var(--vscode-focusBorder); }
+.step.warning { border-color: var(--vscode-editorWarning-foreground); }
+.step.waiting { opacity: 0.65; }
+.step header { display: flex; align-items: center; gap: 10px; }
+.badge { width: 22px; height: 22px; border-radius: 11px; display: inline-flex; align-items: center; justify-content: center; font-weight: 600; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); flex: none; }
+.step.done .badge { background: var(--vscode-testing-iconPassed, var(--vscode-badge-background)); color: var(--vscode-editor-background); }
+.step.warning .badge { background: var(--vscode-editorWarning-foreground); color: var(--vscode-editor-background); }
+.state { font-size: 0.9em; color: var(--vscode-descriptionForeground); }
+.step.action .state { color: var(--vscode-textLink-foreground); }
+.step.warning .state, .warning-text { color: var(--vscode-editorWarning-foreground); }
+.body { margin: 8px 0 0 32px; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 4px; }
+button { font-family: inherit; font-size: inherit; border: none; border-radius: 2px; padding: 5px 14px; cursor: pointer; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+button:hover { background: var(--vscode-button-hoverBackground); }
+button.secondary { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+button.secondary:hover { background: var(--vscode-button-secondaryHoverBackground); }
+button:disabled { opacity: 0.5; cursor: default; }
+.item { border-top: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); padding: 10px 0; }
+.item:first-of-type { border-top: none; }
+.item-title { font-weight: 600; }
+.progress { height: 4px; background: var(--vscode-editorWidget-background); border-radius: 2px; margin: 8px 0; overflow: hidden; }
+.progress > div { height: 100%; background: var(--vscode-progressBar-background); }
+.done-text { color: var(--vscode-testing-iconPassed, var(--vscode-foreground)); }
+footer { margin-top: 24px; }
+`;
+
+const SCRIPT = `
+(function () {
+    'use strict';
+    var vscode = acquireVsCodeApi();
+    var root = document.getElementById('root');
+    var STATE_LABELS = { done: 'Done', action: 'To do', waiting: 'Waiting', warning: 'Needs attention' };
+
+    function el(tag, className, text) {
+        var node = document.createElement(tag);
+        if (className) { node.className = className; }
+        if (text !== undefined) { node.textContent = text; }
+        return node;
+    }
+    function add(parent, tag, className, text) {
+        var node = el(tag, className, text);
+        parent.appendChild(node);
+        return node;
+    }
+    function list(parent, items, className) {
+        var ul = add(parent, 'ul', className);
+        items.forEach(function (item) { add(ul, 'li', '', item); });
+    }
+    function actions(parent) {
+        return add(parent, 'div', 'actions');
+    }
+    function button(parent, label, request, secondary) {
+        var node = add(parent, 'button', secondary ? 'secondary' : '', label);
+        node.addEventListener('click', function () {
+            // 같은 요청이 두 번 가지 않게 누른 버튼은 끈다. 화면은 확장이 새 상태를 보내면 다시 그린다.
+            if (request.type !== 'showLog') { node.disabled = true; }
+            vscode.postMessage(request);
+        });
+        return node;
+    }
+    function step(number, title, state) {
+        var section = add(root, 'section', 'step ' + state);
+        var header = add(section, 'header');
+        add(header, 'span', 'badge', state === 'done' ? '\\u2713' : (state === 'warning' ? '!' : String(number)));
+        add(header, 'h2', '', title);
+        add(header, 'span', 'state', STATE_LABELS[state] || state);
+        return add(section, 'div', 'body');
+    }
+
+    function renderLegacy(view) {
+        var body = step(1, 'Remove the old Airlock', view.state);
+        if (view.state === 'action') {
+            add(body, 'p', '', 'The old Airlock extension is installed. It switches Claude Code and Codex back to the old local mode whenever a window opens, so this extension stays paused until Airlock is removed. Its list of conversations is saved first, so no conversation is lost.');
+            list(body, view.extensions, 'path');
+            if (view.removeFailed.length > 0) {
+                add(body, 'p', 'warning-text', 'Could not remove ' + view.removeFailed.join(', ') + '. Uninstall it from the Extensions view.');
+            }
+            button(actions(body), 'Remove Airlock', { type: 'removeLegacy' });
+        } else if (view.otherWindows) {
+            add(body, 'p', 'warning-text', 'The old Airlock is still running in another VS Code window or profile and keeps putting its settings back. Remove it there, then reload that window.');
+        } else {
+            add(body, 'p', 'muted', 'The old Airlock is not installed.');
+        }
+    }
+
+    function renderSettings(view) {
+        var body = step(2, 'Clean up settings (automatic)', view.state);
+        if (view.state === 'waiting') {
+            add(body, 'p', 'muted', 'Runs by itself after the window is reloaded.');
+            return;
+        }
+        if (view.cleaned.length > 0) {
+            add(body, 'p', '', 'Removed the Airlock wrapper from these settings:');
+            list(body, view.cleaned, 'path');
+        } else {
+            add(body, 'p', 'muted', 'Nothing to clean up.');
+        }
+        if (view.previousCliPaths.length > 0) {
+            add(body, 'p', 'muted', 'Your own CLI path was not put back, because a path on this computer in these settings also reaches remote windows, where it does not exist:');
+            list(body, view.previousCliPaths, 'path muted');
+        }
+        if (view.failed.length > 0) {
+            add(body, 'p', 'warning-text', 'Could not update these settings. Remove the Airlock entries in Settings (JSON):');
+            list(body, view.failed, 'path');
+        }
+    }
+
+    function renderReload(view) {
+        var body = step(3, 'Reload the window', view.state);
+        if (view.state === 'waiting') {
+            add(body, 'p', 'muted', 'After step 1.');
+        } else if (view.state === 'action' && view.reopenFolder) {
+            add(body, 'p', '', 'This window was set up by the old Airlock. Open the remote folder directly instead:');
+            add(body, 'p', 'path', view.reopenFolder);
+            button(actions(body), 'Reopen Remote Folder', { type: 'reload' });
+        } else if (view.state === 'action') {
+            add(body, 'p', '', 'Reload so that the old Airlock stops and Claude Code and Codex start without it. Other open windows need a reload too.');
+            button(actions(body), 'Reload Window', { type: 'reload' });
+        } else {
+            add(body, 'p', 'muted', 'Nothing to reload.');
+        }
+    }
+
+    var ACTION_LABELS = { moveHere: 'Move Now', openAndMove: 'Open Folder and Move' };
+
+    function renderItem(parent, item) {
+        var node = add(parent, 'div', 'item');
+        var title = item.host ? item.host + ': ' + item.remotePath : 'Unknown remote folder';
+        add(node, 'div', 'item-title path', title);
+        var meta = item.chats + (item.chats === 1 ? ' chat' : ' chats') + ' \\u00b7 ' + item.size + (item.lastUsed ? ' \\u00b7 last used ' + item.lastUsed : '');
+        add(node, 'div', 'muted', meta);
+        if (item.status === 'moving') {
+            var bar = add(node, 'div', 'progress');
+            add(bar, 'div').style.width = (item.percent || 0) + '%';
+            add(node, 'p', 'muted', 'Moving\\u2026 ' + (item.percent || 0) + '%');
+        } else if (item.status === 'opening') {
+            add(node, 'p', 'muted', 'Opening the remote folder in a new window. The move continues there.');
+        } else if (item.status === 'moved') {
+            add(node, 'p', 'done-text', '\\u2713 Moved to the remote host.');
+        }
+        if (item.message) {
+            add(node, 'p', item.status === 'failed' || item.status === 'kept' ? 'warning-text' : 'muted', item.message);
+        }
+        if (item.actions.length > 0) {
+            var row = actions(node);
+            item.actions.forEach(function (action, index) {
+                var label = action === 'moveToThisHost' ? 'Move to ' + item.thisHost : ACTION_LABELS[action];
+                button(row, label, { type: 'move', id: item.id, action: action }, index > 0);
+            });
+        }
+    }
+
+    function renderConversations(view) {
+        var body = step(4, 'Move conversations to the remote host', view.state);
+        add(body, 'p', '', 'The old Airlock kept Claude Code conversations on this computer. Moving them lets Claude Code on the remote host continue them. Each file is read back from the remote host and checked before the copy on this computer is deleted.');
+        if (view.blocked) {
+            add(body, 'p', 'muted', 'Finish the steps above first.');
+        }
+        if (view.items.length === 0) {
+            add(body, 'p', 'muted', 'No conversations to move.');
+            return;
+        }
+        view.items.forEach(function (item) { renderItem(body, item); });
+    }
+
+    function render(view) {
+        root.replaceChildren();
+        add(root, 'h1', '', 'AI Agent for Airgap Env: Setup');
+        add(root, 'p', 'intro muted', view.complete ? 'Everything is set. Claude Code and Codex run on the remote host.' : 'Claude Code and Codex now run on the remote host. A few things left by the old Airlock extension need to be cleaned up.');
+        renderLegacy(view.legacy);
+        renderSettings(view.settings);
+        renderReload(view.reload);
+        renderConversations(view.conversations);
+        var footer = add(root, 'footer');
+        var row = actions(footer);
+        button(row, 'Show Log', { type: 'showLog' }, true);
+        button(row, 'Close', { type: 'close' }, true);
+        add(footer, 'p', 'muted', 'Open this page again with the command "Airgap Agent: Open Setup".');
+    }
+
+    window.addEventListener('message', function (event) {
+        var message = event.data;
+        if (message && message.type === 'view') { render(message.view); }
+    });
+    vscode.postMessage({ type: 'ready' });
+})();
+`;
+
+/** 마법사 페이지 HTML. nonce 는 페이지를 만들 때마다 새로 만든 값이어야 한다. */
+export function renderWizardPage(nonce: string): string {
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Agent for Airgap Env: Setup</title>
+<style nonce="${nonce}">${STYLE}</style>
+</head>
+<body>
+<main id="root"><p class="muted">Loading\u2026</p></main>
+<script nonce="${nonce}">${SCRIPT}</script>
+</body>
+</html>
+`;
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { AgentSettings } from './model';
-import { findLegacyExtensions, isLegacyWrapper, legacyCodexConfigPath, legacySessionDirNames, legacyShadowDirName, legacyShadowPath, legacyStorageRoots, legacyWrapperDirs, localDataDir, mergeLegacySessions, needsSettingsCleanup, parseEnvironmentVariables, parseLegacyCodexCliPath, parseLegacySession, parseLegacySessionList, planSettingsCleanup } from './service';
+import { findLegacyExtensions, legacyWorkspaceRemote, isLegacyWrapper, legacyCodexConfigPath, legacySessionDirNames, legacyShadowDirName, legacyShadowPath, legacyStorageRoots, legacyWrapperDirs, localDataDir, mergeLegacySessions, needsSettingsCleanup, parseEnvironmentVariables, parseLegacyCodexCliPath, parseLegacySession, parseLegacySessionList, planSettingsCleanup } from './service';
 
 const SHADOW = '/Users/u/Library/Application Support/Code/User/globalStorage/local.airlock/shadows/dce23cdc646c2e1e';
 const REMOTE = '/home/user/works/clearfog-bsp';
@@ -140,5 +140,22 @@ describe('legacy session metadata', () => {
         const text = JSON.stringify({ version: 1, sessions: [{ dirName: 'a', shadowPath: '/s/a', remoteAuthority: 'h', remotePath: '/q' }, { dirName: 'b' }, 'x'] });
         expect(parseLegacySessionList(text)).toEqual([{ dirName: 'a', shadowPath: '/s/a', remoteAuthority: 'h', remotePath: '/q' }]);
         expect(parseLegacySessionList('oops')).toEqual([]);
+    });
+});
+
+describe('legacyWorkspaceRemote', () => {
+    const remote = { scheme: 'vscode-remote', authority: 'ssh-remote+host', path: REMOTE, fsPath: REMOTE };
+
+    it('finds the remote folder of an old Airlock workspace', () => {
+        const shadow = { scheme: 'file', authority: '', path: SHADOW, fsPath: SHADOW };
+        expect(legacyWorkspaceRemote([shadow, remote])).toEqual({ authority: 'ssh-remote+host', path: REMOTE });
+        const windowsShadow = { scheme: 'file', authority: '', path: '/c:/x/shadows/dce23cdc646c2e1e', fsPath: 'c:\\x\\shadows\\dce23cdc646c2e1e' };
+        expect(legacyWorkspaceRemote([windowsShadow, remote])).toEqual({ authority: 'ssh-remote+host', path: REMOTE });
+    });
+
+    it('ignores ordinary windows', () => {
+        expect(legacyWorkspaceRemote([remote])).toBeUndefined();
+        expect(legacyWorkspaceRemote([{ scheme: 'file', authority: '', path: '/x/shadows/abc', fsPath: '/x/shadows/abc' }, remote])).toBeUndefined();
+        expect(legacyWorkspaceRemote([{ scheme: 'file', authority: '', path: SHADOW, fsPath: SHADOW }])).toBeUndefined();
     });
 });

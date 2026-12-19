@@ -2,11 +2,12 @@
  * 옛 Airlock 감지·정리의 OS/vscode 어댑터. 설치된 확장, 공식 확장 사용자 설정, 옛 저장소 파일을 읽고 쓴다.
  */
 
-import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 
 import * as vscode from 'vscode';
 
+import { readTextFile, writeJsonFile } from '../core/files';
 import type { AgentSettings, EnvironmentVariable, LegacyExtension, LegacySession } from './model';
 import { findLegacyExtensions, legacySessionDirNames, legacySessionFileName, parseEnvironmentVariables, parseLegacyCodexCliPath, parseLegacySession, parseLegacySessionList } from './service';
 
@@ -19,8 +20,6 @@ const CODEX_EXECUTABLE_KEY = 'cliExecutable';
 const LEGACY_SECTION = 'airlock';
 const LEGACY_STORAGE_ROOT_KEY = 'storageRoot';
 const TEXT_ENCODING = 'utf8';
-const JSON_INDENT = 4;
-const TEMP_SUFFIX = '.tmp';
 const SESSION_LIST_VERSION = 1;
 
 /** 이 프로필에서 켜져 있는 옛 Airlock 확장. 꺼진 확장은 실행되지 않으므로 목록에 없다. */
@@ -99,17 +98,11 @@ export async function readLegacySessions(shadowsDir: string): Promise<LegacySess
 
 /** 이 확장 저장소에 복사해 둔 옛 세션 목록을 읽는다. 없으면 빈 목록. */
 export async function readSavedSessions(file: string): Promise<LegacySession[]> {
-    try {
-        return parseLegacySessionList(await readFile(file, TEXT_ENCODING));
-    } catch {
-        return [];
-    }
+    const text = await readTextFile(file);
+    return text === undefined ? [] : parseLegacySessionList(text);
 }
 
 /** 옛 세션 목록을 이 확장 저장소에 기록한다. 쓰다 만 내용을 남기지 않도록 임시 파일에 쓴 뒤 이름을 바꾼다. */
 export async function writeSavedSessions(file: string, sessions: LegacySession[]): Promise<void> {
-    await mkdir(path.dirname(file), { recursive: true });
-    const temp = `${file}${TEMP_SUFFIX}`;
-    await writeFile(temp, `${JSON.stringify({ version: SESSION_LIST_VERSION, sessions }, null, JSON_INDENT)}\n`, TEXT_ENCODING);
-    await rename(temp, file);
+    await writeJsonFile(file, { version: SESSION_LIST_VERSION, sessions });
 }

@@ -9,8 +9,11 @@
 /** 원격 확장이 등록하는 상태 확인 명령 ID. 로컬 확장이 설치 여부와 버전을 확인해 자동 설치·업데이트한다. */
 export const PING_COMMAND = 'airgapAgentRemote.ping';
 
-/** 로컬 확장과 원격 확장 사이 계약의 버전. 계약이 바뀌면 올린다. */
-export const REMOTE_PROTOCOL_VERSION = 1;
+/**
+ * 로컬 확장과 원격 확장 사이 계약의 버전. 계약이 바뀌면 올린다.
+ * 2: Claude Code 대화 기록 이전 명령(airgap-agent-common/claude-code) 추가.
+ */
+export const REMOTE_PROTOCOL_VERSION = 2;
 
 /** 상태 확인 응답. */
 export interface RemotePing {

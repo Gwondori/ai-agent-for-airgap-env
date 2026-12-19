@@ -1,13 +1,15 @@
 /**
- * AI Agent for Airgap Env 원격 확장 진입점. 원격 확장 호스트에서 실행되며 로컬 확장의 상태 확인 요청을 처리한다.
+ * AI Agent for Airgap Env 원격 확장 진입점. 원격 확장 호스트에서 실행되며 로컬 확장의 상태 확인과 대화 기록 이전 요청을 처리한다.
  * 인터넷 중계의 원격 쪽 등 원격 기능은 이 확장에 더한다.
  */
 
+import { CLAUDE_LOCATION_COMMAND, SET_MODIFIED_TIMES_COMMAND } from 'airgap-agent-common/claude-code';
 import { initLogger, logger } from 'airgap-agent-common/logger';
 import { inventoryCommand, PING_COMMAND, REMOTE_PROTOCOL_VERSION } from 'airgap-agent-common/remote';
 import type { RemoteInventory, RemotePing } from 'airgap-agent-common/remote';
 import * as vscode from 'vscode';
 
+import { claudeLocation, setModifiedTimes } from './claude-code/controller';
 import { findDuplicates, findLegacy } from './inventory/service';
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -24,7 +26,11 @@ export function activate(context: vscode.ExtensionContext): void {
         legacy: findLegacy(vscode.extensions.all),
         conflicts: [...conflicts],
     })));
-    const shared: [string, () => unknown][] = [[PING_COMMAND, () => ping]];
+    const shared: [string, (...args: unknown[]) => unknown][] = [
+        [PING_COMMAND, () => ping],
+        [CLAUDE_LOCATION_COMMAND, (request) => claudeLocation(request)],
+        [SET_MODIFIED_TIMES_COMMAND, (request) => setModifiedTimes(request)],
+    ];
     // 공용 명령은 하나씩 등록한다. 다른 확장이 먼저 등록한 명령이 있어도 나머지와 상태 확인 명령은 동작해야 한다.
     for (const [command, handler] of shared) {
         try {

@@ -25,6 +25,16 @@
                 "command": "local.ai-agent-for-airgap-env-remote.inventory",
                 "title": "Remote Inventory (internal)",
                 "category": "Airgap Agent"
+            },
+            {
+                "command": "airgapAgentRemote.claudeLocation",
+                "title": "Claude Code Location (internal)",
+                "category": "Airgap Agent"
+            },
+            {
+                "command": "airgapAgentRemote.claudeSetModifiedTimes",
+                "title": "Set Conversation Times (internal)",
+                "category": "Airgap Agent"
             }
         ],
         "menus": {
@@ -35,6 +45,14 @@
                 },
                 {
                     "command": "local.ai-agent-for-airgap-env-remote.inventory",
+                    "when": "false"
+                },
+                {
+                    "command": "airgapAgentRemote.claudeLocation",
+                    "when": "false"
+                },
+                {
+                    "command": "airgapAgentRemote.claudeSetModifiedTimes",
                     "when": "false"
                 }
             ]

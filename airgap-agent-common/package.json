@@ -6,7 +6,8 @@
     "private": true,
     "exports": {
         "./logger": "./src/core/logger.ts",
-        "./remote": "./src/remote/model.ts"
+        "./remote": "./src/remote/model.ts",
+        "./claude-code": "./src/claude-code/model.ts"
     },
     "scripts": {
         "typecheck": "tsc --noEmit -p ."

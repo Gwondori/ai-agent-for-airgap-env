@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { CLAUDE_LOCATION_COMMAND, SET_MODIFIED_TIMES_COMMAND } from 'airgap-agent-common/claude-code';
 import { inventoryCommand, PING_COMMAND } from 'airgap-agent-common/remote';
 import { describe, expect, it } from 'vitest';
 
@@ -35,5 +36,7 @@ describe('package manifest', () => {
         const commands: string[] = manifest.contributes.commands.map((command: { command: string }) => command.command);
         expect(commands).toContain(inventoryCommand(`${manifest.publisher}.${manifest.name}`));
         expect(commands).toContain(PING_COMMAND);
+        expect(commands).toContain(CLAUDE_LOCATION_COMMAND);
+        expect(commands).toContain(SET_MODIFIED_TIMES_COMMAND);
     });
 });

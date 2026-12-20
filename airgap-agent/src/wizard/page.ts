@@ -141,7 +141,7 @@ const SCRIPT = `
         }
     }
 
-    var ACTION_LABELS = { moveHere: 'Move Now', openAndMove: 'Open Folder and Move' };
+    var ACTION_LABELS = { moveHere: 'Move Now', moveOnThisHost: 'Move Now', openAndMove: 'Open Here and Move' };
     var AGENT_LABELS = { claude: 'Claude Code', codex: 'Codex' };
 
     function renderSource(parent, source) {
@@ -154,7 +154,7 @@ const SCRIPT = `
             add(bar, 'div').style.width = (source.percent || 0) + '%';
             add(node, 'p', 'muted', 'Moving\\u2026 ' + (source.percent || 0) + '%');
         } else if (source.status === 'opening') {
-            add(node, 'p', 'muted', 'Opening the remote folder in a new window. The move continues there.');
+            add(node, 'p', 'muted', 'Opening the remote folder in this window. The move continues once it is open.');
         } else if (source.status === 'moved') {
             add(node, 'p', 'done-text', '\\u2713 Moved to the remote host.');
         }
@@ -182,7 +182,7 @@ const SCRIPT = `
 
     function renderConversations(view) {
         var body = step(4, 'Move conversations to the remote host', view.state);
-        add(body, 'p', '', 'The old Airlock kept Claude Code and Codex conversations on this computer. Moving them lets Claude Code and Codex on the remote host continue them. The buttons move both for that folder. Each file is read back from the remote host and checked before the copy on this computer is deleted.');
+        add(body, 'p', '', 'The old Airlock kept Claude Code and Codex conversations on this computer. Moving them lets Claude Code and Codex on the remote host continue them. The button of a folder moves both from this window; for a folder on another remote host, this window opens that folder first and continues there. Each file is read back from the remote host and checked before the copy on this computer is deleted.');
         add(body, 'p', 'muted', 'Codex chats also need the Codex extension on the remote host, which lists them after the move.');
         if (view.blocked) {
             add(body, 'p', 'muted', 'Finish the steps above first.');

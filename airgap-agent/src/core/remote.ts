@@ -20,9 +20,14 @@ const AUTHORITY_SEPARATOR = '+';
 const HEX_TEXT = /^(?:[0-9a-f]{2})+$/i;
 const HEX_RADIX = 16;
 
+/** 두 원격 폴더가 같은 연결 이름을 쓰는지. 대소문자를 구분하지 않는다. */
+export function sameRemoteHost(a: RemoteFolder, b: RemoteFolder): boolean {
+    return a.authority.toLowerCase() === b.authority.toLowerCase();
+}
+
 /** 두 원격 폴더가 같은지. 연결 이름은 대소문자를 구분하지 않고, 경로는 그대로 비교한다. */
 export function sameRemoteFolder(a: RemoteFolder, b: RemoteFolder): boolean {
-    return a.authority.toLowerCase() === b.authority.toLowerCase() && a.path === b.path;
+    return sameRemoteHost(a, b) && a.path === b.path;
 }
 
 /** 화면에 보여 줄 원격 호스트 이름. `ssh-remote+my-host` 는 `my-host` 로, 16진수 JSON 은 `user@host` 로 바꾼다. */

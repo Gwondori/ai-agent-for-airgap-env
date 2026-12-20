@@ -6,7 +6,7 @@
  * 다만 그 창에서만 할 수 있는 일(그 원격 폴더로 옮길 대화, 그 원격 호스트의 옛 Airlock 정리)이 있으면 그 창에서 한 번 더 띄운다.
  */
 
-import { hostLabel, sameRemoteFolder } from '../core/remote';
+import { hostLabel, sameRemoteFolder, sameRemoteHost } from '../core/remote';
 import type { RemoteFolder } from '../core/remote';
 import { legacyShadowDirName } from '../legacy/service';
 
@@ -15,7 +15,7 @@ import type { AgentConversationsView, AgentKind, ConversationAction, Conversatio
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 const BYTE_STEP = 1024;
 const DATE_LENGTH = 'YYYY-MM-DD'.length;
-const ACTIONS: readonly ConversationAction[] = ['moveHere', 'moveToThisHost', 'openAndMove'];
+const ACTIONS: readonly ConversationAction[] = ['moveHere', 'moveOnThisHost', 'moveToThisHost', 'openAndMove'];
 /** 할 일로 보는 대화 기록 상태. */
 const OPEN_STATUSES: readonly ConversationStatus[] = ['pending', 'failed'];
 /** 진행 중인 대화 기록 상태. 그동안 그 폴더의 버튼은 감춘다. */
@@ -93,6 +93,11 @@ export function folderHere<T extends RemoteFolder>(item: ConversationOrigin, fol
     return folders.find((folder) => legacyShadowDirName(folder.authority, folder.path) === item.shadowKey);
 }
 
+/** 원래 원격 폴더와 같은 연결 이름으로 연 이 창의 폴더. 있으면 원래 폴더를 열지 않고 이 창에서 옮길 수 있다. */
+export function folderOnThisHost<T extends RemoteFolder>(origin: RemoteFolder | undefined, folders: T[]): T | undefined {
+    return origin ? folders.find((folder) => sameRemoteHost(folder, origin)) : undefined;
+}
+
 /** 같은 경로를 다른 연결 이름으로 연 이 창의 폴더. 같은 서버를 여러 별칭으로 쓰는 경우다. */
 export function sameFolderOtherHost<T extends RemoteFolder>(item: ConversationOrigin, folders: T[]): T | undefined {
     const origin = item.origin;
@@ -114,12 +119,16 @@ function sourceView(item: ConversationInput): AgentConversationsView {
     return { id: item.id, agent: item.agent, chats: item.chats, size: formatBytes(item.bytes), lastUsed: formatDate(item.lastModifiedMs), status, percent: item.run?.percent, message };
 }
 
-/** 같은 원격 폴더(shadow 이름)에서 온 묶음들을 한 화면 항목으로 만든다. 남은 묶음이 있고 진행 중인 것이 없을 때만 버튼을 둔다. */
-function conversationView(shadowKey: string, items: ConversationInput[], folders: RemoteFolder[], blocked: boolean): ConversationView {
+/**
+ * 같은 원격 폴더(shadow 이름)에서 온 묶음들을 한 화면 항목으로 만든다. 남은 묶음이 있고 진행 중인 것이 없을 때만 버튼을 둔다.
+ * windowBusy 면 이 창에서 옮기는 중이므로 창의 폴더를 바꾸는 버튼(openAndMove)은 두지 않는다.
+ */
+function conversationView(shadowKey: string, items: ConversationInput[], folders: RemoteFolder[], blocked: boolean, windowBusy: boolean): ConversationView {
     const sources = [...items].sort((a, b) => AGENT_ORDER.indexOf(a.agent) - AGENT_ORDER.indexOf(b.agent)).map(sourceView);
     const target: ConversationOrigin = { shadowKey, origin: items.find((item) => item.origin)?.origin };
     const here = folderHere(target, folders);
-    const other = here ? undefined : sameFolderOtherHost(target, folders);
+    const onThisHost = here ? undefined : folderOnThisHost(target.origin, folders);
+    const other = here || onThisHost ? undefined : sameFolderOtherHost(target, folders);
     const known = target.origin ?? here;
     const actions: ConversationAction[] = [];
     const open = sources.some((source) => OPEN_STATUSES.includes(source.status));
@@ -127,11 +136,13 @@ function conversationView(shadowKey: string, items: ConversationInput[], folders
     if (!blocked && open && !busy) {
         if (here) {
             actions.push('moveHere');
+        } else if (onThisHost) {
+            actions.push('moveOnThisHost');
         } else {
             if (other) {
                 actions.push('moveToThisHost');
             }
-            if (target.origin) {
+            if (target.origin && !windowBusy) {
                 actions.push('openAndMove');
             }
         }
@@ -158,14 +169,18 @@ export function groupByFolder(items: ConversationInput[]): Map<string, Conversat
 
 function conversationsStep(input: WizardInput, blocked: boolean): ConversationsStepView {
     const visible = input.conversations.filter((item) => !item.settled || item.run);
-    const items = [...groupByFolder(visible)].map(([shadowKey, group]) => conversationView(shadowKey, group, input.remoteFolders, blocked));
-    const statuses = items.flatMap((item) => item.sources.map((source) => source.status));
+    const statuses = input.conversations.map(inputStatus);
+    // 이 창이 다른 폴더를 열러 가는 중이면 창이 곧 바뀌므로 어떤 버튼도 두지 않는다.
+    const leaving = statuses.includes('opening');
+    const windowBusy = statuses.some((status) => BUSY_STATUSES.includes(status));
+    const items = [...groupByFolder(visible)].map(([shadowKey, group]) => conversationView(shadowKey, group, input.remoteFolders, blocked || leaving, windowBusy));
+    const shown = items.flatMap((item) => item.sources.map((source) => source.status));
     let state: StepState = 'done';
     if (blocked && items.length > 0) {
         state = 'waiting';
-    } else if (statuses.includes('failed')) {
+    } else if (shown.includes('failed')) {
         state = 'warning';
-    } else if (statuses.some((status) => status === 'pending' || status === 'opening' || status === 'moving')) {
+    } else if (shown.some((status) => status === 'pending' || status === 'opening' || status === 'moving')) {
         state = 'action';
     }
     return { state, blocked, items };
@@ -228,11 +243,11 @@ export function needsAttention(view: WizardView): boolean {
 }
 
 /**
- * 이 창에서만 할 수 있는 일이 있는지. 이 창의 원격 폴더로 옮길 대화나 이 원격 호스트의 옛 Airlock 정리가 그렇다.
+ * 이 창에서 바로 할 수 있는 일이 있는지. 창의 폴더를 바꾸지 않고 이 원격 호스트로 옮길 대화나 이 원격 호스트의 옛 Airlock 정리가 그렇다.
  * 이번 VS Code 실행에서 다른 창이 마법사를 이미 띄웠어도 이 창에서 한 번 더 띄우는 데 쓴다.
  */
 export function hasWorkOnlyHere(view: WizardView): boolean {
-    const movableHere = view.conversations.items.some((item) => item.actions.some((action) => action === 'moveHere' || action === 'moveToThisHost'));
+    const movableHere = view.conversations.items.some((item) => item.actions.some((action) => action !== 'openAndMove'));
     return movableHere || view.remoteLegacy?.state === 'action';
 }
 

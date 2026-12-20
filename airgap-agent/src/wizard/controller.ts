@@ -27,7 +27,7 @@ import * as adapter from './adapter';
 import type { WindowRemoteFolder } from './adapter';
 import type { ConversationInput, ConversationRun, WizardInput, WizardView } from './model';
 import { renderWizardPage } from './page';
-import { buildWizardView, folderHere, hasWorkOnlyHere, isNewRun, isOpenInput, matchPendingMove, needsAttention, parseWizardRequest, sameFolderOtherHost, shouldResetShownMarker, statusSummary } from './service';
+import { buildWizardView, folderHere, folderOnThisHost, hasWorkOnlyHere, isNewRun, isOpenInput, matchPendingMove, needsAttention, parseWizardRequest, sameFolderOtherHost, shouldResetShownMarker, statusSummary } from './service';
 
 /** 마법사를 여는 명령. package.json 에도 선언되어 있다. */
 export const OPEN_SETUP_COMMAND = 'airgapAgent.openSetup';
@@ -45,6 +45,8 @@ const ALIVE_MS = 3 * HEARTBEAT_INTERVAL_MS;
 const DISCARD_MS = 24 * 60 * 60 * 1000;
 /** 이전 요청이 유효한 시간. 원격 연결에 실패해 창이 열리지 않은 요청이 나중에 실행되지 않게 한다. */
 const PENDING_MOVE_MAX_AGE_MS = 10 * 60 * 1000;
+/** 이 창에서 다른 폴더를 연 뒤 창이 그대로 남아 있으면(열기를 취소함) 버튼을 되살리기까지 기다리는 시간. */
+const STAY_CHECK_MS = 15_000;
 /** 진행 상황을 화면에 보내는 최소 간격. */
 const PROGRESS_INTERVAL_MS = 200;
 const NONCE_BYTES = 16;
@@ -346,16 +348,60 @@ export class SetupWizard implements vscode.Disposable {
             if (folder) {
                 await this.runFolder(id, folder);
             }
+        } else if (action === 'moveOnThisHost' && origin) {
+            await this.moveOnThisHost(id, origin, folders);
         } else if (action === 'moveToThisHost' && origin) {
             await this.moveToThisHost(id, origin, folders);
         } else if (action === 'openAndMove' && origin) {
-            await adapter.writePendingMove(path.join(this.storageDir, PENDING_MOVE_FILE), { id, folder: origin, requestedAt: Date.now() });
-            for (const input of inputs) {
-                this.runs.set(input.id, { status: 'opening' });
+            await this.openHereAndMove(id, origin, inputs);
+        }
+    }
+
+    /** 같은 연결 이름의 호스트에 있는 원래 폴더로, 그 폴더를 열지 않고 이 창에서 옮긴다. 원격에 폴더가 없으면 옮기지 않는다. */
+    private async moveOnThisHost(folderId: string, origin: RemoteFolder, folders: WindowRemoteFolder[]): Promise<void> {
+        const host = folderOnThisHost(origin, folders);
+        if (!host) {
+            return;
+        }
+        const target: RemoteFolder = { authority: host.authority, path: origin.path };
+        const folder: WindowRemoteFolder = { ...target, uri: adapter.remoteFolderUri(target) };
+        if (!(await adapter.isDirectory(folder.uri))) {
+            const message = `${origin.path} was not found on ${hostLabel(host.authority)}. The chats stay on this computer.`;
+            for (const input of this.openInputs(folderId)) {
+                this.runs.set(input.id, { status: 'failed', message });
             }
             this.render();
-            await adapter.openRemoteFolder(adapter.remoteFolderUri(origin), true);
+            return;
         }
+        await this.runFolder(folderId, folder);
+    }
+
+    /**
+     * 이 창에서 원래 원격 폴더를 열고, 다시 열린 창이 이어서 옮긴다(pending-move.json).
+     * 창이 그대로 남으면(저장하지 않은 파일 등으로 사용자가 취소함) 잠시 뒤 버튼을 되살린다.
+     */
+    private async openHereAndMove(folderId: string, origin: RemoteFolder, inputs: ConversationInput[]): Promise<void> {
+        await adapter.writePendingMove(path.join(this.storageDir, PENDING_MOVE_FILE), { id: folderId, folder: origin, requestedAt: Date.now() });
+        const before = new Map(inputs.map((input) => [input.id, this.runs.get(input.id)]));
+        for (const input of inputs) {
+            this.runs.set(input.id, { status: 'opening' });
+        }
+        this.render();
+        await adapter.openRemoteFolder(adapter.remoteFolderUri(origin), false);
+        const timer = setTimeout(() => {
+            for (const [id, run] of before) {
+                if (this.runs.get(id)?.status !== 'opening') {
+                    continue;
+                }
+                if (run) {
+                    this.runs.set(id, run);
+                } else {
+                    this.runs.delete(id);
+                }
+            }
+            this.render();
+        }, STAY_CHECK_MS);
+        this.disposables.push({ dispose: () => clearTimeout(timer) });
     }
 
     /** 같은 경로를 다른 연결 이름으로 연 이 창으로 옮긴다. 다른 서버일 수 있으므로 확인을 받는다. */

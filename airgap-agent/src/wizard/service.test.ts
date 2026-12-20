@@ -84,11 +84,19 @@ describe('buildWizardView', () => {
         expect(view.conversations.items[0].sources).toEqual([{ id: '/l/a', agent: 'claude', chats: 3, size: '2.0 KB', lastUsed: '2026-11-01', status: 'pending', percent: undefined, message: undefined }]);
     });
 
-    it('offers to open the folder elsewhere, or to use another alias of the same path', () => {
+    it('offers to open the folder in this window from a local window or another host, or to use another alias of the same path', () => {
         const away = buildWizardView(input({ conversations: [conversation()] }));
         expect(away.conversations.items[0].actions).toEqual(['openAndMove']);
+        const otherHost = buildWizardView(input({ remoteFolders: [{ authority: 'ssh-remote+cm3588-ext', path: '/home/u/elsewhere' }], conversations: [conversation()] }));
+        expect(otherHost.conversations.items[0].actions).toEqual(['openAndMove']);
         const alias = buildWizardView(input({ remoteFolders: [{ authority: 'ssh-remote+cm3588-ext', path: ORIGIN.path }], conversations: [conversation()] }));
         expect(alias.conversations.items[0]).toMatchObject({ actions: ['moveToThisHost', 'openAndMove'], thisHost: 'cm3588-ext' });
+    });
+
+    it('moves from this window when the folder is on the same host but not open here', () => {
+        const view = buildWizardView(input({ remoteFolders: [{ authority: 'ssh-remote+CM3588-local', path: '/home/u/elsewhere' }], conversations: [conversation()] }));
+        expect(view.conversations.items[0]).toMatchObject({ host: 'cm3588-local', remotePath: ORIGIN.path, actions: ['moveOnThisHost'], thisHost: undefined });
+        expect(hasWorkOnlyHere(view)).toBe(true);
     });
 
     it('recognizes chats without session details by the folder hash', () => {
@@ -132,7 +140,7 @@ describe('Claude Code and Codex chats of one folder', () => {
     it('keeps folders apart', () => {
         const other = codexChats({ shadowKey: legacyShadowDirName(OTHER_ORIGIN.authority, OTHER_ORIGIN.path), origin: OTHER_ORIGIN });
         const view = buildWizardView(input({ remoteFolders: [ORIGIN], conversations: [conversation(), other] }));
-        expect(view.conversations.items.map((item) => [item.remotePath, item.actions])).toEqual([[ORIGIN.path, ['moveHere']], [OTHER_ORIGIN.path, ['openAndMove']]]);
+        expect(view.conversations.items.map((item) => [item.remotePath, item.actions])).toEqual([[ORIGIN.path, ['moveHere']], [OTHER_ORIGIN.path, ['moveOnThisHost']]]);
     });
 
     it('offers to move what is left, such as Codex chats that failed after Claude Code moved', () => {
@@ -148,6 +156,16 @@ describe('Claude Code and Codex chats of one folder', () => {
         expect(moving.conversations.state).toBe('action');
         const opening = buildWizardView(input({ conversations: [conversation({ run: { status: 'opening' } }), codexChats({ run: { status: 'opening' } })] }));
         expect(opening.conversations.items[0].actions).toEqual([]);
+    });
+
+    it('does not switch this window to another folder while a move runs here, and offers nothing once it is leaving', () => {
+        const elsewhere = { authority: 'ssh-remote+cm3588-ext', path: '/home/u/far' };
+        const far = codexChats({ id: 'far', shadowKey: legacyShadowDirName(elsewhere.authority, elsewhere.path), origin: elsewhere });
+        const near = codexChats({ id: 'near', shadowKey: legacyShadowDirName(OTHER_ORIGIN.authority, OTHER_ORIGIN.path), origin: OTHER_ORIGIN });
+        const moving = buildWizardView(input({ remoteFolders: [ORIGIN], conversations: [conversation({ run: { status: 'moving', percent: 5 } }), near, far] }));
+        expect(moving.conversations.items.map((item) => item.actions)).toEqual([[], ['moveOnThisHost'], []]);
+        const leaving = buildWizardView(input({ remoteFolders: [ORIGIN], conversations: [conversation(), near, { ...far, run: { status: 'opening' } }] }));
+        expect(leaving.conversations.items.map((item) => item.actions)).toEqual([[], [], []]);
     });
 
     it('takes the origin from any agent and recognizes unknown folders by hash', () => {
@@ -246,6 +264,7 @@ describe('parseWizardRequest', () => {
         expect(parseWizardRequest({ type: 'ready' })).toEqual({ type: 'ready' });
         expect(parseWizardRequest({ type: 'cleanRemote', path: '/etc' })).toEqual({ type: 'cleanRemote' });
         expect(parseWizardRequest({ type: 'move', id: '/l/a', action: 'openAndMove' })).toEqual({ type: 'move', id: '/l/a', action: 'openAndMove' });
+        expect(parseWizardRequest({ type: 'move', id: '/l/a', action: 'moveOnThisHost' })).toEqual({ type: 'move', id: '/l/a', action: 'moveOnThisHost' });
         expect(parseWizardRequest({ type: 'move', id: '/l/a', action: 'deleteAll' })).toBeUndefined();
         expect(parseWizardRequest({ type: 'move', action: 'moveHere' })).toBeUndefined();
         expect(parseWizardRequest({ type: 'eval' })).toBeUndefined();

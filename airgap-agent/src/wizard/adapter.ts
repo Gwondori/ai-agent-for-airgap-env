@@ -157,6 +157,15 @@ export async function writePendingMove(file: string, pending: PendingMove): Prom
     await writeJsonFile(file, pending);
 }
 
+/** 폴더가 있는지. 원격 폴더는 그 호스트에 연결된 창에서만 확인할 수 있다. */
+export async function isDirectory(uri: vscode.Uri): Promise<boolean> {
+    try {
+        return ((await vscode.workspace.fs.stat(uri)).type & vscode.FileType.Directory) !== 0;
+    } catch {
+        return false;
+    }
+}
+
 /** 원격 폴더를 연다. newWindow 가 false 면 이 창에서 연다. */
 export async function openRemoteFolder(uri: vscode.Uri, newWindow: boolean): Promise<void> {
     await vscode.commands.executeCommand(OPEN_FOLDER_COMMAND, uri, newWindow ? { forceNewWindow: true } : { forceReuseWindow: true });

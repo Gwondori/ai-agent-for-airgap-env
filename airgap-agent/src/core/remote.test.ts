@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { hostLabel, sameRemoteFolder } from './remote';
+import { hostLabel, sameRemoteFolder, sameRemoteHost } from './remote';
 
 function hex(text: string): string {
     return Buffer.from(text, 'utf8').toString('hex');
@@ -25,6 +25,13 @@ describe('hostLabel', () => {
     it('marks other remote kinds', () => {
         expect(hostLabel('wsl+Ubuntu')).toBe('Ubuntu (wsl)');
         expect(hostLabel('plain')).toBe('plain');
+    });
+});
+
+describe('sameRemoteHost', () => {
+    it('compares connection names without case and ignores the path', () => {
+        expect(sameRemoteHost({ authority: 'ssh-remote+Host', path: '/a' }, { authority: 'ssh-remote+host', path: '/b' })).toBe(true);
+        expect(sameRemoteHost({ authority: 'ssh-remote+host', path: '/a' }, { authority: 'ssh-remote+other', path: '/a' })).toBe(false);
     });
 });
 

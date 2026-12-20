@@ -6,26 +6,22 @@
  * 원격에 다른 내용의 같은 파일이 있으면 덮어쓰지 않고 PC 에 남긴다. 실패한 파일은 남겨 두고 다시 시도하면 이어서 옮긴다.
  */
 
-import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 
 import type { ModifiedTime } from 'airgap-agent-common/claude-code';
 import { logger } from 'airgap-agent-common/logger';
 import * as vscode from 'vscode';
 
-import { readTextFile, writeJsonFile } from '../../core/files';
+import * as shared from '../../core/migration/adapter';
+import type { FileOutcome, MigrationFile, MigrationProgress, MigrationResult } from '../../core/migration/model';
+import { contentDigest, isSafeToDelete, isSettled, isUnchanged, recordFinished, summarizeOutcomes } from '../../core/migration/service';
 import type { LegacySession } from '../../legacy/model';
 import * as adapter from './adapter';
-import type { FileOutcome, LocalConversations, MigrationFile, MigrationProgress, MigrationResult, MigrationTarget } from './model';
-import { collectCwdValues, contentDigest, cwdValuesToRewrite, FINISHED_LIST_VERSION, isSafeToDelete, isSettled, isUnchanged, legacyShadowKey, localProjectDirCandidates, parseFinishedMigrations, PROJECTS_DIR, recordFinished, remoteFilePath, remoteProjectDir, rewriteCwdValues, summarizeConversations, summarizeOutcomes } from './service';
+import type { LocalConversations, MigrationTarget } from './model';
+import { collectCwdValues, cwdValuesToRewrite, legacyShadowKey, localProjectDirCandidates, PROJECTS_DIR, remoteFilePath, remoteProjectDir, rewriteCwdValues, summarizeConversations } from './service';
 
 /** 끝난 이전 기록 파일. */
 const FINISHED_FILE = 'claude-migration.json';
-/** 이전 잠금 파일을 두는 폴더. */
-const LOCKS_DIR = 'locks';
-const LOCK_SUFFIX = '.lock';
-const LOCK_NAME_LENGTH = 16;
-const DIGEST_ALGORITHM = 'sha256';
 
 /** PC 에 남은 대화 기록 하나와 상태. */
 export interface FoundConversations {
@@ -42,7 +38,7 @@ export class ClaudeMigration {
         const sessions = await this.sessions();
         const sessionByKey = new Map(sessions.map((session) => [session.dirName, session]));
         const keyByName = new Map(sessions.flatMap((session) => localProjectDirCandidates([session.shadowPath]).map((name) => [name, session.dirName] as const)));
-        const finished = parseFinishedMigrations((await readTextFile(this.finishedFile())) ?? '');
+        const finished = await shared.readFinished(this.finishedFile());
         const found: FoundConversations[] = [];
         const seen = new Set<string>();
         for (const configDir of adapter.localConfigDirs()) {
@@ -59,7 +55,7 @@ export class ClaudeMigration {
                     continue;
                 }
                 const conversations = summarizeConversations(localDir, key, sessionByKey.get(key), files);
-                found.push({ conversations, settled: isSettled(conversations, finished.find((entry) => entry.localDir === localDir)) });
+                found.push({ conversations, settled: isSettled(conversations.files, finished.find((entry) => entry.id === localDir)) });
             }
         }
         return found;
@@ -71,8 +67,8 @@ export class ClaudeMigration {
      */
     async move(conversations: LocalConversations, folder: vscode.Uri, onProgress: (progress: MigrationProgress) => void): Promise<MigrationResult> {
         const log = logger();
-        const lock = this.lockFile(conversations.localDir);
-        if (!(await adapter.acquireLock(lock))) {
+        const lock = shared.lockFile(this.storageDir, conversations.localDir);
+        if (!(await shared.acquireLock(lock))) {
             throw new Error('These conversations are being moved in another window.');
         }
         try {
@@ -96,12 +92,12 @@ export class ClaudeMigration {
             const result = summarizeOutcomes(settled.map((item) => ({ relativePath: item.file.relativePath, outcome: item.outcome })));
             log.info(`moved ${result.moved} file(s); kept ${result.kept.length}; failed ${result.failed.length}`);
             if (result.failed.length === 0) {
-                const list = parseFinishedMigrations((await readTextFile(this.finishedFile())) ?? '');
-                await writeJsonFile(this.finishedFile(), { version: FINISHED_LIST_VERSION, finished: recordFinished(list, { localDir: conversations.localDir, finishedAt: Date.now(), kept: result.kept }) });
+                const list = await shared.readFinished(this.finishedFile());
+                await shared.writeFinished(this.finishedFile(), recordFinished(list, { id: conversations.localDir, finishedAt: Date.now(), kept: result.kept }));
             }
             return result;
         } finally {
-            await adapter.releaseLock(lock);
+            await shared.releaseLock(lock);
         }
     }
 
@@ -109,7 +105,7 @@ export class ClaudeMigration {
     private async moveFile(conversations: LocalConversations, file: MigrationFile, folder: vscode.Uri, target: MigrationTarget): Promise<{ outcome: FileOutcome; before?: MigrationFile }> {
         const log = logger();
         const local = adapter.localPath(conversations.localDir, file.relativePath);
-        const stat = await adapter.statFile(local);
+        const stat = await shared.statFile(local);
         if (!stat) {
             return { outcome: 'changed' };
         }
@@ -120,15 +116,15 @@ export class ClaudeMigration {
             const bytes = rewriteCwdValues(original, fromValues, target.remoteCwd).bytes;
             const digest = contentDigest(bytes);
             const uri = folder.with({ path: remoteFilePath(target.remoteDir, file.relativePath) });
-            const existing = await adapter.readRemoteFile(uri);
+            const existing = await shared.readRemoteFile(uri);
             if (existing) {
                 return { outcome: contentDigest(existing) === digest ? 'present' : 'conflict', before };
             }
-            if (!(await adapter.createRemoteFile(uri, bytes))) {
-                const raced = await adapter.readRemoteFile(uri);
+            if (!(await shared.createRemoteFile(uri, bytes))) {
+                const raced = await shared.readRemoteFile(uri);
                 return { outcome: raced && contentDigest(raced) === digest ? 'present' : 'conflict', before };
             }
-            const readBack = await adapter.readRemoteFile(uri);
+            const readBack = await shared.readRemoteFile(uri);
             if (!readBack || contentDigest(readBack) !== digest) {
                 log.warn(`verification failed for ${file.relativePath}`);
                 return { outcome: 'failed', before };
@@ -168,13 +164,13 @@ export class ClaudeMigration {
                 continue;
             }
             const local = adapter.localPath(localDir, item.file.relativePath);
-            const now = await adapter.statFile(local);
+            const now = await shared.statFile(local);
             if (!isUnchanged(item.before ?? item.file, now)) {
                 result.push({ file: item.file, outcome: 'changed' });
                 continue;
             }
             try {
-                await adapter.deleteLocalFile(local);
+                await shared.deleteLocalFile(local);
                 result.push(item);
             } catch (err) {
                 log.warn(`could not delete ${local}: ${err}`);
@@ -189,10 +185,5 @@ export class ClaudeMigration {
 
     private finishedFile(): string {
         return path.join(this.storageDir, FINISHED_FILE);
-    }
-
-    private lockFile(localDir: string): string {
-        const name = createHash(DIGEST_ALGORITHM).update(localDir).digest('hex').slice(0, LOCK_NAME_LENGTH);
-        return path.join(this.storageDir, LOCKS_DIR, `${name}${LOCK_SUFFIX}`);
     }
 }

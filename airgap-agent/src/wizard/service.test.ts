@@ -4,7 +4,7 @@ import type { LegacyStatus, RemoteLegacyStatus } from '../legacy/model';
 import { legacyShadowDirName } from '../legacy/service';
 
 import type { ConversationInput, WizardInput } from './model';
-import { buildWizardView, folderLabel, formatBytes, formatDate, hasWorkOnlyHere, isNewRun, matchPendingMove, needsAttention, parsePendingMove, parseWizardRequest, pendingChats, shouldResetShownMarker, statusSummary } from './service';
+import { buildWizardView, folderLabel, formatBytes, formatDate, groupByFolder, hasWorkOnlyHere, isNewRun, isOpenInput, matchPendingMove, needsAttention, parsePendingMove, parseWizardRequest, pendingChats, shouldResetShownMarker, statusSummary } from './service';
 
 const CLEAN: LegacyStatus = {
     installed: [],
@@ -23,9 +23,15 @@ const REMOTE_LEFTOVERS: RemoteLegacyStatus = {
     error: undefined,
 };
 const ORIGIN = { authority: 'ssh-remote+cm3588-local', path: '/home/u/works/clearfog-bsp' };
+const FOLDER = legacyShadowDirName(ORIGIN.authority, ORIGIN.path);
+const OTHER_ORIGIN = { authority: 'ssh-remote+cm3588-local', path: '/home/u/works/cm3588nas-bsp' };
 
 function conversation(overrides: Partial<ConversationInput> = {}): ConversationInput {
-    return { id: '/l/a', shadowKey: legacyShadowDirName(ORIGIN.authority, ORIGIN.path), origin: ORIGIN, chats: 3, bytes: 2048, lastModifiedMs: Date.UTC(2026, 10, 1), settled: false, run: undefined, ...overrides };
+    return { id: '/l/a', agent: 'claude', shadowKey: FOLDER, origin: ORIGIN, chats: 3, bytes: 2048, lastModifiedMs: Date.UTC(2026, 10, 1), settled: false, run: undefined, ...overrides };
+}
+
+function codexChats(overrides: Partial<ConversationInput> = {}): ConversationInput {
+    return conversation({ id: `codex:${FOLDER}:/Users/u/.codex`, agent: 'codex', chats: 2, bytes: 4096, lastModifiedMs: Date.UTC(2026, 10, 2), ...overrides });
 }
 
 function input(overrides: Partial<WizardInput> = {}): WizardInput {
@@ -74,7 +80,8 @@ describe('buildWizardView', () => {
     it('offers to move here when this window is the original remote folder', () => {
         const view = buildWizardView(input({ remoteFolders: [{ authority: 'ssh-remote+CM3588-local', path: ORIGIN.path }], conversations: [conversation()] }));
         expect(view.conversations.state).toBe('action');
-        expect(view.conversations.items[0]).toMatchObject({ host: 'cm3588-local', remotePath: ORIGIN.path, chats: 3, size: '2.0 KB', lastUsed: '2026-11-01', status: 'pending', actions: ['moveHere'] });
+        expect(view.conversations.items[0]).toMatchObject({ id: FOLDER, host: 'cm3588-local', remotePath: ORIGIN.path, actions: ['moveHere'] });
+        expect(view.conversations.items[0].sources).toEqual([{ id: '/l/a', agent: 'claude', chats: 3, size: '2.0 KB', lastUsed: '2026-11-01', status: 'pending', percent: undefined, message: undefined }]);
     });
 
     it('offers to open the folder elsewhere, or to use another alias of the same path', () => {
@@ -96,17 +103,66 @@ describe('buildWizardView', () => {
     it('hides settled folders unless they were handled in this window', () => {
         expect(buildWizardView(input({ conversations: [conversation({ settled: true })] })).conversations.items).toEqual([]);
         const view = buildWizardView(input({ conversations: [conversation({ settled: true, run: { status: 'kept' } })] }));
-        expect(view.conversations.items[0]).toMatchObject({ status: 'kept', actions: [] });
-        expect(view.conversations.items[0].message).toContain('stayed on this computer');
+        expect(view.conversations.items[0]).toMatchObject({ actions: [] });
+        expect(view.conversations.items[0].sources[0].status).toBe('kept');
+        expect(view.conversations.items[0].sources[0].message).toContain('stayed on this computer');
     });
 
     it('lets a failed move be retried and finishes when everything moved', () => {
         const failed = buildWizardView(input({ remoteFolders: [ORIGIN], conversations: [conversation({ run: { status: 'failed', message: 'boom' } })] }));
         expect(failed.conversations.state).toBe('warning');
-        expect(failed.conversations.items[0]).toMatchObject({ actions: ['moveHere'], message: 'boom' });
+        expect(failed.conversations.items[0].actions).toEqual(['moveHere']);
+        expect(failed.conversations.items[0].sources[0].message).toBe('boom');
         const moved = buildWizardView(input({ conversations: [conversation({ run: { status: 'moved', percent: 100 } })] }));
         expect(moved.conversations.state).toBe('done');
         expect(moved.complete).toBe(true);
+    });
+});
+
+describe('Claude Code and Codex chats of one folder', () => {
+    it('shows both agents in one item, Claude Code first, with one set of buttons', () => {
+        const view = buildWizardView(input({ remoteFolders: [ORIGIN], conversations: [codexChats(), conversation()] }));
+        expect(view.conversations.items).toHaveLength(1);
+        const item = view.conversations.items[0];
+        expect(item.actions).toEqual(['moveHere']);
+        expect(item.sources.map((source) => [source.agent, source.chats, source.status])).toEqual([['claude', 3, 'pending'], ['codex', 2, 'pending']]);
+        expect(pendingChats(view)).toBe(5);
+    });
+
+    it('keeps folders apart', () => {
+        const other = codexChats({ shadowKey: legacyShadowDirName(OTHER_ORIGIN.authority, OTHER_ORIGIN.path), origin: OTHER_ORIGIN });
+        const view = buildWizardView(input({ remoteFolders: [ORIGIN], conversations: [conversation(), other] }));
+        expect(view.conversations.items.map((item) => [item.remotePath, item.actions])).toEqual([[ORIGIN.path, ['moveHere']], [OTHER_ORIGIN.path, ['openAndMove']]]);
+    });
+
+    it('offers to move what is left, such as Codex chats that failed after Claude Code moved', () => {
+        const view = buildWizardView(input({ remoteFolders: [ORIGIN], conversations: [conversation({ run: { status: 'moved', percent: 100 } }), codexChats({ run: { status: 'failed', message: 'Codex is not installed on the remote host.' } })] }));
+        expect(view.conversations.state).toBe('warning');
+        expect(view.conversations.items[0].actions).toEqual(['moveHere']);
+        expect(pendingChats(view)).toBe(2);
+    });
+
+    it('hides the buttons while one of them is moving or opening elsewhere', () => {
+        const moving = buildWizardView(input({ remoteFolders: [ORIGIN], conversations: [conversation({ run: { status: 'moving', percent: 10 } }), codexChats()] }));
+        expect(moving.conversations.items[0].actions).toEqual([]);
+        expect(moving.conversations.state).toBe('action');
+        const opening = buildWizardView(input({ conversations: [conversation({ run: { status: 'opening' } }), codexChats({ run: { status: 'opening' } })] }));
+        expect(opening.conversations.items[0].actions).toEqual([]);
+    });
+
+    it('takes the origin from any agent and recognizes unknown folders by hash', () => {
+        const view = buildWizardView(input({ conversations: [conversation({ origin: undefined }), codexChats()] }));
+        expect(view.conversations.items[0]).toMatchObject({ host: 'cm3588-local', actions: ['openAndMove'], message: undefined });
+    });
+
+    it('groups inputs by folder and tells which are left to move', () => {
+        const groups = groupByFolder([conversation(), codexChats({ shadowKey: 'x' }), codexChats()]);
+        expect([...groups.keys()]).toEqual([FOLDER, 'x']);
+        expect(groups.get(FOLDER)?.map((item) => item.agent)).toEqual(['claude', 'codex']);
+        expect(isOpenInput(conversation())).toBe(true);
+        expect(isOpenInput(conversation({ run: { status: 'failed' } }))).toBe(true);
+        expect(isOpenInput(conversation({ run: { status: 'moved' } }))).toBe(false);
+        expect(isOpenInput(conversation({ settled: true }))).toBe(false);
     });
 });
 
@@ -171,7 +227,7 @@ describe('status bar and attention', () => {
     it('shows progress while moving', () => {
         const view = buildWizardView(input({ conversations: [conversation({ run: { status: 'moving', percent: 40 } })] }));
         expect(statusSummary(view)?.text).toBe('$(sync~spin) Moving chats');
-        expect(view.conversations.items[0].percent).toBe(40);
+        expect(view.conversations.items[0].sources[0].percent).toBe(40);
     });
 });
 

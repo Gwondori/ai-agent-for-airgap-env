@@ -2,7 +2,7 @@
  * 처음 실행 마법사 데이터 타입. vscode API 에 의존하지 않는다.
  *
  * 마법사는 새 확장이 실행됐을 때 정리할 일이 남아 있으면 뜬다. 단계는 ① 옛 Airlock 제거 ② 설정 정리(자동)
- * ③ 창 다시 열기 ④ 대화 기록을 원격으로 옮기기 ⑤ 원격 호스트의 옛 Airlock 정리(원격 창에서 남은 흔적이 있을 때만) 순이다.
+ * ③ 창 다시 열기 ④ 대화 기록(Claude Code·Codex)을 원격으로 옮기기 ⑤ 원격 호스트의 옛 Airlock 정리(원격 창에서 남은 흔적이 있을 때만) 순이다.
  * 웹뷰는 WizardView 를 받아 그리기만 하고, 동작은 WizardRequest 로 요청한다.
  */
 
@@ -38,8 +38,11 @@ export interface ReloadStepView {
     reopenFolder: string | undefined;
 }
 
+/** 대화 기록을 남긴 에이전트. */
+export type AgentKind = 'claude' | 'codex';
+
 /**
- * 대화 기록 묶음에 할 수 있는 동작.
+ * 원격 폴더 하나의 대화 기록에 할 수 있는 동작. 그 폴더의 Claude Code·Codex 대화를 함께 옮긴다.
  * - moveHere: 이 창이 그 원격 폴더다. 바로 옮긴다.
  * - moveToThisHost: 이 창이 같은 경로를 다른 연결 이름으로 열었다. 확인을 받고 이 창의 호스트로 옮긴다.
  * - openAndMove: 그 원격 폴더를 새 창으로 열고 그 창에서 옮긴다.
@@ -49,14 +52,11 @@ export type ConversationAction = 'moveHere' | 'moveToThisHost' | 'openAndMove';
 /** 대화 기록 묶음 상태. kept: 끝났지만 원격과 내용이 다른 파일을 PC 에 남겼다. */
 export type ConversationStatus = 'pending' | 'opening' | 'moving' | 'moved' | 'kept' | 'failed';
 
-/** ④ 대화 기록 묶음 하나. */
-export interface ConversationView {
-    /** 로컬 대화 기록 폴더 경로. 요청에서 묶음을 가리킨다. */
+/** ④ 원격 폴더 하나에 딸린 에이전트 하나의 대화 기록 묶음. */
+export interface AgentConversationsView {
+    /** 묶음 ID. Claude Code 는 로컬 대화 기록 폴더 경로, Codex 는 로컬 Codex 홈과 shadow 이름으로 만든 값이다. */
     id: string;
-    /** 원래 원격 호스트 이름. 모르면 undefined. */
-    host: string | undefined;
-    /** 원래 원격 프로젝트 경로. 모르면 undefined. */
-    remotePath: string | undefined;
+    agent: AgentKind;
     chats: number;
     /** 사람이 읽는 크기(예: `48.2 MB`). */
     size: string;
@@ -66,6 +66,20 @@ export interface ConversationView {
     /** 옮기는 중일 때 진행률(0~100). */
     percent: number | undefined;
     /** 결과나 오류 설명. */
+    message: string | undefined;
+}
+
+/** ④ 원격 폴더 하나에서 온 대화 기록. 버튼은 그 폴더의 남은 묶음을 에이전트와 상관없이 차례로 옮긴다. */
+export interface ConversationView {
+    /** 원격 폴더 ID(옛 shadow 이름). 요청에서 폴더를 가리킨다. */
+    id: string;
+    /** 원래 원격 호스트 이름. 모르면 undefined. */
+    host: string | undefined;
+    /** 원래 원격 프로젝트 경로. 모르면 undefined. */
+    remotePath: string | undefined;
+    /** 에이전트별 묶음. Claude Code 가 먼저다. */
+    sources: AgentConversationsView[];
+    /** 폴더 전체에 대한 설명(원래 위치를 모를 때). */
     message: string | undefined;
     actions: ConversationAction[];
     /** moveToThisHost 로 옮길 이 창의 호스트 이름. */
@@ -129,9 +143,10 @@ export interface ConversationRun {
     message?: string;
 }
 
-/** 마법사 화면을 만드는 데 쓰는 대화 기록 묶음. */
+/** 마법사 화면을 만드는 데 쓰는 대화 기록 묶음(에이전트 하나, 원격 폴더 하나). */
 export interface ConversationInput {
     id: string;
+    agent: AgentKind;
     /** 옛 shadow 이름(원격 호스트·경로 해시). */
     shadowKey: string;
     /** 원래 원격 폴더. 옛 세션 정보가 없으면 undefined. */
@@ -153,9 +168,9 @@ export interface WizardInput {
     conversations: ConversationInput[];
 }
 
-/** 다른 창에서 옮기려고 원격 폴더를 열 때 남기는 요청. 그 폴더를 연 창이 이어서 옮긴다. */
+/** 다른 창에서 옮기려고 원격 폴더를 열 때 남기는 요청. 그 폴더를 연 창이 그 폴더의 대화를 이어서 옮긴다. */
 export interface PendingMove {
-    /** 로컬 대화 기록 폴더 경로. */
+    /** 원격 폴더 ID(옛 shadow 이름). */
     id: string;
     folder: RemoteFolder;
     requestedAt: number;

@@ -1,8 +1,9 @@
 /**
  * 처음 실행 마법사 경계. 정리할 일이 남아 있으면 상태 표시줄에 알리고, VS Code 실행마다 한 번 마법사를 띄운다.
  *
- * 마법사는 옛 Airlock 상태(LegacyGuard)와 PC 에 남은 대화 기록(ClaudeMigration)을 보고 그린다.
+ * 마법사는 옛 Airlock 상태(LegacyGuard)와 PC 에 남은 대화 기록(ClaudeMigration, CodexMigration)을 보고 그린다.
  * 원격 창에서는 원격 확장이 준비된 뒤 원격 호스트에 남은 옛 Airlock 흔적도 확인한다.
+ * 대화 기록은 원격 폴더별로 보여 주고, 버튼 하나로 그 폴더의 Claude Code·Codex 대화를 차례로 옮긴다.
  * 대화 기록은 그 원격 폴더를 연 창에서만 옮길 수 있다(원격 파일은 그 원격에 연결된 창에서만 쓸 수 있다).
  * 다른 원격 폴더의 기록은 그 폴더를 새 창으로 열고, 이전 요청 파일을 남겨 그 창이 이어서 옮기게 한다.
  */
@@ -14,16 +15,19 @@ import { logger } from 'airgap-agent-common/logger';
 import * as vscode from 'vscode';
 
 import type { ClaudeMigration, FoundConversations } from '../claude-code/migration/controller';
-import type { MigrationResult } from '../claude-code/migration/model';
+import type { CodexMigration, FoundCodexConversations } from '../codex/migration/controller';
+import type { MigrationProgress, MigrationResult } from '../core/migration/model';
 import { hostLabel } from '../core/remote';
+import type { RemoteFolder } from '../core/remote';
 import type { LegacyGuard } from '../legacy/controller';
+import type { LegacySession } from '../legacy/model';
 import { legacyWorkspaceRemote } from '../legacy/service';
 import { waitForRemoteExtension } from '../setup/controller';
 import * as adapter from './adapter';
 import type { WindowRemoteFolder } from './adapter';
 import type { ConversationInput, ConversationRun, WizardInput, WizardView } from './model';
 import { renderWizardPage } from './page';
-import { buildWizardView, folderHere, hasWorkOnlyHere, isNewRun, matchPendingMove, needsAttention, parseWizardRequest, sameFolderOtherHost, shouldResetShownMarker, statusSummary } from './service';
+import { buildWizardView, folderHere, hasWorkOnlyHere, isNewRun, isOpenInput, matchPendingMove, needsAttention, parseWizardRequest, sameFolderOtherHost, shouldResetShownMarker, statusSummary } from './service';
 
 /** 마법사를 여는 명령. package.json 에도 선언되어 있다. */
 export const OPEN_SETUP_COMMAND = 'airgapAgent.openSetup';
@@ -49,24 +53,26 @@ const PERCENT = 100;
 const STATUS_PRIORITY = 100;
 const STATUS_WARNING_BACKGROUND = 'statusBarItem.warningBackground';
 const MOVE_ACTION = 'Move';
+const GONE_MESSAGE = 'These chats are no longer on this computer.';
 const CLEAN_UP_ACTION = 'Clean Up';
 
 export class SetupWizard implements vscode.Disposable {
     private readonly disposables: vscode.Disposable[] = [];
     private readonly statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, STATUS_PRIORITY);
-    /** 이 창에서 진행한 이전 상태(로컬 폴더 경로별). */
+    /** 이 창에서 진행한 이전 상태(묶음 ID 별). */
     private readonly runs = new Map<string, ConversationRun>();
     /** 옮기기 시작한 묶음. 옮긴 뒤 PC 에서 사라져도 결과를 보여 준다. */
     private readonly started = new Map<string, ConversationInput>();
     private readonly storageDir: string;
     private panel: vscode.WebviewPanel | undefined;
     private found: FoundConversations[] = [];
+    private codexFound: FoundCodexConversations[] = [];
     private autoOpenDecided = false;
     /** 이 창에서만 할 수 있는 일 때문에 이 창에서 마법사를 띄웠다. 창마다 한 번만 띄운다. */
     private openedForWorkHere = false;
     private lastProgressAt = 0;
 
-    constructor(private readonly context: vscode.ExtensionContext, private readonly legacy: LegacyGuard, private readonly migration: ClaudeMigration) {
+    constructor(private readonly context: vscode.ExtensionContext, private readonly legacy: LegacyGuard, private readonly migration: ClaudeMigration, private readonly codex: CodexMigration) {
         this.storageDir = context.globalStorageUri.fsPath;
         this.statusItem.command = OPEN_SETUP_COMMAND;
         this.disposables.push(this.statusItem);
@@ -182,12 +188,9 @@ export class SetupWizard implements vscode.Disposable {
             return false;
         }
         await adapter.deleteFile(file);
-        const item = this.found.find((entry) => entry.conversations.localDir === pending.id);
         logger().info(`continuing the move requested for ${pending.id}`);
         this.open();
-        if (item) {
-            void this.runMove(item, folder);
-        }
+        void this.runFolder(pending.id, folder);
         return true;
     }
 
@@ -230,7 +233,12 @@ export class SetupWizard implements vscode.Disposable {
         try {
             this.found = await this.migration.findLocal();
         } catch (err) {
-            logger().warn(`could not look for old conversations: ${err}`);
+            logger().warn(`could not look for old Claude Code conversations: ${err}`);
+        }
+        try {
+            this.codexFound = await this.codex.findLocal();
+        } catch (err) {
+            logger().warn(`could not look for old Codex conversations: ${err}`);
         }
         this.render();
     }
@@ -238,8 +246,12 @@ export class SetupWizard implements vscode.Disposable {
     private conversationInputs(): ConversationInput[] {
         const inputs = new Map<string, ConversationInput>();
         for (const { conversations, settled } of this.found) {
-            const origin = conversations.session ? { authority: conversations.session.remoteAuthority, path: conversations.session.remotePath } : undefined;
-            inputs.set(conversations.localDir, { id: conversations.localDir, shadowKey: conversations.shadowKey, origin, chats: conversations.conversationCount, bytes: conversations.totalBytes, lastModifiedMs: conversations.lastModifiedMs, settled, run: this.runs.get(conversations.localDir) });
+            const id = conversations.localDir;
+            inputs.set(id, { id, agent: 'claude', shadowKey: conversations.shadowKey, origin: originOf(conversations.session), chats: conversations.conversationCount, bytes: conversations.totalBytes, lastModifiedMs: conversations.lastModifiedMs, settled, run: this.runs.get(id) });
+        }
+        for (const { conversations, settled } of this.codexFound) {
+            const id = conversations.id;
+            inputs.set(id, { id, agent: 'codex', shadowKey: conversations.shadowKey, origin: originOf(conversations.session), chats: conversations.threads.length, bytes: conversations.totalBytes, lastModifiedMs: conversations.lastModifiedMs, settled, run: this.runs.get(id) });
         }
         for (const [id, input] of this.started) {
             if (!inputs.has(id)) {
@@ -314,57 +326,68 @@ export class SetupWizard implements vscode.Disposable {
         await adapter.reloadWindow();
     }
 
+    /** 원격 폴더(옛 shadow 이름)에서 온 묶음 중 아직 옮기지 않았거나 실패한 것. */
+    private openInputs(folderId: string): ConversationInput[] {
+        return this.conversationInputs().filter((input) => input.shadowKey === folderId && isOpenInput(input));
+    }
+
     private async handleMove(id: string, action: string): Promise<void> {
         const view = this.view().conversations.items.find((item) => item.id === id);
-        const item = this.found.find((entry) => entry.conversations.localDir === id);
-        const input = this.conversationInputs().find((entry) => entry.id === id);
-        if (!view || !item || !input || !view.actions.some((allowed) => allowed === action)) {
+        const inputs = this.openInputs(id);
+        if (!view || inputs.length === 0 || !view.actions.some((allowed) => allowed === action)) {
             // 화면이 그린 뒤 상태가 바뀌었다. 최신 상태로 다시 그린다.
             this.render();
             return;
         }
+        const origin = inputs.find((input) => input.origin)?.origin;
         const folders = adapter.remoteFolders();
         if (action === 'moveHere') {
-            const folder = folderHere(input, folders);
+            const folder = folderHere({ shadowKey: id, origin }, folders);
             if (folder) {
-                await this.runMove(item, folder);
+                await this.runFolder(id, folder);
             }
-        } else if (action === 'moveToThisHost') {
-            await this.moveToThisHost(item, input, folders);
-        } else if (action === 'openAndMove' && input.origin) {
-            await adapter.writePendingMove(path.join(this.storageDir, PENDING_MOVE_FILE), { id, folder: input.origin, requestedAt: Date.now() });
-            this.runs.set(id, { status: 'opening' });
+        } else if (action === 'moveToThisHost' && origin) {
+            await this.moveToThisHost(id, origin, folders);
+        } else if (action === 'openAndMove' && origin) {
+            await adapter.writePendingMove(path.join(this.storageDir, PENDING_MOVE_FILE), { id, folder: origin, requestedAt: Date.now() });
+            for (const input of inputs) {
+                this.runs.set(input.id, { status: 'opening' });
+            }
             this.render();
-            await adapter.openRemoteFolder(adapter.remoteFolderUri(input.origin), true);
+            await adapter.openRemoteFolder(adapter.remoteFolderUri(origin), true);
         }
     }
 
     /** 같은 경로를 다른 연결 이름으로 연 이 창으로 옮긴다. 다른 서버일 수 있으므로 확인을 받는다. */
-    private async moveToThisHost(item: FoundConversations, input: ConversationInput, folders: WindowRemoteFolder[]): Promise<void> {
-        const folder = sameFolderOtherHost(input, folders);
-        if (!folder || !input.origin) {
+    private async moveToThisHost(folderId: string, origin: RemoteFolder, folders: WindowRemoteFolder[]): Promise<void> {
+        const folder = sameFolderOtherHost({ shadowKey: folderId, origin }, folders);
+        if (!folder) {
             return;
         }
-        const from = hostLabel(input.origin.authority);
+        const from = hostLabel(origin.authority);
         const to = hostLabel(folder.authority);
-        const confirmed = await adapter.confirm(`Move these chats to ${to}?`, `They came from ${from}:${input.origin.path}. Continue only if ${from} and ${to} are names for the same server; otherwise the conversations end up on a different machine.`, MOVE_ACTION);
+        const confirmed = await adapter.confirm(`Move these chats to ${to}?`, `They came from ${from}:${origin.path}. Continue only if ${from} and ${to} are names for the same server; otherwise the conversations end up on a different machine.`, MOVE_ACTION);
         if (confirmed) {
-            await this.runMove(item, folder);
+            await this.runFolder(folderId, folder);
         } else {
             this.render();
         }
     }
 
+    /** 원격 폴더 하나에서 온 남은 묶음(Claude Code, Codex)을 이 창의 원격 폴더로 차례로 옮긴다. */
+    private async runFolder(folderId: string, folder: WindowRemoteFolder): Promise<void> {
+        for (const input of this.openInputs(folderId)) {
+            await this.runMove(input, folder);
+        }
+    }
+
     /** 대화 기록 묶음 하나를 이 창의 원격 폴더로 옮긴다. */
-    private async runMove(item: FoundConversations, folder: WindowRemoteFolder): Promise<void> {
-        const id = item.conversations.localDir;
+    private async runMove(input: ConversationInput, folder: WindowRemoteFolder): Promise<void> {
+        const id = input.id;
         if (this.runs.get(id)?.status === 'moving') {
             return;
         }
-        const input = this.conversationInputs().find((entry) => entry.id === id);
-        if (input) {
-            this.started.set(id, input);
-        }
+        this.started.set(id, input);
         this.runs.set(id, { status: 'moving', percent: 0 });
         this.render();
         const readiness = await waitForRemoteExtension(this.context);
@@ -373,16 +396,17 @@ export class SetupWizard implements vscode.Disposable {
             this.render();
             return;
         }
+        const onProgress = (progress: MigrationProgress): void => {
+            this.runs.set(id, { status: 'moving', percent: Math.floor((progress.doneBytes * PERCENT) / Math.max(1, progress.totalBytes)) });
+            const now = Date.now();
+            if (now - this.lastProgressAt >= PROGRESS_INTERVAL_MS) {
+                this.lastProgressAt = now;
+                this.render();
+            }
+        };
         try {
-            const result = await this.migration.move(item.conversations, folder.uri, (progress) => {
-                this.runs.set(id, { status: 'moving', percent: Math.floor((progress.doneBytes * PERCENT) / Math.max(1, progress.totalBytes)) });
-                const now = Date.now();
-                if (now - this.lastProgressAt >= PROGRESS_INTERVAL_MS) {
-                    this.lastProgressAt = now;
-                    this.render();
-                }
-            });
-            this.runs.set(id, runOf(result, item.conversations.conversationCount, hostLabel(folder.authority)));
+            const result = await this.moveSource(input, folder, onProgress);
+            this.runs.set(id, runOf(result, input.chats, hostLabel(folder.authority)));
         } catch (err) {
             logger().error(`moving ${id} failed: ${err}`);
             this.runs.set(id, { status: 'failed', message: err instanceof Error ? err.message : String(err) });
@@ -390,9 +414,30 @@ export class SetupWizard implements vscode.Disposable {
         await this.rescan();
     }
 
+    /** 묶음의 에이전트에 맞는 이전을 실행한다. */
+    private async moveSource(input: ConversationInput, folder: WindowRemoteFolder, onProgress: (progress: MigrationProgress) => void): Promise<MigrationResult> {
+        if (input.agent === 'codex') {
+            const item = this.codexFound.find((entry) => entry.conversations.id === input.id);
+            if (!item) {
+                throw new Error(GONE_MESSAGE);
+            }
+            return this.codex.move(item.conversations, folder.uri, onProgress);
+        }
+        const item = this.found.find((entry) => entry.conversations.localDir === input.id);
+        if (!item) {
+            throw new Error(GONE_MESSAGE);
+        }
+        return this.migration.move(item.conversations, folder.uri, onProgress);
+    }
+
     private shownMarkerFile(): string {
         return path.join(this.storageDir, SHOWN_MARKER_FILE);
     }
+}
+
+/** 옛 세션 정보의 원래 원격 폴더. 모르면 undefined. */
+function originOf(session: LegacySession | undefined): RemoteFolder | undefined {
+    return session ? { authority: session.remoteAuthority, path: session.remotePath } : undefined;
 }
 
 /** 이전 결과를 화면 상태로 바꾼다. */

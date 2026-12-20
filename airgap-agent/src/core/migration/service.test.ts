@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+
+import type { MigrationFile } from './model';
+import { contentDigest, isSettled, isUnchanged, lockName, parseFinishedMigrations, recordFinished, summarizeOutcomes } from './service';
+
+function bytesOf(text: string): Uint8Array {
+    return new TextEncoder().encode(text);
+}
+
+describe('verification and results', () => {
+    it('compares uploaded and read-back content by digest', () => {
+        expect(contentDigest(bytesOf('abc'))).toBe(contentDigest(Buffer.from('abc')));
+        expect(contentDigest(bytesOf('abc'))).not.toBe(contentDigest(bytesOf('abd')));
+    });
+
+    it('refuses to delete files that changed after reading', () => {
+        const before: MigrationFile = { relativePath: 's1.jsonl', size: 10, mtimeMs: 100 };
+        expect(isUnchanged(before, { size: 10, mtimeMs: 100 })).toBe(true);
+        expect(isUnchanged(before, { size: 11, mtimeMs: 100 })).toBe(false);
+        expect(isUnchanged(before, { size: 10, mtimeMs: 101 })).toBe(false);
+        expect(isUnchanged(before, undefined)).toBe(false);
+    });
+
+    it('summarizes file outcomes', () => {
+        const result = summarizeOutcomes([
+            { relativePath: 'a.jsonl', outcome: 'moved' },
+            { relativePath: 'b.jsonl', outcome: 'present' },
+            { relativePath: 'memory/MEMORY.md', outcome: 'conflict' },
+            { relativePath: 'c.jsonl', outcome: 'changed' },
+            { relativePath: 'd.jsonl', outcome: 'failed' },
+        ]);
+        expect(result).toEqual({ moved: 2, kept: ['memory/MEMORY.md', 'c.jsonl'], failed: ['d.jsonl'] });
+    });
+
+    it('treats a group holding only deliberately kept files as settled', () => {
+        const files = [{ relativePath: 'memory/MEMORY.md' }];
+        const finished = { id: '/l', finishedAt: 1, kept: ['memory/MEMORY.md'] };
+        expect(isSettled(files, finished)).toBe(true);
+        expect(isSettled(files, undefined)).toBe(false);
+        expect(isSettled([], finished)).toBe(false);
+        expect(isSettled([...files, { relativePath: 'new.jsonl' }], finished)).toBe(false);
+    });
+
+    it('names locks by a short hash of the group', () => {
+        expect(lockName('/a')).toMatch(/^[0-9a-f]{16}$/);
+        expect(lockName('/a')).not.toBe(lockName('/b'));
+    });
+});
+
+describe('finished list', () => {
+    it('reads and updates the finished list', () => {
+        const text = JSON.stringify({ version: 1, finished: [{ id: '/a', finishedAt: 1, kept: [] }, { id: 2 }, null] });
+        const list = parseFinishedMigrations(text);
+        expect(list).toEqual([{ id: '/a', finishedAt: 1, kept: [] }]);
+        expect(recordFinished(list, { id: '/a', finishedAt: 2, kept: ['x'] })).toEqual([{ id: '/a', finishedAt: 2, kept: ['x'] }]);
+        expect(parseFinishedMigrations('not json')).toEqual([]);
+    });
+
+    it('reads entries written before the field was renamed', () => {
+        const text = JSON.stringify({ version: 1, finished: [{ localDir: '/old', finishedAt: 3, kept: ['k'] }] });
+        expect(parseFinishedMigrations(text)).toEqual([{ id: '/old', finishedAt: 3, kept: ['k'] }]);
+    });
+});

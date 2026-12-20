@@ -36,6 +36,8 @@ button:disabled { opacity: 0.5; cursor: default; }
 .item { border-top: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); padding: 10px 0; }
 .item:first-of-type { border-top: none; }
 .item-title { font-weight: 600; }
+.source { margin: 8px 0 0; padding-left: 10px; border-left: 2px solid var(--vscode-widget-border, var(--vscode-panel-border)); }
+.source-title { font-weight: 600; }
 .progress { height: 4px; background: var(--vscode-editorWidget-background); border-radius: 2px; margin: 8px 0; overflow: hidden; }
 .progress > div { height: 100%; background: var(--vscode-progressBar-background); }
 .done-text { color: var(--vscode-testing-iconPassed, var(--vscode-foreground)); }
@@ -140,24 +142,34 @@ const SCRIPT = `
     }
 
     var ACTION_LABELS = { moveHere: 'Move Now', openAndMove: 'Open Folder and Move' };
+    var AGENT_LABELS = { claude: 'Claude Code', codex: 'Codex' };
+
+    function renderSource(parent, source) {
+        var node = add(parent, 'div', 'source');
+        add(node, 'div', 'source-title', AGENT_LABELS[source.agent] || source.agent);
+        var meta = source.chats + (source.chats === 1 ? ' chat' : ' chats') + ' \\u00b7 ' + source.size + (source.lastUsed ? ' \\u00b7 last used ' + source.lastUsed : '');
+        add(node, 'div', 'muted', meta);
+        if (source.status === 'moving') {
+            var bar = add(node, 'div', 'progress');
+            add(bar, 'div').style.width = (source.percent || 0) + '%';
+            add(node, 'p', 'muted', 'Moving\\u2026 ' + (source.percent || 0) + '%');
+        } else if (source.status === 'opening') {
+            add(node, 'p', 'muted', 'Opening the remote folder in a new window. The move continues there.');
+        } else if (source.status === 'moved') {
+            add(node, 'p', 'done-text', '\\u2713 Moved to the remote host.');
+        }
+        if (source.message) {
+            add(node, 'p', source.status === 'failed' || source.status === 'kept' ? 'warning-text' : 'muted', source.message);
+        }
+    }
 
     function renderItem(parent, item) {
         var node = add(parent, 'div', 'item');
         var title = item.host ? item.host + ': ' + item.remotePath : 'Unknown remote folder';
         add(node, 'div', 'item-title path', title);
-        var meta = item.chats + (item.chats === 1 ? ' chat' : ' chats') + ' \\u00b7 ' + item.size + (item.lastUsed ? ' \\u00b7 last used ' + item.lastUsed : '');
-        add(node, 'div', 'muted', meta);
-        if (item.status === 'moving') {
-            var bar = add(node, 'div', 'progress');
-            add(bar, 'div').style.width = (item.percent || 0) + '%';
-            add(node, 'p', 'muted', 'Moving\\u2026 ' + (item.percent || 0) + '%');
-        } else if (item.status === 'opening') {
-            add(node, 'p', 'muted', 'Opening the remote folder in a new window. The move continues there.');
-        } else if (item.status === 'moved') {
-            add(node, 'p', 'done-text', '\\u2713 Moved to the remote host.');
-        }
+        item.sources.forEach(function (source) { renderSource(node, source); });
         if (item.message) {
-            add(node, 'p', item.status === 'failed' || item.status === 'kept' ? 'warning-text' : 'muted', item.message);
+            add(node, 'p', 'muted', item.message);
         }
         if (item.actions.length > 0) {
             var row = actions(node);
@@ -170,7 +182,8 @@ const SCRIPT = `
 
     function renderConversations(view) {
         var body = step(4, 'Move conversations to the remote host', view.state);
-        add(body, 'p', '', 'The old Airlock kept Claude Code conversations on this computer. Moving them lets Claude Code on the remote host continue them. Each file is read back from the remote host and checked before the copy on this computer is deleted.');
+        add(body, 'p', '', 'The old Airlock kept Claude Code and Codex conversations on this computer. Moving them lets Claude Code and Codex on the remote host continue them. The buttons move both for that folder. Each file is read back from the remote host and checked before the copy on this computer is deleted.');
+        add(body, 'p', 'muted', 'Codex chats also need the Codex extension on the remote host, which lists them after the move.');
         if (view.blocked) {
             add(body, 'p', 'muted', 'Finish the steps above first.');
         }

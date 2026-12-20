@@ -2,10 +2,10 @@ import { posix, win32 } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import type { MigrationFile } from '../../core/migration/model';
 import type { LegacySession } from '../../legacy/model';
 
-import type { MigrationFile } from './model';
-import { collectCwdValues, contentDigest, cwdValuesToRewrite, isSettled, isUnchanged, legacyShadowKey, localClaudeConfigDirs, localProjectDirCandidates, parseFinishedMigrations, projectDirName, recordFinished, remoteFilePath, remoteProjectDir, rewriteCwd, rewriteCwdValues, summarizeConversations, summarizeOutcomes } from './service';
+import { collectCwdValues, cwdValuesToRewrite, legacyShadowKey, localClaudeConfigDirs, localProjectDirCandidates, projectDirName, remoteFilePath, remoteProjectDir, rewriteCwd, rewriteCwdValues, summarizeConversations } from './service';
 
 const SHADOW = '/Users/u/Library/Application Support/Code/User/globalStorage/local.airlock/shadows/dce23cdc646c2e1e';
 const SHADOW_DIR_NAME = '-Users-u-Library-Application-Support-Code-User-globalStorage-local-airlock-shadows-dce23cdc646c2e1e';
@@ -156,48 +156,5 @@ describe('rewriteCwd', () => {
         const result = rewriteCwdValues(bytesOf(lines), ['c:\\s\\abc', 'C:\\s\\abc'], REMOTE);
         expect(result.replaced).toBe(2);
         expect(collectCwdValues(result.bytes)).toEqual([REMOTE]);
-    });
-});
-
-describe('verification and results', () => {
-    it('compares uploaded and read-back content by digest', () => {
-        expect(contentDigest(bytesOf('abc'))).toBe(contentDigest(Buffer.from('abc')));
-        expect(contentDigest(bytesOf('abc'))).not.toBe(contentDigest(bytesOf('abd')));
-    });
-
-    it('refuses to delete files that changed after reading', () => {
-        const before: MigrationFile = { relativePath: 's1.jsonl', size: 10, mtimeMs: 100 };
-        expect(isUnchanged(before, { size: 10, mtimeMs: 100 })).toBe(true);
-        expect(isUnchanged(before, { size: 11, mtimeMs: 100 })).toBe(false);
-        expect(isUnchanged(before, { size: 10, mtimeMs: 101 })).toBe(false);
-        expect(isUnchanged(before, undefined)).toBe(false);
-    });
-
-    it('summarizes file outcomes', () => {
-        const result = summarizeOutcomes([
-            { relativePath: 'a.jsonl', outcome: 'moved' },
-            { relativePath: 'b.jsonl', outcome: 'present' },
-            { relativePath: 'memory/MEMORY.md', outcome: 'conflict' },
-            { relativePath: 'c.jsonl', outcome: 'changed' },
-            { relativePath: 'd.jsonl', outcome: 'failed' },
-        ]);
-        expect(result).toEqual({ moved: 2, kept: ['memory/MEMORY.md', 'c.jsonl'], failed: ['d.jsonl'] });
-    });
-
-    it('treats a folder holding only deliberately kept files as settled', () => {
-        const conversations = summarizeConversations('/l', 'k', undefined, [{ relativePath: 'memory/MEMORY.md', size: 1, mtimeMs: 1 }]);
-        const finished = { localDir: '/l', finishedAt: 1, kept: ['memory/MEMORY.md'] };
-        expect(isSettled(conversations, finished)).toBe(true);
-        expect(isSettled(conversations, undefined)).toBe(false);
-        const grown = summarizeConversations('/l', 'k', undefined, [...conversations.files, { relativePath: 'new.jsonl', size: 1, mtimeMs: 2 }]);
-        expect(isSettled(grown, finished)).toBe(false);
-    });
-
-    it('reads and updates the finished list', () => {
-        const text = JSON.stringify({ version: 1, finished: [{ localDir: '/a', finishedAt: 1, kept: [] }, { localDir: 2 }, null] });
-        const list = parseFinishedMigrations(text);
-        expect(list).toEqual([{ localDir: '/a', finishedAt: 1, kept: [] }]);
-        expect(recordFinished(list, { localDir: '/a', finishedAt: 2, kept: ['x'] })).toEqual([{ localDir: '/a', finishedAt: 2, kept: ['x'] }]);
-        expect(parseFinishedMigrations('not json')).toEqual([]);
     });
 });

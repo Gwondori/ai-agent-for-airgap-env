@@ -10,7 +10,7 @@ import { hostLabel, sameRemoteFolder } from '../core/remote';
 import type { RemoteFolder } from '../core/remote';
 import { legacyShadowDirName } from '../legacy/service';
 
-import type { ConversationAction, ConversationInput, ConversationStatus, ConversationView, ConversationsStepView, LegacyStepView, PendingMove, ReloadStepView, RemoteLegacyStepView, SettingsStepView, StatusSummary, StepState, WizardInput, WizardRequest, WizardView } from './model';
+import type { AgentConversationsView, AgentKind, ConversationAction, ConversationInput, ConversationStatus, ConversationView, ConversationsStepView, LegacyStepView, PendingMove, ReloadStepView, RemoteLegacyStepView, SettingsStepView, StatusSummary, StepState, WizardInput, WizardRequest, WizardView } from './model';
 
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 const BYTE_STEP = 1024;
@@ -18,6 +18,10 @@ const DATE_LENGTH = 'YYYY-MM-DD'.length;
 const ACTIONS: readonly ConversationAction[] = ['moveHere', 'moveToThisHost', 'openAndMove'];
 /** 할 일로 보는 대화 기록 상태. */
 const OPEN_STATUSES: readonly ConversationStatus[] = ['pending', 'failed'];
+/** 진행 중인 대화 기록 상태. 그동안 그 폴더의 버튼은 감춘다. */
+const BUSY_STATUSES: readonly ConversationStatus[] = ['opening', 'moving'];
+/** 한 폴더 안에서 보여 주는 에이전트 순서. */
+const AGENT_ORDER: readonly AgentKind[] = ['claude', 'codex'];
 const KEPT_MESSAGE = 'Some files stayed on this computer because the remote host already has different files with the same names.';
 const UNKNOWN_ORIGIN_MESSAGE = 'The remote folder these chats came from is unknown. Open that folder in a window and they are recognized there.';
 
@@ -77,8 +81,11 @@ function reloadStep(input: WizardInput): ReloadStepView {
     return { state: needed ? 'action' : 'done', reopenFolder: undefined };
 }
 
-/** 대화 기록 묶음이 이 창의 원격 폴더와 같은 곳에서 왔으면 그 폴더. 원래 위치를 모르면 shadow 이름(해시)으로 찾는다. */
-export function folderHere<T extends RemoteFolder>(item: ConversationInput, folders: T[]): T | undefined {
+/** 대화 기록을 옮길 원격 폴더. 원래 위치를 모르면 origin 이 없다. */
+type ConversationOrigin = Pick<ConversationInput, 'shadowKey' | 'origin'>;
+
+/** 대화 기록이 이 창의 원격 폴더와 같은 곳에서 왔으면 그 폴더. 원래 위치를 모르면 shadow 이름(해시)으로 찾는다. */
+export function folderHere<T extends RemoteFolder>(item: ConversationOrigin, folders: T[]): T | undefined {
     const origin = item.origin;
     if (origin) {
         return folders.find((folder) => sameRemoteFolder(folder, origin));
@@ -87,61 +94,86 @@ export function folderHere<T extends RemoteFolder>(item: ConversationInput, fold
 }
 
 /** 같은 경로를 다른 연결 이름으로 연 이 창의 폴더. 같은 서버를 여러 별칭으로 쓰는 경우다. */
-export function sameFolderOtherHost<T extends RemoteFolder>(item: ConversationInput, folders: T[]): T | undefined {
+export function sameFolderOtherHost<T extends RemoteFolder>(item: ConversationOrigin, folders: T[]): T | undefined {
     const origin = item.origin;
     return origin ? folders.find((folder) => folder.path === origin.path && !sameRemoteFolder(folder, origin)) : undefined;
 }
 
-function conversationView(item: ConversationInput, folders: RemoteFolder[], blocked: boolean): ConversationView {
-    const status: ConversationStatus = item.run?.status ?? (item.settled ? 'kept' : 'pending');
-    const here = folderHere(item, folders);
-    const other = here ? undefined : sameFolderOtherHost(item, folders);
-    const known = item.origin ?? here;
+function inputStatus(item: ConversationInput): ConversationStatus {
+    return item.run?.status ?? (item.settled ? 'kept' : 'pending');
+}
+
+/** 아직 옮기지 않았거나 실패한 묶음인지. 폴더의 버튼이 옮기는 대상이다. */
+export function isOpenInput(item: ConversationInput): boolean {
+    return OPEN_STATUSES.includes(inputStatus(item));
+}
+
+function sourceView(item: ConversationInput): AgentConversationsView {
+    const status = inputStatus(item);
+    const message = item.run?.message ?? (status === 'kept' ? KEPT_MESSAGE : undefined);
+    return { id: item.id, agent: item.agent, chats: item.chats, size: formatBytes(item.bytes), lastUsed: formatDate(item.lastModifiedMs), status, percent: item.run?.percent, message };
+}
+
+/** 같은 원격 폴더(shadow 이름)에서 온 묶음들을 한 화면 항목으로 만든다. 남은 묶음이 있고 진행 중인 것이 없을 때만 버튼을 둔다. */
+function conversationView(shadowKey: string, items: ConversationInput[], folders: RemoteFolder[], blocked: boolean): ConversationView {
+    const sources = [...items].sort((a, b) => AGENT_ORDER.indexOf(a.agent) - AGENT_ORDER.indexOf(b.agent)).map(sourceView);
+    const target: ConversationOrigin = { shadowKey, origin: items.find((item) => item.origin)?.origin };
+    const here = folderHere(target, folders);
+    const other = here ? undefined : sameFolderOtherHost(target, folders);
+    const known = target.origin ?? here;
     const actions: ConversationAction[] = [];
-    if (!blocked && OPEN_STATUSES.includes(status)) {
+    const open = sources.some((source) => OPEN_STATUSES.includes(source.status));
+    const busy = sources.some((source) => BUSY_STATUSES.includes(source.status));
+    if (!blocked && open && !busy) {
         if (here) {
             actions.push('moveHere');
         } else {
             if (other) {
                 actions.push('moveToThisHost');
             }
-            if (item.origin) {
+            if (target.origin) {
                 actions.push('openAndMove');
             }
         }
     }
-    let message = item.run?.message;
-    if (!message && status === 'kept') {
-        message = KEPT_MESSAGE;
-    } else if (!message && !known) {
-        message = UNKNOWN_ORIGIN_MESSAGE;
-    }
     return {
-        id: item.id,
+        id: shadowKey,
         host: known ? hostLabel(known.authority) : undefined,
         remotePath: known?.path,
-        chats: item.chats,
-        size: formatBytes(item.bytes),
-        lastUsed: formatDate(item.lastModifiedMs),
-        status,
-        percent: item.run?.percent,
-        message,
+        sources,
+        message: known ? undefined : UNKNOWN_ORIGIN_MESSAGE,
         actions,
         thisHost: other ? hostLabel(other.authority) : undefined,
     };
 }
 
+/** 묶음을 원격 폴더(shadow 이름)별로 모은다. 처음 나온 순서를 지킨다. */
+export function groupByFolder(items: ConversationInput[]): Map<string, ConversationInput[]> {
+    const groups = new Map<string, ConversationInput[]>();
+    for (const item of items) {
+        groups.set(item.shadowKey, [...(groups.get(item.shadowKey) ?? []), item]);
+    }
+    return groups;
+}
+
 function conversationsStep(input: WizardInput, blocked: boolean): ConversationsStepView {
-    const items = input.conversations.filter((item) => !item.settled || item.run).map((item) => conversationView(item, input.remoteFolders, blocked));
+    const visible = input.conversations.filter((item) => !item.settled || item.run);
+    const items = [...groupByFolder(visible)].map(([shadowKey, group]) => conversationView(shadowKey, group, input.remoteFolders, blocked));
+    const statuses = items.flatMap((item) => item.sources.map((source) => source.status));
     let state: StepState = 'done';
     if (blocked && items.length > 0) {
         state = 'waiting';
-    } else if (items.some((item) => item.status === 'failed')) {
+    } else if (statuses.includes('failed')) {
         state = 'warning';
-    } else if (items.some((item) => item.status === 'pending' || item.status === 'opening' || item.status === 'moving')) {
+    } else if (statuses.some((status) => status === 'pending' || status === 'opening' || status === 'moving')) {
         state = 'action';
     }
     return { state, blocked, items };
+}
+
+/** 화면의 모든 에이전트별 묶음. */
+function allSources(view: WizardView): AgentConversationsView[] {
+    return view.conversations.items.flatMap((item) => item.sources);
 }
 
 function remoteLegacyStep(input: WizardInput): RemoteLegacyStepView | undefined {
@@ -187,12 +219,12 @@ export function buildWizardView(input: WizardInput): WizardView {
 
 /** 남은 대화 수(옮기지 않았거나 실패한 묶음). */
 export function pendingChats(view: WizardView): number {
-    return view.conversations.items.filter((item) => OPEN_STATUSES.includes(item.status)).reduce((sum, item) => sum + item.chats, 0);
+    return allSources(view).filter((source) => OPEN_STATUSES.includes(source.status)).reduce((sum, source) => sum + source.chats, 0);
 }
 
 /** 사용자에게 알려야 할 일이 있는지. 마법사를 자동으로 띄울 때 쓴다. */
 export function needsAttention(view: WizardView): boolean {
-    return view.legacy.state === 'action' || view.conversations.items.some((item) => OPEN_STATUSES.includes(item.status)) || view.remoteLegacy?.state === 'action';
+    return view.legacy.state === 'action' || allSources(view).some((source) => OPEN_STATUSES.includes(source.status)) || view.remoteLegacy?.state === 'action';
 }
 
 /**
@@ -212,7 +244,7 @@ export function statusSummary(view: WizardView): StatusSummary | undefined {
     if (view.reload.state === 'action') {
         return { text: '$(sync) Reload to finish setup', tooltip: 'Reload the window to finish the AI Agent for Airgap Env setup. Click to open the setup.', warning: false };
     }
-    if (view.conversations.items.some((item) => item.status === 'moving')) {
+    if (allSources(view).some((source) => source.status === 'moving')) {
         return { text: '$(sync~spin) Moving chats', tooltip: 'Moving conversations to the remote host. Click to open the setup.', warning: false };
     }
     const chats = pendingChats(view);

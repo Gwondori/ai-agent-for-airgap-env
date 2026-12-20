@@ -5,12 +5,13 @@
  * 원격 CLI 가 같은 대화를 찾으려면 원격 작업 폴더의 이름표 폴더로 옮기고, 기록 안의 cwd 값을 원격 경로로 바꿔야 한다.
  */
 
-import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 
+import type { MigrationFile } from '../../core/migration/model';
+import { closingQuote, toBuffer } from '../../core/migration/service';
 import type { LegacySession } from '../../legacy/model';
 
-import type { FileOutcome, FinishedMigration, LocalConversations, MigrationFile, MigrationResult } from './model';
+import type { LocalConversations } from './model';
 
 /** CLI 설정 디렉터리 안의 대화 기록 폴더 이름. */
 export const PROJECTS_DIR = 'projects';
@@ -20,10 +21,6 @@ export const DEFAULT_CONFIG_DIR_NAME = '.claude';
 export const PROJECT_DIR_NAME_MAX_LENGTH = 200;
 /** 대화 하나의 기록 파일 확장자. 대화 기록 폴더 바로 아래의 `<세션 id>.jsonl` 이 대화 하나다. */
 export const TRANSCRIPT_EXTENSION = '.jsonl';
-/** 원격에 올리는 동안 쓰는 임시 파일 이름 끝. 다 올린 뒤 이름을 바꿔, 중간에 멈춰도 불완전한 기록이 대화로 보이지 않게 한다. */
-export const UPLOAD_SUFFIX = '.airgap-upload';
-/** 끝난 이전 기록 파일 형식 버전. */
-export const FINISHED_LIST_VERSION = 1;
 
 /** 옛 shadow 대화 기록 폴더 이름의 끝. shadow 경로가 `.../shadows/<16자리 16진수>` 이므로 이름표가 이렇게 끝난다. */
 const LEGACY_SHADOW_SUFFIX = /-shadows-([0-9a-f]{16})$/;
@@ -32,14 +29,10 @@ const DRIVE_PATH = /^([a-zA-Z]):/;
 /** 경로 해시(Java 문자열 해시)의 곱수와 표기 진법. CLI 의 긴 경로 이름표와 같아야 한다. */
 const PATH_HASH_MULTIPLIER = 31;
 const PATH_HASH_RADIX = 36;
-const DIGEST_ALGORITHM = 'sha256';
 const UTF8 = 'utf8';
 const RELATIVE_SEPARATOR = '/';
 /** 기록 안의 cwd 값 시작. CLI 는 JSON.stringify 로 기록하므로 콜론 뒤에 공백이 없다. */
 const CWD_PREFIX = Buffer.from('"cwd":"', UTF8);
-const QUOTE = 0x22;
-const BACKSLASH = 0x5c;
-const NEWLINE = 0x0a;
 
 /** 경로 연산 중 이 모듈이 쓰는 부분. 로컬 OS 에 따라 path.win32 나 path.posix 를 넘긴다. */
 export interface PathApi {
@@ -165,62 +158,6 @@ export function remoteFilePath(remoteDir: string, relativePath: string): string 
     return posix.join(remoteDir, ...relativePath.split(RELATIVE_SEPARATOR));
 }
 
-/** 내용의 해시. 원격에서 다시 읽은 내용을 올린 내용과 비교하는 데 쓴다. 큰 기록을 두 벌 들고 있지 않아도 된다. */
-export function contentDigest(bytes: Uint8Array): string {
-    return createHash(DIGEST_ALGORITHM).update(bytes).digest('hex');
-}
-
-/** 읽은 뒤 파일이 바뀌지 않았는지 확인한다. 바뀌었거나 없어졌으면 지우지 않는다. */
-export function isUnchanged(before: MigrationFile, after: Pick<MigrationFile, 'size' | 'mtimeMs'> | undefined): boolean {
-    return after !== undefined && after.size === before.size && after.mtimeMs === before.mtimeMs;
-}
-
-/** PC 에서 지워도 되는 결과인지. 원격에 같은 내용이 있다고 확인한 파일만 지운다. */
-export function isSafeToDelete(outcome: FileOutcome): boolean {
-    return outcome === 'moved' || outcome === 'present';
-}
-
-/** 파일별 결과를 요약한다. */
-export function summarizeOutcomes(outcomes: { relativePath: string; outcome: FileOutcome }[]): MigrationResult {
-    return {
-        moved: outcomes.filter((item) => isSafeToDelete(item.outcome)).length,
-        kept: outcomes.filter((item) => item.outcome === 'conflict' || item.outcome === 'changed').map((item) => item.relativePath),
-        failed: outcomes.filter((item) => item.outcome === 'failed').map((item) => item.relativePath),
-    };
-}
-
-/** 이미 끝난 이전에서 일부러 PC 에 남긴 파일만 있는 폴더인지. 그런 폴더는 다시 할 일로 보이지 않는다. */
-export function isSettled(conversations: LocalConversations, finished: FinishedMigration | undefined): boolean {
-    if (!finished || conversations.files.length === 0) {
-        return false;
-    }
-    const kept = new Set(finished.kept);
-    return conversations.files.every((file) => kept.has(file.relativePath));
-}
-
-/** 끝난 이전 기록 파일을 읽는다. 형식이 다른 항목은 뺀다. */
-export function parseFinishedMigrations(text: string): FinishedMigration[] {
-    let value: unknown;
-    try {
-        value = JSON.parse(text);
-    } catch {
-        return [];
-    }
-    const finished = (value as { finished?: unknown } | null)?.finished;
-    if (!Array.isArray(finished)) {
-        return [];
-    }
-    return finished.filter((entry): entry is FinishedMigration => {
-        const item = entry as FinishedMigration | null;
-        return typeof item?.localDir === 'string' && Number.isFinite(item.finishedAt) && Array.isArray(item.kept) && item.kept.every((path) => typeof path === 'string');
-    });
-}
-
-/** 끝난 이전 기록에 하나를 더한다. 같은 폴더의 기록은 바꾼다. */
-export function recordFinished(list: FinishedMigration[], entry: FinishedMigration): FinishedMigration[] {
-    return [...list.filter((item) => item.localDir !== entry.localDir), entry];
-}
-
 function isConversationTranscript(file: MigrationFile): boolean {
     return !file.relativePath.includes(RELATIVE_SEPARATOR) && file.relativePath.endsWith(TRANSCRIPT_EXTENSION);
 }
@@ -234,30 +171,8 @@ function driveCaseVariants(value: string): string[] {
     return [value, `${drive.toUpperCase()}${rest}`, `${drive.toLowerCase()}${rest}`];
 }
 
-/** 문자열 시작 따옴표 다음부터 닫는 따옴표 위치를 찾는다. 역슬래시 다음 글자는 건너뛴다. 줄이 끝나면 -1. */
-function closingQuote(source: Buffer, from: number): number {
-    for (let index = from; index < source.length; index += 1) {
-        const byte = source[index];
-        if (byte === BACKSLASH) {
-            index += 1;
-            continue;
-        }
-        if (byte === QUOTE) {
-            return index;
-        }
-        if (byte === NEWLINE) {
-            return -1;
-        }
-    }
-    return -1;
-}
-
 function cwdToken(cwd: string): Buffer {
     return Buffer.from(`"cwd":${JSON.stringify(cwd)}`, UTF8);
-}
-
-function toBuffer(bytes: Uint8Array): Buffer {
-    return Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
 /** Java 문자열 해시를 32비트 정수로 계산해 절댓값을 36진수로 나타낸다. */

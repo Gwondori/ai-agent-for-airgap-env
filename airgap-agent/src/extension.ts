@@ -2,7 +2,7 @@
  * AI Agent for Airgap Env 진입점. 명령 등록과 순서만 정한다.
  *
  * 1) 옛 Airlock 확인: 옛 확장이 켜져 있으면 이 확장의 기능을 멈춘다. 남은 설정은 정리한다.
- * 2) 처음 실행 마법사: 옛 확장 제거, 창 다시 열기, PC 에 남은 대화 기록 옮기기를 안내한다. 옛 확장이 있어도 실행한다.
+ * 2) 처음 실행 마법사: 옛 확장 제거, 창 다시 열기, PC 에 남은 대화 기록(Claude Code·Codex) 옮기기를 안내한다. 옛 확장이 있어도 실행한다.
  * 3) 원격 창: 원격 확장을 설치·업데이트한다.
  */
 
@@ -10,6 +10,7 @@ import { initLogger, logger } from 'airgap-agent-common/logger';
 import * as vscode from 'vscode';
 
 import { ClaudeMigration } from './claude-code/migration/controller';
+import { CodexMigration } from './codex/migration/controller';
 import { LegacyGuard } from './legacy/controller';
 import { ensureRemoteExtension } from './setup/controller';
 import { OPEN_SETUP_COMMAND, SetupWizard } from './wizard/controller';
@@ -18,8 +19,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     initLogger(context);
     logger().info(`activated version=${context.extension.packageJSON.version} remote=${vscode.env.remoteName ?? '<local>'}`);
     const legacy = new LegacyGuard(context);
-    const migration = new ClaudeMigration(context.globalStorageUri.fsPath, () => legacy.savedSessions());
-    const wizard = new SetupWizard(context, legacy, migration);
+    const sessions = () => legacy.savedSessions();
+    const migration = new ClaudeMigration(context.globalStorageUri.fsPath, sessions);
+    const codexMigration = new CodexMigration(context.globalStorageUri.fsPath, sessions);
+    const wizard = new SetupWizard(context, legacy, migration, codexMigration);
     context.subscriptions.push(legacy, wizard, vscode.commands.registerCommand(OPEN_SETUP_COMMAND, () => wizard.open()));
     const ready = await legacy.start();
     // 마법사는 로컬 대화 기록을 훑으므로 활성화를 늦추지 않도록 기다리지 않는다.

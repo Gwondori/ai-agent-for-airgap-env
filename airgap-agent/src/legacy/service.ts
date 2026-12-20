@@ -12,6 +12,8 @@
 import { createHash } from 'node:crypto';
 import { posix, win32 } from 'node:path';
 
+import type { LegacyRemoteCleanup, LegacyRemoteData } from 'airgap-agent-common/legacy';
+
 import { REMOTE_SCHEME } from '../core/remote';
 import type { RemoteFolder } from '../core/remote';
 
@@ -262,4 +264,26 @@ export function legacyWorkspaceRemote(folders: readonly WorkspaceFolderInfo[]): 
     const hasShadow = folders.some((folder) => folder.scheme === LOCAL_SCHEME && LEGACY_SHADOW_DIR.test(folder.fsPath));
     const remote = folders.find((folder) => folder.scheme === REMOTE_SCHEME);
     return hasShadow && remote ? { authority: remote.authority, path: remote.path } : undefined;
+}
+
+function isCount(value: unknown): value is number {
+    return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** 원격 확장의 옛 Airlock 원격 데이터 응답을 검증한다. 형식이 다르면 undefined. */
+export function parseLegacyRemoteData(raw: unknown): LegacyRemoteData | undefined {
+    const value = raw as Partial<LegacyRemoteData> | null;
+    if (typeof value !== 'object' || value === null || typeof value.path !== 'string' || typeof value.exists !== 'boolean' || !isCount(value.bytes) || !isCount(value.inUse) || !isCount(value.orphaned)) {
+        return undefined;
+    }
+    return { path: value.path, exists: value.exists, bytes: value.bytes, inUse: value.inUse, orphaned: value.orphaned };
+}
+
+/** 원격 확장의 옛 Airlock 원격 데이터 정리 응답을 검증한다. 형식이 다르면 undefined. */
+export function parseLegacyRemoteCleanup(raw: unknown): LegacyRemoteCleanup | undefined {
+    const value = raw as Partial<LegacyRemoteCleanup> | null;
+    if (typeof value !== 'object' || value === null || typeof value.removed !== 'boolean' || !isCount(value.stopped)) {
+        return undefined;
+    }
+    return typeof value.reason === 'string' ? { removed: value.removed, stopped: value.stopped, reason: value.reason } : { removed: value.removed, stopped: value.stopped };
 }

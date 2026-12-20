@@ -1,3 +1,4 @@
+import { REMOTE_PROTOCOL_VERSION } from 'airgap-agent-common/remote';
 import { describe, expect, it } from 'vitest';
 
 import { compareVersions, needsRemoteInstall, parseBundledRemote, parseInventory } from './service';
@@ -10,10 +11,15 @@ describe('versions', () => {
     });
 
     it('installs when missing or older', () => {
+        const current = REMOTE_PROTOCOL_VERSION;
         expect(needsRemoteInstall(undefined, '0.0.3')).toBe(true);
-        expect(needsRemoteInstall('0.0.2', '0.0.3')).toBe(true);
-        expect(needsRemoteInstall('0.0.3', '0.0.3')).toBe(false);
-        expect(needsRemoteInstall('0.0.4', '0.0.3')).toBe(false);
+        expect(needsRemoteInstall({ version: '0.0.2', protocolVersion: current }, '0.0.3')).toBe(true);
+        expect(needsRemoteInstall({ version: '0.0.3', protocolVersion: current }, '0.0.3')).toBe(false);
+        expect(needsRemoteInstall({ version: '0.0.4', protocolVersion: current }, '0.0.3')).toBe(false);
+    });
+
+    it('installs when the running remote extension speaks an older contract, even at the same version', () => {
+        expect(needsRemoteInstall({ version: '0.0.3', protocolVersion: REMOTE_PROTOCOL_VERSION - 1 }, '0.0.3')).toBe(true);
     });
 });
 

@@ -1,15 +1,18 @@
 /**
- * 옛 Airlock 감지·정리의 OS/vscode 어댑터. 설치된 확장, 공식 확장 사용자 설정, 옛 저장소 파일을 읽고 쓴다.
+ * 옛 Airlock 감지·정리의 OS/vscode 어댑터. 설치된 확장, 공식 확장 사용자 설정, 옛 저장소 파일을 읽고 쓰고,
+ * 원격 호스트에 남은 옛 흔적은 원격 확장 명령으로 묻고 정리한다.
  */
 
 import { readdir, readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 
+import { CLEAN_LEGACY_REMOTE_DATA_COMMAND, LEGACY_REMOTE_DATA_COMMAND } from 'airgap-agent-common/legacy';
+import type { LegacyRemoteCleanup, LegacyRemoteData } from 'airgap-agent-common/legacy';
 import * as vscode from 'vscode';
 
 import { readTextFile, writeJsonFile } from '../core/files';
 import type { AgentSettings, EnvironmentVariable, LegacyExtension, LegacySession } from './model';
-import { findLegacyExtensions, legacySessionDirNames, legacySessionFileName, parseEnvironmentVariables, parseLegacyCodexCliPath, parseLegacySession, parseLegacySessionList } from './service';
+import { findLegacyExtensions, legacySessionDirNames, legacySessionFileName, parseEnvironmentVariables, parseLegacyCodexCliPath, parseLegacyRemoteCleanup, parseLegacyRemoteData, parseLegacySession, parseLegacySessionList } from './service';
 
 const CLAUDE_SECTION = 'claudeCode';
 const CLAUDE_WRAPPER_KEY = 'claudeProcessWrapper';
@@ -105,4 +108,14 @@ export async function readSavedSessions(file: string): Promise<LegacySession[]> 
 /** 옛 세션 목록을 이 확장 저장소에 기록한다. 쓰다 만 내용을 남기지 않도록 임시 파일에 쓴 뒤 이름을 바꾼다. */
 export async function writeSavedSessions(file: string, sessions: LegacySession[]): Promise<void> {
     await writeJsonFile(file, { version: SESSION_LIST_VERSION, sessions });
+}
+
+/** 이 창의 원격 호스트에 남은 옛 Codex 디렉터리와 옛 exec-server 상태를 원격 확장에 묻는다. 응답 형식이 다르면 undefined. */
+export async function legacyRemoteData(): Promise<LegacyRemoteData | undefined> {
+    return parseLegacyRemoteData(await vscode.commands.executeCommand<unknown>(LEGACY_REMOTE_DATA_COMMAND));
+}
+
+/** 이 창의 원격 호스트에 남은 옛 Codex 디렉터리를 원격 확장이 정리하게 한다. 응답 형식이 다르면 undefined. */
+export async function cleanLegacyRemoteData(): Promise<LegacyRemoteCleanup | undefined> {
+    return parseLegacyRemoteCleanup(await vscode.commands.executeCommand<unknown>(CLEAN_LEGACY_REMOTE_DATA_COMMAND));
 }

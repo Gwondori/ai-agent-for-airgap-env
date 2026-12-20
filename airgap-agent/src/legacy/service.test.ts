@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { AgentSettings } from './model';
-import { findLegacyExtensions, legacyWorkspaceRemote, isLegacyWrapper, legacyCodexConfigPath, legacySessionDirNames, legacyShadowDirName, legacyShadowPath, legacyStorageRoots, legacyWrapperDirs, localDataDir, mergeLegacySessions, needsSettingsCleanup, parseEnvironmentVariables, parseLegacyCodexCliPath, parseLegacySession, parseLegacySessionList, planSettingsCleanup } from './service';
+import { findLegacyExtensions, isLegacyWrapper, legacyCodexConfigPath, legacySessionDirNames, legacyShadowDirName, legacyShadowPath, legacyStorageRoots, legacyWorkspaceRemote, legacyWrapperDirs, localDataDir, mergeLegacySessions, needsSettingsCleanup, parseEnvironmentVariables, parseLegacyCodexCliPath, parseLegacyRemoteCleanup, parseLegacyRemoteData, parseLegacySession, parseLegacySessionList, planSettingsCleanup } from './service';
 
 const SHADOW = '/Users/u/Library/Application Support/Code/User/globalStorage/local.airlock/shadows/dce23cdc646c2e1e';
 const REMOTE = '/home/user/works/clearfog-bsp';
@@ -157,5 +157,23 @@ describe('legacyWorkspaceRemote', () => {
         expect(legacyWorkspaceRemote([remote])).toBeUndefined();
         expect(legacyWorkspaceRemote([{ scheme: 'file', authority: '', path: '/x/shadows/abc', fsPath: '/x/shadows/abc' }, remote])).toBeUndefined();
         expect(legacyWorkspaceRemote([{ scheme: 'file', authority: '', path: SHADOW, fsPath: SHADOW }])).toBeUndefined();
+    });
+});
+
+describe('remote extension answers about the old Airlock data', () => {
+    it('accepts well-formed data and rejects anything else', () => {
+        const data = { path: '/home/user/.airlock/codex', exists: true, bytes: 1395864371, inUse: 0, orphaned: 1 };
+        expect(parseLegacyRemoteData(data)).toEqual(data);
+        expect(parseLegacyRemoteData({ ...data, bytes: -1 })).toBeUndefined();
+        expect(parseLegacyRemoteData({ ...data, inUse: 1.5 })).toBeUndefined();
+        expect(parseLegacyRemoteData({ ...data, exists: 'yes' })).toBeUndefined();
+        expect(parseLegacyRemoteData(undefined)).toBeUndefined();
+    });
+
+    it('keeps the reason only when there is one', () => {
+        expect(parseLegacyRemoteCleanup({ removed: true, stopped: 1 })).toEqual({ removed: true, stopped: 1 });
+        expect(parseLegacyRemoteCleanup({ removed: false, stopped: 0, reason: 'in use' })).toEqual({ removed: false, stopped: 0, reason: 'in use' });
+        expect(parseLegacyRemoteCleanup({ removed: false })).toBeUndefined();
+        expect(parseLegacyRemoteCleanup(null)).toBeUndefined();
     });
 });

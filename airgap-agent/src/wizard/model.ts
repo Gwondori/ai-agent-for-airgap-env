@@ -2,7 +2,8 @@
  * 처음 실행 마법사 데이터 타입. vscode API 에 의존하지 않는다.
  *
  * 마법사는 새 확장이 실행됐을 때 정리할 일이 남아 있으면 뜬다. 단계는 ① 옛 Airlock 제거 ② 설정 정리(자동)
- * ③ 창 다시 열기 ④ 대화 기록을 원격으로 옮기기 순이다. 웹뷰는 WizardView 를 받아 그리기만 하고, 동작은 WizardRequest 로 요청한다.
+ * ③ 창 다시 열기 ④ 대화 기록을 원격으로 옮기기 ⑤ 원격 호스트의 옛 Airlock 정리(원격 창에서 남은 흔적이 있을 때만) 순이다.
+ * 웹뷰는 WizardView 를 받아 그리기만 하고, 동작은 WizardRequest 로 요청한다.
  */
 
 import type { RemoteFolder } from '../core/remote';
@@ -79,12 +80,34 @@ export interface ConversationsStepView {
     items: ConversationView[];
 }
 
+/** ⑤ 원격 호스트의 옛 Airlock 정리. 원격 창에서 남은 흔적이 있거나 이 창에서 정리했을 때만 보인다. */
+export interface RemoteLegacyStepView {
+    state: StepState;
+    host: string;
+    /** 남은 옛 원격 확장(`<ID> <버전>`). */
+    extensions: string[];
+    /** 남은 옛 Codex 디렉터리 경로. 없으면 undefined. */
+    dataPath: string | undefined;
+    /** 옛 Codex 디렉터리의 사람이 읽는 크기. */
+    dataSize: string | undefined;
+    /** 정리할 때 멈출, 주인 없이 남은 옛 Codex 서버 수. */
+    orphaned: number;
+    /** 다른 창이나 PC 가 옛 Airlock 을 쓰는 중이다. */
+    inUse: boolean;
+    /** 정리하는 중이다. */
+    busy: boolean;
+    /** 오류 설명. */
+    message: string | undefined;
+}
+
 /** 웹뷰가 그리는 전체 화면. */
 export interface WizardView {
     legacy: LegacyStepView;
     settings: SettingsStepView;
     reload: ReloadStepView;
     conversations: ConversationsStepView;
+    /** 원격 창이 아니거나 원격 호스트에 남은 것이 없으면 undefined. */
+    remoteLegacy: RemoteLegacyStepView | undefined;
     /** 할 일이 남지 않았다. */
     complete: boolean;
 }
@@ -95,6 +118,7 @@ export type WizardRequest =
     | { type: 'removeLegacy' }
     | { type: 'reload' }
     | { type: 'move'; id: string; action: ConversationAction }
+    | { type: 'cleanRemote' }
     | { type: 'showLog' }
     | { type: 'close' };
 

@@ -2,6 +2,7 @@
  * 처음 실행 마법사 경계. 정리할 일이 남아 있으면 상태 표시줄에 알리고, VS Code 실행마다 한 번 마법사를 띄운다.
  *
  * 마법사는 옛 Airlock 상태(LegacyGuard)와 PC 에 남은 대화 기록(ClaudeMigration)을 보고 그린다.
+ * 원격 창에서는 원격 확장이 준비된 뒤 원격 호스트에 남은 옛 Airlock 흔적도 확인한다.
  * 대화 기록은 그 원격 폴더를 연 창에서만 옮길 수 있다(원격 파일은 그 원격에 연결된 창에서만 쓸 수 있다).
  * 다른 원격 폴더의 기록은 그 폴더를 새 창으로 열고, 이전 요청 파일을 남겨 그 창이 이어서 옮기게 한다.
  */
@@ -22,7 +23,7 @@ import * as adapter from './adapter';
 import type { WindowRemoteFolder } from './adapter';
 import type { ConversationInput, ConversationRun, WizardInput, WizardView } from './model';
 import { renderWizardPage } from './page';
-import { buildWizardView, folderHere, isNewRun, matchPendingMove, needsAttention, parseWizardRequest, sameFolderOtherHost, shouldResetShownMarker, statusSummary } from './service';
+import { buildWizardView, folderHere, hasWorkOnlyHere, isNewRun, matchPendingMove, needsAttention, parseWizardRequest, sameFolderOtherHost, shouldResetShownMarker, statusSummary } from './service';
 
 /** 마법사를 여는 명령. package.json 에도 선언되어 있다. */
 export const OPEN_SETUP_COMMAND = 'airgapAgent.openSetup';
@@ -48,6 +49,7 @@ const PERCENT = 100;
 const STATUS_PRIORITY = 100;
 const STATUS_WARNING_BACKGROUND = 'statusBarItem.warningBackground';
 const MOVE_ACTION = 'Move';
+const CLEAN_UP_ACTION = 'Clean Up';
 
 export class SetupWizard implements vscode.Disposable {
     private readonly disposables: vscode.Disposable[] = [];
@@ -60,6 +62,8 @@ export class SetupWizard implements vscode.Disposable {
     private panel: vscode.WebviewPanel | undefined;
     private found: FoundConversations[] = [];
     private autoOpenDecided = false;
+    /** 이 창에서만 할 수 있는 일 때문에 이 창에서 마법사를 띄웠다. 창마다 한 번만 띄운다. */
+    private openedForWorkHere = false;
     private lastProgressAt = 0;
 
     constructor(private readonly context: vscode.ExtensionContext, private readonly legacy: LegacyGuard, private readonly migration: ClaudeMigration) {
@@ -76,6 +80,7 @@ export class SetupWizard implements vscode.Disposable {
             vscode.window.onDidChangeWindowState((state) => (state.focused ? void this.onFocus() : undefined)),
             vscode.workspace.onDidChangeWorkspaceFolders(() => void this.rescan()),
         );
+        void this.inspectRemoteLegacy();
         await this.rescan();
         if (await this.takePendingMove()) {
             return;
@@ -134,15 +139,29 @@ export class SetupWizard implements vscode.Disposable {
         }
     }
 
-    /** 이번 실행에서 아직 아무 창도 띄우지 않았고 할 일이 있으면 띄운다. 포커스를 가진 창이 띄운다. */
+    /**
+     * 이번 실행에서 아직 아무 창도 띄우지 않았고 할 일이 있으면 띄운다. 포커스를 가진 창이 띄운다.
+     * 이 창에서만 할 수 있는 일이 있으면 다른 창이 띄웠어도 이 창에서 한 번 띄운다.
+     * 할 일은 나중에 생길 수 있으므로(원격 확인이 끝난 뒤 등) 할 일이 있을 때만 이 창의 판단을 끝낸다.
+     */
     private async maybeAutoOpen(): Promise<void> {
-        if (this.autoOpenDecided || !vscode.window.state.focused) {
+        if (!vscode.window.state.focused) {
+            return;
+        }
+        const view = this.view();
+        if (!this.openedForWorkHere && hasWorkOnlyHere(view)) {
+            this.openedForWorkHere = true;
+            this.autoOpenDecided = true;
+            // 이번 실행의 표시가 아직 없으면 이 창이 가져가 다른 창이 또 띄우지 않게 한다.
+            await adapter.claimShownMarker(this.shownMarkerFile(), adapter.windowId()).catch(() => false);
+            logger().info('opening the setup page (work that only this window can do)');
+            this.open();
+            return;
+        }
+        if (this.autoOpenDecided || !needsAttention(view)) {
             return;
         }
         this.autoOpenDecided = true;
-        if (!needsAttention(this.view())) {
-            return;
-        }
         try {
             if (await adapter.claimShownMarker(this.shownMarkerFile(), adapter.windowId())) {
                 logger().info('opening the setup page (first window of this VS Code run)');
@@ -170,6 +189,41 @@ export class SetupWizard implements vscode.Disposable {
             void this.runMove(item, folder);
         }
         return true;
+    }
+
+    /**
+     * 원격 창이면 원격 확장이 준비되기를 기다려 원격 호스트에 남은 옛 Airlock 흔적을 확인한다.
+     * 호스트 이름은 이 창이 연 원격 폴더에서 얻는다. 폴더를 열지 않은 원격 창은 확인하지 않는다.
+     */
+    private async inspectRemoteLegacy(): Promise<void> {
+        const authority = vscode.env.remoteName ? adapter.remoteFolders()[0]?.authority : undefined;
+        if (!authority) {
+            return;
+        }
+        const readiness = await waitForRemoteExtension(this.context);
+        if (!readiness.ready || !readiness.inventory) {
+            // 원격 확장이 아직 준비되지 않았다. 창을 다시 열면 다시 확인한다.
+            return;
+        }
+        await this.legacy.inspectRemote(hostLabel(authority), readiness.inventory.legacy);
+        await this.maybeAutoOpen();
+    }
+
+    /** 원격 호스트의 옛 Airlock 흔적을 확인을 받고 지운다. 같은 원격 계정을 쓰는 다른 PC 의 옛 Airlock 이 멈출 수 있음을 알린다. */
+    private async cleanRemoteLegacy(): Promise<void> {
+        const step = this.view().remoteLegacy;
+        if (!step || step.busy) {
+            this.render();
+            return;
+        }
+        const targets = [...step.extensions, ...(step.dataPath ? [`${step.dataPath} (${step.dataSize})`] : [])];
+        const stops = step.orphaned > 0 ? ' It also stops the old Codex server left running there.' : '';
+        const confirmed = await adapter.confirm(`Clean up the old Airlock on ${step.host}?`, `This removes ${targets.join(' and ')}.${stops} If another computer still uses the old Airlock with this host, it stops working there.`, CLEAN_UP_ACTION);
+        if (!confirmed) {
+            this.render();
+            return;
+        }
+        await this.legacy.cleanRemote();
     }
 
     private async rescan(): Promise<void> {
@@ -236,6 +290,9 @@ export class SetupWizard implements vscode.Disposable {
                 break;
             case 'move':
                 await this.handleMove(request.id, request.action);
+                break;
+            case 'cleanRemote':
+                await this.cleanRemoteLegacy();
                 break;
             case 'showLog':
                 logger().show();

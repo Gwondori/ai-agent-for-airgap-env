@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { CLAUDE_LOCATION_COMMAND, SET_MODIFIED_TIMES_COMMAND } from 'airgap-agent-common/claude-code';
+import { CLEAN_LEGACY_REMOTE_DATA_COMMAND, LEGACY_REMOTE_DATA_COMMAND } from 'airgap-agent-common/legacy';
 import { inventoryCommand, PING_COMMAND } from 'airgap-agent-common/remote';
 import { describe, expect, it } from 'vitest';
 
@@ -38,5 +39,7 @@ describe('package manifest', () => {
         expect(commands).toContain(PING_COMMAND);
         expect(commands).toContain(CLAUDE_LOCATION_COMMAND);
         expect(commands).toContain(SET_MODIFIED_TIMES_COMMAND);
+        expect(commands).toContain(LEGACY_REMOTE_DATA_COMMAND);
+        expect(commands).toContain(CLEAN_LEGACY_REMOTE_DATA_COMMAND);
     });
 });

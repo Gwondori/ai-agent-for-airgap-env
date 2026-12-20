@@ -11,12 +11,14 @@
 
 import * as path from 'node:path';
 
+import type { LegacyRemoteData } from 'airgap-agent-common/legacy';
 import { logger } from 'airgap-agent-common/logger';
+import type { RemoteExtensionInfo } from 'airgap-agent-common/remote';
 import * as vscode from 'vscode';
 
 import { uninstallExtension } from '../core/extensions';
 import * as adapter from './adapter';
-import type { AgentSettings, LegacyExtension, LegacySession, LegacyStatus, SettingsCleanup, SettingsStatus } from './model';
+import type { AgentSettings, LegacyExtension, LegacySession, LegacyStatus, RemoteLegacyStatus, SettingsCleanup, SettingsStatus } from './model';
 import { isLegacyWrapper, LEGACY_CODEX_WRAPPER_STEM, legacyCodexConfigPath, legacyShadowsDir, legacyStorageRoots, mergeLegacySessions, needsSettingsCleanup, planSettingsCleanup } from './service';
 
 /** 이 확장 저장소에 복사해 두는 옛 세션 목록 파일. */
@@ -48,6 +50,10 @@ export class LegacyGuard implements vscode.Disposable {
     private readonly failedWrites = new Map<string, string>();
     /** 진행 중인 설정 정리. 정리가 바꾼 설정이 다시 변경 이벤트를 부르므로 겹치지 않게 차례로 돌린다. */
     private cleaning: Promise<void> = Promise.resolve();
+    /** 이 창의 원격 호스트에 남은 옛 흔적. 원격 창에서 확인한 뒤에 채워진다. */
+    private remote: RemoteLegacyStatus | undefined;
+    /** 이 창에서 제거한 옛 원격 확장 ID(소문자). 창을 다시 열 때까지 원격 확장 목록에 남는다. */
+    private readonly removedRemote = new Set<string>();
 
     /** 상태가 바뀌면 알린다. */
     readonly onDidChange = this.changed.event;
@@ -82,7 +88,7 @@ export class LegacyGuard implements vscode.Disposable {
             cameBack: this.cameBack,
             cleanedInThisWindow: this.cleanedInThisWindow,
         };
-        return { installed: this.installed(), removedInThisWindow: this.removed.size > 0, removeFailed: [...this.removeFailed], blocked: this.blocked, settings };
+        return { installed: this.installed(), removedInThisWindow: this.removed.size > 0, removeFailed: [...this.removeFailed], blocked: this.blocked, settings, remote: this.remote };
     }
 
     /** 옛 확장을 제거한다. 제거하기 직전에 세션 메타데이터를 한 번 더 복사한다. 결과는 상태로 알린다. */
@@ -107,6 +113,67 @@ export class LegacyGuard implements vscode.Disposable {
         this.changed.fire();
     }
 
+    /**
+     * 이 창의 원격 호스트에 남은 옛 Airlock 흔적을 확인한다. 원격 창에서 원격 확장이 응답한 뒤에 부른다.
+     * extensions 는 원격 확장이 알려 준 옛 원격 확장(airlock-remote) 목록이다.
+     */
+    async inspectRemote(host: string, extensions: RemoteExtensionInfo[]): Promise<void> {
+        const data = await this.remoteData();
+        const remaining = this.remainingRemote(extensions);
+        if (remaining.length > 0 || data?.exists) {
+            logger().info(`old Airlock left on ${host}: extensions=[${remaining.map((extension) => `${extension.id} ${extension.version}`).join(', ')}] data=${data?.exists ? `${data.path} ${data.bytes} bytes, servers in use ${data.inUse}, orphaned ${data.orphaned}` : '<none>'}`);
+        }
+        this.remote = { host, extensions: remaining, data, cleaning: false, cleaned: this.remote?.cleaned ?? false, error: this.remote?.error };
+        this.changed.fire();
+    }
+
+    /**
+     * 원격 호스트의 옛 Airlock 흔적을 지운다. 옛 Codex 디렉터리를 먼저 정리하고, 그 결과가 좋을 때만 옛 원격 확장을 제거한다.
+     * 다른 창이나 PC 가 옛 Airlock 을 쓰는 중이면 원격 확장이 디렉터리를 지우지 않으므로 옛 원격 확장도 그대로 둔다.
+     */
+    async cleanRemote(): Promise<void> {
+        const remote = this.remote;
+        if (!remote || remote.cleaning) {
+            return;
+        }
+        const log = logger();
+        this.remote = { ...remote, cleaning: true, error: undefined };
+        this.changed.fire();
+        let error: string | undefined;
+        try {
+            const cleanup = await adapter.cleanLegacyRemoteData();
+            if (!cleanup) {
+                error = 'The remote extension gave an unexpected answer. Reload the window and try again.';
+            } else if (!cleanup.removed) {
+                error = cleanup.reason ?? 'The old Airlock data could not be deleted.';
+            } else {
+                log.info(`deleted the old Airlock data on ${remote.host} (stopped ${cleanup.stopped} old Codex server(s))`);
+            }
+        } catch (err) {
+            log.warn(`could not clean up the old Airlock data on ${remote.host}: ${err}`);
+            error = `Could not clean up the old Airlock data: ${err instanceof Error ? err.message : String(err)}`;
+        }
+        if (error === undefined) {
+            const failed: string[] = [];
+            for (const extension of this.remainingRemote(remote.extensions)) {
+                try {
+                    await uninstallExtension(extension.id);
+                    this.removedRemote.add(extension.id.toLowerCase());
+                    log.info(`uninstalled old remote extension ${extension.id} ${extension.version} from ${remote.host}`);
+                } catch (err) {
+                    failed.push(extension.id);
+                    log.warn(`could not uninstall ${extension.id} from ${remote.host}: ${err}`);
+                }
+            }
+            if (failed.length > 0) {
+                error = `Could not uninstall ${failed.join(', ')}. Uninstall it from the Extensions view.`;
+            }
+        }
+        const data = (await this.remoteData()) ?? remote.data;
+        this.remote = { host: remote.host, extensions: this.remainingRemote(remote.extensions), data, cleaning: false, cleaned: error === undefined, error };
+        this.changed.fire();
+    }
+
     /** 이 확장 저장소에 복사해 둔 옛 세션 목록. */
     async savedSessions(): Promise<LegacySession[]> {
         return adapter.readSavedSessions(this.savedSessionsFile());
@@ -115,6 +182,19 @@ export class LegacyGuard implements vscode.Disposable {
     dispose(): void {
         for (const disposable of this.disposables) {
             disposable.dispose();
+        }
+    }
+
+    private remainingRemote(extensions: RemoteExtensionInfo[]): RemoteExtensionInfo[] {
+        return extensions.filter((extension) => !this.removedRemote.has(extension.id.toLowerCase()));
+    }
+
+    private async remoteData(): Promise<LegacyRemoteData | undefined> {
+        try {
+            return await adapter.legacyRemoteData();
+        } catch (err) {
+            logger().warn(`could not check the old Airlock data on the remote host: ${err}`);
+            return undefined;
         }
     }
 

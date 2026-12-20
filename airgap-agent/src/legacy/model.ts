@@ -5,6 +5,9 @@
  * 옛 Airlock 이 남긴 확장·설정·파일·대화 기록을 찾아 정리하거나 옮겨야 한다.
  */
 
+import type { LegacyRemoteData } from 'airgap-agent-common/legacy';
+import type { RemoteExtensionInfo } from 'airgap-agent-common/remote';
+
 /** 확장 목록에서 확인에 쓰는 부분. vscode.Extension 과 같은 모양이다. */
 export interface ExtensionEntry {
     id: string;
@@ -84,4 +87,22 @@ export interface LegacyStatus {
     /** 이 창이 옛 확장이 있는 상태로 시작했다. 설정 정리는 창을 다시 연 뒤에 한다. */
     blocked: boolean;
     settings: SettingsStatus;
+    /** 이 창의 원격 호스트에 남은 옛 Airlock 흔적. 로컬 창이거나 아직 확인하지 않았으면 undefined. */
+    remote: RemoteLegacyStatus | undefined;
+}
+
+/** 원격 호스트에 남은 옛 Airlock 흔적(옛 원격 확장, ~/.airlock/codex). 원격 확장이 응답한 뒤에 확인한다. */
+export interface RemoteLegacyStatus {
+    /** 원격 호스트 이름. */
+    host: string;
+    /** 남아 있고 이 창에서 아직 제거하지 않은 옛 원격 확장. */
+    extensions: RemoteExtensionInfo[];
+    /** 옛 Codex 디렉터리와 옛 exec-server 상태. 확인하지 못했으면 undefined. */
+    data: LegacyRemoteData | undefined;
+    /** 정리하는 중이다. */
+    cleaning: boolean;
+    /** 이 창에서 정리를 끝냈다. */
+    cleaned: boolean;
+    /** 정리하지 못한 이유. */
+    error: string | undefined;
 }

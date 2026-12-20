@@ -4,7 +4,8 @@
  * 로컬 확장 패키지에는 원격 확장 VSIX 가 함께 들어 있다. 원격 창에서 원격 확장이 없거나 오래되었으면 그 VSIX 로 설치한다.
  */
 
-import type { RemoteExtensionInfo, RemoteInventory } from 'airgap-agent-common/remote';
+import { REMOTE_PROTOCOL_VERSION } from 'airgap-agent-common/remote';
+import type { RemoteExtensionInfo, RemoteInventory, RemotePing } from 'airgap-agent-common/remote';
 
 import type { BundledRemote } from './model';
 
@@ -23,9 +24,12 @@ export function compareVersions(a: string, b: string): number {
     return 0;
 }
 
-/** 원격 확장을 설치하거나 업데이트해야 하는지 확인한다. 설치되지 않았으면 installed 는 undefined. */
-export function needsRemoteInstall(installed: string | undefined, bundled: string): boolean {
-    return installed === undefined || compareVersions(installed, bundled) < 0;
+/**
+ * 원격 확장을 설치하거나 업데이트해야 하는지 확인한다. 설치되지 않았으면 installed 는 undefined.
+ * 확장 버전을 올리지 않고 계약을 바꾼 빌드(개발 중)도 다시 설치하도록 계약 버전이 낮아도 설치한다.
+ */
+export function needsRemoteInstall(installed: RemotePing | undefined, bundled: string): boolean {
+    return installed === undefined || compareVersions(installed.version, bundled) < 0 || installed.protocolVersion < REMOTE_PROTOCOL_VERSION;
 }
 
 function isExtensionInfo(value: unknown): value is RemoteExtensionInfo {

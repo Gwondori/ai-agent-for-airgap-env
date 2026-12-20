@@ -3,7 +3,7 @@
     "displayName": "AI Agent for Airgap Env (Remote)",
     "description": "Remote side of AI Agent for Airgap Env. The local extension installs it on the remote host.",
     "publisher": "local",
-    "version": "0.1.2",
+    "version": "0.1.3",
     "license": "MIT",
     "icon": "media/icon.png",
     "engines": {
@@ -35,6 +35,16 @@
                 "command": "airgapAgentRemote.claudeSetModifiedTimes",
                 "title": "Set Conversation Times (internal)",
                 "category": "Airgap Agent"
+            },
+            {
+                "command": "airgapAgentRemote.legacyRemoteData",
+                "title": "Old Airlock Data (internal)",
+                "category": "Airgap Agent"
+            },
+            {
+                "command": "airgapAgentRemote.cleanLegacyRemoteData",
+                "title": "Clean Up Old Airlock Data (internal)",
+                "category": "Airgap Agent"
             }
         ],
         "menus": {
@@ -53,6 +63,14 @@
                 },
                 {
                     "command": "airgapAgentRemote.claudeSetModifiedTimes",
+                    "when": "false"
+                },
+                {
+                    "command": "airgapAgentRemote.legacyRemoteData",
+                    "when": "false"
+                },
+                {
+                    "command": "airgapAgentRemote.cleanLegacyRemoteData",
                     "when": "false"
                 }
             ]

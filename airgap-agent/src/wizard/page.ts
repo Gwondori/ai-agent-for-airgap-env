@@ -181,6 +181,33 @@ const SCRIPT = `
         view.items.forEach(function (item) { renderItem(body, item); });
     }
 
+    function renderRemoteLegacy(view) {
+        var body = step(5, 'Clean up the old Airlock on ' + view.host, view.state);
+        var leftovers = view.extensions.length > 0 || !!view.dataPath;
+        if (leftovers) {
+            add(body, 'p', '', 'The old Airlock left these on the remote host. Nothing uses them any more:');
+            var items = view.extensions.slice();
+            if (view.dataPath) { items.push(view.dataPath + ' (' + view.dataSize + ')'); }
+            list(body, items, 'path');
+            if (view.orphaned > 0) {
+                add(body, 'p', 'muted', view.orphaned === 1 ? 'An old Codex server it left running is stopped as well.' : view.orphaned + ' old Codex servers it left running are stopped as well.');
+            }
+            if (view.inUse) {
+                add(body, 'p', 'warning-text', 'Another window or computer is still using the old Airlock with this host. Remove the old Airlock there first, then try again.');
+            }
+        } else if (view.state === 'done') {
+            add(body, 'p', 'done-text', '\u2713 Removed from the remote host.');
+        }
+        if (view.message) {
+            add(body, 'p', 'warning-text', view.message);
+        }
+        if (view.busy) {
+            add(body, 'p', 'muted', 'Cleaning up\u2026');
+        } else if (leftovers) {
+            button(actions(body), view.state === 'warning' ? 'Try Again' : 'Clean Up', { type: 'cleanRemote' });
+        }
+    }
+
     function render(view) {
         root.replaceChildren();
         add(root, 'h1', '', 'AI Agent for Airgap Env: Setup');
@@ -189,6 +216,7 @@ const SCRIPT = `
         renderSettings(view.settings);
         renderReload(view.reload);
         renderConversations(view.conversations);
+        if (view.remoteLegacy) { renderRemoteLegacy(view.remoteLegacy); }
         var footer = add(root, 'footer');
         var row = actions(footer);
         button(row, 'Show Log', { type: 'showLog' }, true);

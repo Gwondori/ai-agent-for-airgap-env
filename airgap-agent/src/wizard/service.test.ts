@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import type { LegacyStatus } from '../legacy/model';
+import type { LegacyStatus, RemoteLegacyStatus } from '../legacy/model';
 import { legacyShadowDirName } from '../legacy/service';
 
 import type { ConversationInput, WizardInput } from './model';
-import { buildWizardView, folderLabel, formatBytes, formatDate, isNewRun, matchPendingMove, needsAttention, parsePendingMove, parseWizardRequest, pendingChats, shouldResetShownMarker, statusSummary } from './service';
+import { buildWizardView, folderLabel, formatBytes, formatDate, hasWorkOnlyHere, isNewRun, matchPendingMove, needsAttention, parsePendingMove, parseWizardRequest, pendingChats, shouldResetShownMarker, statusSummary } from './service';
 
 const CLEAN: LegacyStatus = {
     installed: [],
@@ -12,6 +12,15 @@ const CLEAN: LegacyStatus = {
     removeFailed: [],
     blocked: false,
     settings: { cleaned: [], failed: [], previousCliPaths: [], cameBack: false, cleanedInThisWindow: false },
+    remote: undefined,
+};
+const REMOTE_LEFTOVERS: RemoteLegacyStatus = {
+    host: 'cm3588-ext',
+    extensions: [{ id: 'local.airlock-remote', version: '0.1.2' }],
+    data: { path: '/home/u/.airlock/codex', exists: true, bytes: 1536 * 1024 * 1024, inUse: 0, orphaned: 1 },
+    cleaning: false,
+    cleaned: false,
+    error: undefined,
 };
 const ORIGIN = { authority: 'ssh-remote+cm3588-local', path: '/home/u/works/clearfog-bsp' };
 
@@ -101,6 +110,49 @@ describe('buildWizardView', () => {
     });
 });
 
+describe('cleaning up the old Airlock on the remote host', () => {
+    it('stays hidden in local windows and when nothing is left', () => {
+        expect(buildWizardView(input()).remoteLegacy).toBeUndefined();
+        const nothing: RemoteLegacyStatus = { ...REMOTE_LEFTOVERS, extensions: [], data: { ...REMOTE_LEFTOVERS.data!, exists: false, bytes: 0, orphaned: 0 } };
+        expect(buildWizardView(input({ legacy: { ...CLEAN, remote: nothing } })).remoteLegacy).toBeUndefined();
+    });
+
+    it('lists what is left, opens the page and shows it in the status bar', () => {
+        const view = buildWizardView(input({ legacy: { ...CLEAN, remote: REMOTE_LEFTOVERS } }));
+        expect(view.remoteLegacy).toMatchObject({ state: 'action', host: 'cm3588-ext', extensions: ['local.airlock-remote 0.1.2'], dataPath: '/home/u/.airlock/codex', dataSize: '1.5 GB', orphaned: 1, inUse: false, busy: false });
+        expect(view.complete).toBe(false);
+        expect(needsAttention(view)).toBe(true);
+        expect(statusSummary(view)?.text).toBe('$(trash) Old Airlock on cm3588-ext');
+    });
+
+    it('warns instead of nagging while another computer still uses it', () => {
+        const remote: RemoteLegacyStatus = { ...REMOTE_LEFTOVERS, data: { ...REMOTE_LEFTOVERS.data!, inUse: 1 } };
+        const view = buildWizardView(input({ legacy: { ...CLEAN, remote } }));
+        expect(view.remoteLegacy).toMatchObject({ state: 'warning', inUse: true });
+        expect(needsAttention(view)).toBe(false);
+    });
+
+    it('shows the result after cleaning up in this window', () => {
+        const cleaned: RemoteLegacyStatus = { ...REMOTE_LEFTOVERS, extensions: [], data: { ...REMOTE_LEFTOVERS.data!, exists: false, bytes: 0, orphaned: 0 }, cleaned: true };
+        const view = buildWizardView(input({ legacy: { ...CLEAN, remote: cleaned } }));
+        expect(view.remoteLegacy).toMatchObject({ state: 'done', dataPath: undefined, extensions: [] });
+        expect(view.complete).toBe(true);
+        const failed: RemoteLegacyStatus = { ...REMOTE_LEFTOVERS, error: 'Could not stop an old Codex server (process 7).' };
+        expect(buildWizardView(input({ legacy: { ...CLEAN, remote: failed } })).remoteLegacy).toMatchObject({ state: 'warning', message: 'Could not stop an old Codex server (process 7).' });
+    });
+});
+
+describe('work that only this window can do', () => {
+    it('counts chats that can be moved into this window and remote clean-up, not moves that need another window', () => {
+        expect(hasWorkOnlyHere(buildWizardView(input({ remoteFolders: [ORIGIN], conversations: [conversation()] })))).toBe(true);
+        const otherAlias = { authority: 'ssh-remote+cm3588-ext', path: ORIGIN.path };
+        expect(hasWorkOnlyHere(buildWizardView(input({ remoteFolders: [otherAlias], conversations: [conversation()] })))).toBe(true);
+        expect(hasWorkOnlyHere(buildWizardView(input({ conversations: [conversation()] })))).toBe(false);
+        expect(hasWorkOnlyHere(buildWizardView(input({ legacy: { ...CLEAN, remote: REMOTE_LEFTOVERS } })))).toBe(true);
+        expect(hasWorkOnlyHere(buildWizardView(input()))).toBe(false);
+    });
+});
+
 describe('status bar and attention', () => {
     it('counts the chats left to move', () => {
         const view = buildWizardView(input({ conversations: [conversation(), conversation({ id: '/l/b', chats: 1, run: { status: 'failed' } }), conversation({ id: '/l/c', run: { status: 'moved' } })] }));
@@ -136,6 +188,7 @@ describe('formatting', () => {
 describe('parseWizardRequest', () => {
     it('accepts known requests only', () => {
         expect(parseWizardRequest({ type: 'ready' })).toEqual({ type: 'ready' });
+        expect(parseWizardRequest({ type: 'cleanRemote', path: '/etc' })).toEqual({ type: 'cleanRemote' });
         expect(parseWizardRequest({ type: 'move', id: '/l/a', action: 'openAndMove' })).toEqual({ type: 'move', id: '/l/a', action: 'openAndMove' });
         expect(parseWizardRequest({ type: 'move', id: '/l/a', action: 'deleteAll' })).toBeUndefined();
         expect(parseWizardRequest({ type: 'move', action: 'moveHere' })).toBeUndefined();

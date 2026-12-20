@@ -109,18 +109,19 @@ export async function ensureRemoteExtension(context: vscode.ExtensionContext): P
     }
     const status = await remoteStatus(bundled.id);
     if (status.inventory && status.inventory.legacy.length > 0) {
-        // 옛 원격 확장은 명령 이름이 달라 충돌하지 않는다. 같은 원격 계정을 쓰는 다른 사람이 아직 옛 방식을 쓸 수 있어 묻지 않고 지우지 않는다.
+        // 옛 원격 확장은 명령 이름이 달라 충돌하지 않는다. 같은 원격 계정을 쓰는 다른 PC 가 아직 옛 방식을 쓸 수 있어 묻지 않고 지우지 않는다.
+        // 정리는 마법사에서 확인을 받고 한다.
         log.info(`old remote extension still installed: ${status.inventory.legacy.map((item) => `${item.id} ${item.version}`).join(', ')}`);
     }
     if (status.inventory && (await removeDuplicateRemotes(status.inventory))) {
         return;
     }
-    const installed = status.ping?.version;
+    const installed = status.ping;
     if (!needsRemoteInstall(installed, bundled.version)) {
-        log.info(`remote extension ${installed} is up to date`);
+        log.info(`remote extension ${installed?.version} is up to date`);
         return;
     }
-    log.info(`installing remote extension ${bundled.version} (installed: ${installed ?? '<none>'})`);
+    log.info(`installing remote extension ${bundled.version} (installed: ${installed ? `${installed.version} protocol ${installed.protocolVersion}` : '<none>'})`);
     // 설치 완료 알림과, 실행 중인 이전 버전을 바꿔 다시 로드가 필요할 때의 알림은 VS Code 설치 명령이 띄운다.
     // VS Code 는 확장 설치를 차례로 처리하므로, 다른 확장 자동 업데이트가 멈춰 있으면 그 뒤에서 기다린다 (폐쇄망 원격에서 관측).
     // 이때 설치는 실패가 아니라 늦게 끝나므로 기다리라고 안내한다.
@@ -131,14 +132,15 @@ export async function ensureRemoteExtension(context: vscode.ExtensionContext): P
         void vscode.window.showWarningMessage(`${MESSAGE_PREFIX} installing the remote extension is taking long. VS Code installs extensions one at a time and may be waiting for other extension updates. It usually finishes on its own; if it does not, reload the window.`);
         return;
     }
-    const after = (await remoteStatus(bundled.id)).ping?.version;
-    log.info(needsRemoteInstall(after, bundled.version) ? `remote extension ${bundled.version} installed; reload the window to activate it (running: ${after ?? '<none>'})` : `remote extension ${after} is active`);
+    const after = (await remoteStatus(bundled.id)).ping;
+    log.info(needsRemoteInstall(after, bundled.version) ? `remote extension ${bundled.version} installed; reload the window to activate it (running: ${after?.version ?? '<none>'})` : `remote extension ${after?.version} is active`);
 }
 
-/** 원격 확장 준비 결과. ready 가 아니면 reason 에 사용자에게 보여 줄 이유가 있다. */
+/** 원격 확장 준비 결과. ready 가 아니면 reason 에 사용자에게 보여 줄 이유가 있다. inventory 는 확장 ID 로 물어 받은 마지막 상태다. */
 export interface RemoteReadiness {
     ready: boolean;
     reason?: string;
+    inventory?: RemoteInventory;
 }
 
 /**
@@ -151,10 +153,10 @@ export async function waitForRemoteExtension(context: vscode.ExtensionContext): 
     const deadline = Date.now() + REMOTE_READY_TIMEOUT_MS;
     let last: RemotePing | undefined;
     for (;;) {
-        const status = id ? await probeRemote(id) : { ping: await adapter.pingRemote() };
+        const status: RemoteStatus = id ? await probeRemote(id) : { ping: await adapter.pingRemote() };
         last = status.ping ?? last;
         if (last && last.protocolVersion >= REMOTE_PROTOCOL_VERSION) {
-            return { ready: true };
+            return { ready: true, inventory: status.inventory };
         }
         if (Date.now() >= deadline) {
             break;

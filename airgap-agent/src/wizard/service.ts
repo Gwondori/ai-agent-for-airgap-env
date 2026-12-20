@@ -3,13 +3,14 @@
  *
  * 화면 상태 계산, 웹뷰 요청 검증, 상태 표시줄 문구, 자동으로 띄울지 판단을 맡는다.
  * 자동으로 띄우는 것은 VS Code 실행마다 한 번이다. "실행"은 이 확장이 켜진 창이 하나도 없다가 처음 켜진 때부터로 본다.
+ * 다만 그 창에서만 할 수 있는 일(그 원격 폴더로 옮길 대화, 그 원격 호스트의 옛 Airlock 정리)이 있으면 그 창에서 한 번 더 띄운다.
  */
 
 import { hostLabel, sameRemoteFolder } from '../core/remote';
 import type { RemoteFolder } from '../core/remote';
 import { legacyShadowDirName } from '../legacy/service';
 
-import type { ConversationAction, ConversationInput, ConversationStatus, ConversationView, ConversationsStepView, LegacyStepView, PendingMove, ReloadStepView, SettingsStepView, StatusSummary, StepState, WizardInput, WizardRequest, WizardView } from './model';
+import type { ConversationAction, ConversationInput, ConversationStatus, ConversationView, ConversationsStepView, LegacyStepView, PendingMove, ReloadStepView, RemoteLegacyStepView, SettingsStepView, StatusSummary, StepState, WizardInput, WizardRequest, WizardView } from './model';
 
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 const BYTE_STEP = 1024;
@@ -143,14 +144,45 @@ function conversationsStep(input: WizardInput, blocked: boolean): ConversationsS
     return { state, blocked, items };
 }
 
+function remoteLegacyStep(input: WizardInput): RemoteLegacyStepView | undefined {
+    const remote = input.legacy.remote;
+    if (!remote) {
+        return undefined;
+    }
+    const data = remote.data?.exists ? remote.data : undefined;
+    const leftovers = remote.extensions.length > 0 || data !== undefined;
+    if (!leftovers && !remote.cleaned && !remote.error) {
+        return undefined;
+    }
+    const inUse = (remote.data?.inUse ?? 0) > 0;
+    let state: StepState = 'done';
+    if (remote.error || (leftovers && inUse && !remote.cleaning)) {
+        state = 'warning';
+    } else if (leftovers || remote.cleaning) {
+        state = 'action';
+    }
+    return {
+        state,
+        host: remote.host,
+        extensions: remote.extensions.map((extension) => `${extension.id} ${extension.version}`),
+        dataPath: data?.path,
+        dataSize: data ? formatBytes(data.bytes) : undefined,
+        orphaned: remote.data?.orphaned ?? 0,
+        inUse,
+        busy: remote.cleaning,
+        message: remote.error,
+    };
+}
+
 /** 마법사 화면 상태를 만든다. */
 export function buildWizardView(input: WizardInput): WizardView {
     const legacy = legacyStep(input);
     const settings = settingsStep(input);
     const reload = reloadStep(input);
     const conversations = conversationsStep(input, input.legacy.installed.length > 0 || reload.state === 'action');
-    const complete = legacy.state === 'done' && settings.state === 'done' && reload.state === 'done' && conversations.state === 'done';
-    return { legacy, settings, reload, conversations, complete };
+    const remoteLegacy = remoteLegacyStep(input);
+    const complete = legacy.state === 'done' && settings.state === 'done' && reload.state === 'done' && conversations.state === 'done' && (remoteLegacy === undefined || remoteLegacy.state === 'done');
+    return { legacy, settings, reload, conversations, remoteLegacy, complete };
 }
 
 /** 남은 대화 수(옮기지 않았거나 실패한 묶음). */
@@ -160,7 +192,16 @@ export function pendingChats(view: WizardView): number {
 
 /** 사용자에게 알려야 할 일이 있는지. 마법사를 자동으로 띄울 때 쓴다. */
 export function needsAttention(view: WizardView): boolean {
-    return view.legacy.state === 'action' || view.conversations.items.some((item) => OPEN_STATUSES.includes(item.status));
+    return view.legacy.state === 'action' || view.conversations.items.some((item) => OPEN_STATUSES.includes(item.status)) || view.remoteLegacy?.state === 'action';
+}
+
+/**
+ * 이 창에서만 할 수 있는 일이 있는지. 이 창의 원격 폴더로 옮길 대화나 이 원격 호스트의 옛 Airlock 정리가 그렇다.
+ * 이번 VS Code 실행에서 다른 창이 마법사를 이미 띄웠어도 이 창에서 한 번 더 띄우는 데 쓴다.
+ */
+export function hasWorkOnlyHere(view: WizardView): boolean {
+    const movableHere = view.conversations.items.some((item) => item.actions.some((action) => action === 'moveHere' || action === 'moveToThisHost'));
+    return movableHere || view.remoteLegacy?.state === 'action';
 }
 
 /** 상태 표시줄 항목. 알릴 것이 없으면 undefined. */
@@ -178,6 +219,9 @@ export function statusSummary(view: WizardView): StatusSummary | undefined {
     if (chats > 0) {
         return { text: `$(cloud-upload) ${chats} ${chats === 1 ? 'chat' : 'chats'} to move`, tooltip: 'Conversations from the old Airlock are still on this computer. Click to move them to the remote host.', warning: false };
     }
+    if (view.remoteLegacy?.state === 'action') {
+        return { text: `$(trash) Old Airlock on ${view.remoteLegacy.host}`, tooltip: 'The old Airlock left files on this remote host. Click to clean them up.', warning: false };
+    }
     if (view.legacy.state === 'warning') {
         return { text: '$(warning) Old Airlock elsewhere', tooltip: 'The old Airlock is still running in another VS Code window or profile. Click to open the setup.', warning: true };
     }
@@ -191,6 +235,7 @@ export function parseWizardRequest(raw: unknown): WizardRequest | undefined {
         case 'ready':
         case 'removeLegacy':
         case 'reload':
+        case 'cleanRemote':
         case 'showLog':
         case 'close':
             return { type: message.type };

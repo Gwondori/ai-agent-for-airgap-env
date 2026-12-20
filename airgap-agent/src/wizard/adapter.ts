@@ -25,6 +25,8 @@ const ALREADY_EXISTS = 'EEXIST';
 /** 창 ID 에서 파일 이름에 쓸 수 없는 글자. */
 const UNSAFE_NAME = /[^A-Za-z0-9-]/g;
 const OPEN_FOLDER_COMMAND = 'vscode.openFolder';
+/** vscode.FileSystemError 의 code. */
+const FILE_NOT_FOUND = 'FileNotFound';
 const RELOAD_WINDOW_COMMAND = 'workbench.action.reloadWindow';
 
 /** 이 창의 원격 워크스페이스 폴더. */
@@ -157,11 +159,18 @@ export async function writePendingMove(file: string, pending: PendingMove): Prom
     await writeJsonFile(file, pending);
 }
 
-/** 폴더가 있는지. 원격 폴더는 그 호스트에 연결된 창에서만 확인할 수 있다. */
-export async function isDirectory(uri: vscode.Uri): Promise<boolean> {
+/**
+ * 폴더가 없다고 확인됐는지. 없거나 폴더가 아니면 true. 연결 오류 등 다른 이유로 확인하지 못하면 false 로 보고 다음 단계에서 실제 오류가 드러나게 한다.
+ * 원격 폴더는 그 호스트에 연결된 창에서만 확인할 수 있다.
+ */
+export async function isMissingFolder(uri: vscode.Uri): Promise<boolean> {
     try {
-        return ((await vscode.workspace.fs.stat(uri)).type & vscode.FileType.Directory) !== 0;
-    } catch {
+        return ((await vscode.workspace.fs.stat(uri)).type & vscode.FileType.Directory) === 0;
+    } catch (err) {
+        if (err instanceof vscode.FileSystemError && err.code === FILE_NOT_FOUND) {
+            return true;
+        }
+        logger().warn(`could not check ${uri.toString()}: ${err}`);
         return false;
     }
 }

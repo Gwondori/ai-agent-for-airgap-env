@@ -55,6 +55,7 @@ const PERCENT = 100;
 const STATUS_PRIORITY = 100;
 const STATUS_WARNING_BACKGROUND = 'statusBarItem.warningBackground';
 const MOVE_ACTION = 'Move';
+const MOVE_ANYWAY_ACTION = 'Move Anyway';
 const GONE_MESSAGE = 'These chats are no longer on this computer.';
 const CLEAN_UP_ACTION = 'Clean Up';
 
@@ -357,23 +358,14 @@ export class SetupWizard implements vscode.Disposable {
         }
     }
 
-    /** 같은 연결 이름의 호스트에 있는 원래 폴더로, 그 폴더를 열지 않고 이 창에서 옮긴다. 원격에 폴더가 없으면 옮기지 않는다. */
+    /** 같은 연결 이름의 호스트에 있는 원래 폴더로, 그 폴더를 열지 않고 이 창에서 옮긴다. */
     private async moveOnThisHost(folderId: string, origin: RemoteFolder, folders: WindowRemoteFolder[]): Promise<void> {
         const host = folderOnThisHost(origin, folders);
         if (!host) {
             return;
         }
         const target: RemoteFolder = { authority: host.authority, path: origin.path };
-        const folder: WindowRemoteFolder = { ...target, uri: adapter.remoteFolderUri(target) };
-        if (!(await adapter.isDirectory(folder.uri))) {
-            const message = `${origin.path} was not found on ${hostLabel(host.authority)}. The chats stay on this computer.`;
-            for (const input of this.openInputs(folderId)) {
-                this.runs.set(input.id, { status: 'failed', message });
-            }
-            this.render();
-            return;
-        }
-        await this.runFolder(folderId, folder);
+        await this.runFolder(folderId, { ...target, uri: adapter.remoteFolderUri(target) });
     }
 
     /**
@@ -420,11 +412,37 @@ export class SetupWizard implements vscode.Disposable {
         }
     }
 
-    /** 원격 폴더 하나에서 온 남은 묶음(Claude Code, Codex)을 이 창의 원격 폴더로 차례로 옮긴다. */
+    /** 원격 폴더 하나에서 온 남은 묶음(Claude Code, Codex)을 그 원격 폴더로 차례로 옮긴다. 폴더가 없으면 확인을 받는다. */
     private async runFolder(folderId: string, folder: WindowRemoteFolder): Promise<void> {
+        if (!(await this.confirmMissingFolder(folderId, folder))) {
+            return;
+        }
         for (const input of this.openInputs(folderId)) {
             await this.runMove(input, folder);
         }
+    }
+
+    /**
+     * 원격에 폴더가 있으면 true. 없으면(지웠거나 이름을 바꿈) 그래도 옮길지 묻는다.
+     * 대화 기록은 폴더 경로로 찾으므로 폴더가 없어도 옮길 수 있고, 그 경로에 폴더가 다시 생기면 보인다.
+     * 옮기지 않기로 하면 그 이유를 남기고 false.
+     */
+    private async confirmMissingFolder(folderId: string, folder: WindowRemoteFolder): Promise<boolean> {
+        if (!(await adapter.isMissingFolder(folder.uri))) {
+            return true;
+        }
+        const host = hostLabel(folder.authority);
+        const confirmed = await adapter.confirm(`${folder.path} was not found on ${host}.`, `Move its chats there anyway? Claude Code and Codex show them when a folder at this path is opened on ${host}. The copies on this computer are deleted once the move is checked.`, MOVE_ANYWAY_ACTION);
+        if (confirmed) {
+            logger().info(`moving chats for ${folder.authority}:${folder.path}, which does not exist on the remote host`);
+            return true;
+        }
+        const message = `${folder.path} was not found on ${host}. The chats stay on this computer until you move them.`;
+        for (const input of this.openInputs(folderId)) {
+            this.runs.set(input.id, { status: 'failed', message });
+        }
+        this.render();
+        return false;
     }
 
     /** 대화 기록 묶음 하나를 이 창의 원격 폴더로 옮긴다. */

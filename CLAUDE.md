@@ -120,24 +120,27 @@
   1. 옛 Airlock 제거(버튼): 제거하기 직전에 옛 세션 목록을 한 번 더 복사한다.
   2. 설정 정리(자동): 정리한 설정, 실패한 설정, 되돌리지 않은 CLI 경로를 보여 준다.
   3. 창 다시 로드(버튼): 옛 Airlock 워크스페이스 창(shadow `file` 폴더와 원격 폴더를 함께 연 창)이면 원격 폴더만 다시 연다.
-  4. 대화 이전: 원래 원격 폴더(shadow 이름)마다 카드 하나에 Claude Code와 Codex 줄(대화 수, 크기, 마지막 사용, 상태)을 함께 보여 주고, 버튼 하나로 둘 다 차례로 옮긴다(사용자 요청, 2026-12-20). 버튼은 폴더에 따라 다르다.
-     - 이 창의 원격 폴더: [Move Now].
+  4. 대화 이전: 원래 원격 폴더(shadow 이름)마다 카드 하나에 Claude Code와 Codex 줄(대화 수, 크기, 마지막 사용, 상태)을 함께 보여 주고, 버튼 하나로 둘 다 차례로 옮긴다(사용자 요청, 2026-12-20). 새 창은 띄우지 않고 한 창에서 끝낸다(사용자 요청, 2026-12-20). 버튼은 폴더에 따라 다르다.
+     - 이 창의 원격 폴더(`moveHere`), 또는 이 창과 연결 이름이 같은 호스트의 다른 폴더(`moveOnThisHost`): [Move Now]. 원격 파일은 그 호스트에 연결된 창이면 어느 창에서든 쓸 수 있으므로 폴더를 열지 않고 옮긴다.
      - 같은 경로인데 호스트 이름만 다름(예: `cm3588-local`과 `cm3588-ext`): 확인을 받고 [Move to <호스트>].
-     - 다른 폴더: [Open Folder and Move]. 새 창에서 그 폴더를 열고 이어서 옮긴다.
+     - 다른 호스트이거나 로컬 창(`openAndMove`): [Open Here and Move]. 이 창에서 그 폴더를 열고(창의 폴더가 바뀐다) `pending-move.json`으로 이어서 옮긴다. 이 창에서 옮기는 중이면 이 버튼을 감춘다(창이 바뀌면 끊긴다). 열러 가는 동안은 모든 버튼을 감추고, 15초 뒤에도 창이 그대로면(저장 안 한 파일 등으로 취소) 되살린다.
+     - 원격에 원래 폴더가 없으면(지웠거나 이름을 바꿈) "not found" 확인 창 → [Move Anyway]면 그 경로로 옮긴다. 폴더는 만들지 않는다. 대화 기록은 경로로 찾으므로 그 경로에 폴더가 다시 생기면 보인다. 취소하면 로컬에 남긴다. FileNotFound만 "없음"으로 보고, 연결 오류 등은 그대로 진행해 실제 오류가 드러나게 한다. 원격 확장은 realpath가 실패하면 받은 경로를 쓴다.
      - 한 줄이 실패해도 다른 줄은 옮긴다. 다시 누르면 남은 줄만 옮긴다. 옮기는 중에는 카드의 버튼을 감춘다.
   5. 원격 호스트의 옛 Airlock 정리(원격 창에서 남은 것이 있을 때만): 남은 확장, `~/.airlock/codex`와 크기, 멈출 서버 수를 보여 주고 [Clean Up] → 확인 창. 사용 중이면 경고만 한다.
 - 자동으로 띄우기: VS Code 실행마다 한 번, 포커스를 가진 창에서, 할 일(옛 확장 제거, 남은 대화, 원격 정리)이 있을 때만 띄운다.
-  - 그 창에서만 할 수 있는 일([Move], [Move to this host], ⑤)이 있으면 다른 창이 이미 띄웠어도 그 창에서 한 번 띄운다. 처음에는 실행마다 한 번만 띄웠는데, 로컬 창이 먼저 띄우면 원격 창에서 안 떠 사용자가 찾지 못했다.
+  - 그 창에서 창을 바꾸지 않고 할 수 있는 일([Move Now], [Move to <호스트>], ⑤)이 있으면 다른 창이 이미 띄웠어도 그 창에서 한 번 띄운다. 처음에는 실행마다 한 번만 띄웠는데, 로컬 창이 먼저 띄우면 원격 창에서 안 떠 사용자가 찾지 못했다.
   - 할 일은 나중에 생길 수 있다(원격 확인은 원격 확장이 준비된 뒤). 그래서 할 일이 있을 때만 그 창의 판단을 끝낸다.
   - 창마다 `<globalStorage>/windows/<창 ID>.alive`를 60초마다 갱신하고, 창이 닫히면 지운다. 3분 안에 갱신된 다른 창이 없으면 새 실행으로 본다.
   - `setup-shown`을 `wx`로 만든 창이 띄운다. 파일에는 만든 창의 ID를 적고, 새 실행에서 그 창이 살아 있지 않으면 지운다. 만든 시각으로 판단하던 때는 빠르게 다시 시작하면 마법사가 뜨지 않았다.
-- 다른 창으로 이어 옮기기: `pending-move.json`({id, folder, requestedAt}, 10분 동안 유효). 그 원격 폴더를 연 창이 시작되거나 포커스를 받으면 이어서 옮긴다.
+- 폴더를 바꿔 이어 옮기기: `pending-move.json`({id, folder, requestedAt}, 10분 동안 유효). 그 원격 폴더를 연 창이 시작되거나 포커스를 받으면 이어서 옮긴다.
 - 미루면 다음 VS Code 실행 때 다시 뜬다. 상태 표시줄에는 남은 일(옛 Airlock 제거, 다시 로드, 옮길 대화 수, 다른 창의 옛 Airlock)을 보여 준다.
 - 격리 인스턴스에서 확인한 것
   - 2026-12-19: 자동 띄우기(첫 창은 띄우고, 같은 실행의 두 번째 창은 띄우지 않고, 다시 시작하면 다시 띄운다), 설정 정리와 "되돌아옴" 감지, `pending-move.json` 이어받기와 원격 이전.
   - 2026-12-20 사용자가 직접 누름: Remove → Reload → ②의 "Settings (JSON)에서 지우라"는 안내대로 직접 지운 뒤 다음 실행에서 Done → alpha [Open & Move](10개 파일) → beta [Open & Move](`cm3588-local`로 접속, 충돌 1개는 로컬에 남김) → gamma(출처 정보 없음)를 그 폴더 창에서 알아보고 [Move] → ⑤ [Clean Up](서버 1개 멈춤, 1.33GB 삭제, `airlock-remote` 제거).
   - 검증: 다시 만든 원본에서 계산한 기대값과 원격 파일의 해시·수정 시각이 모두 일치했다(충돌 파일 제외). 로컬에 남은 충돌 파일은 원본 그대로였다.
-  - 아직 누르지 않은 것: [Move to <호스트>], [Reopen Remote Folder](옛 Airlock 워크스페이스 창), ⑤ [Try Again]. Claude·Codex 카드는 `pending-move.json`으로만 확인했다(아래 Codex E2E).
+  - 2026-12-20 사용자가 직접 누름(Claude·Codex 카드, 한 창): 로컬 창에서 delta(`cm3588-ext`) [Open Here and Move] → 같은 창이 delta로 바뀌어 옮김 → epsilon(`cm3588-local`) [Open Here and Move] → 같은 창이 epsilon으로 바뀌어 옮김 → zeta(같은 호스트, 원격에 폴더 없음) [Move Now] → 확인 창 → [Move Anyway]로 옮김(폴더는 만들지 않음). 실패했던 alpha의 Codex도 다시 눌러 옮겼다(원격에 공식 Codex 확장을 깐 뒤, 창을 다시 열지 않고).
+  - 검증: 해시·수정 시각·cwd·Codex 색인이 모두 맞았고, 로컬에는 옛 Airlock 대화가 아닌 것만 남았다.
+  - 아직 누르지 않은 것: [Move to <호스트>], [Reopen Remote Folder](옛 Airlock 워크스페이스 창), ⑤ [Try Again], 저장 안 한 파일이 있을 때 [Open Here and Move] 취소.
 
 ## Codex 대화 기록 이전 규칙 (`airgap-agent/src/codex/migration/`, `airgap-agent-remote/src/codex/`)
 
@@ -158,6 +161,7 @@
   - 같은 thread id가 다른 경로로 이미 있으면(`existingPath`) 이번에 올린 파일을 지우고 `conflict`로 로컬에 남긴다.
 - 순서(`CodexMigration.move`): 잠금 → 원격 위치 → 대화마다 올리고 다시 읽어 비교(`present`·`conflict`는 압축을 푼 내용으로 판단) → 색인 → 로컬 파일이 계획 때와 같으면 삭제 → 실패가 없으면 `codex-migration.json`에 기록.
 - 색인용 app-server도 시작할 때 `auth.json`으로 토큰 갱신과 모델 목록 요청을 한다(인터넷). 갱신에 성공하면 `auth.json`을 고쳐 쓴다. 공식 확장이 창마다 띄우는 app-server와 같은 동작이다. 폐쇄망에서는 실패해도 색인에는 영향이 없다(2026-12-20, 4월 토큰으로 갱신 실패, `auth.json` 그대로).
+- 로컬 색인은 그대로 남는다(2026-12-20 확인): 로컬 rollout을 지워도 로컬 `state_5.sqlite`에는 그 대화가 남아, `useStateDbOnly` 목록(사이드바)에 계속 나온다(전체 다시 훑기에는 안 나온다). 로컬에서도 Codex를 쓰면 열리지 않는 대화가 보일 수 있다. app-server에 `thread/delete`가 있지만 보관한 대화에만 쓸 수 있다("must be in archived sessions directory"). 보관 → 삭제로 정리할 수 있는지 깨끗한 홈으로 탐침이 필요하다.
 - 공식 확장의 사이드바·기록 목록은 `currentAccountOnly`를 쓰지 않는다. 일부 기능(`activeAppServerScreens` 등)만 쓰므로, 원격에서 다른 계정으로 로그인하면 그 기능에서 빠질 수 있다(로그인 시험 때 확인).
 - E2E(2026-12-20, 격리 인스턴스 → `cm3588-local`, 원격 서버는 `remote.SSH.serverInstallPath`로 따로 설치, 원격 `~/.codex`는 백업 후 복원). 실제 대화의 사본을 시험 폴더 경로로 바꿔 썼다.
   - alpha(원격에 공식 Codex 확장 없음): Claude 1개는 옮겨지고, Codex는 안내 문구로 멈췄다.
@@ -188,13 +192,14 @@
 
 ## 다음 단계
 
-1. 마법사의 남은 클릭 경로([Move to <호스트>], [Reopen Remote Folder], Codex가 멈춘 카드에서 [Move Now] 다시 누르기)를 확인한다.
-2. 인터넷 중계: 원격 CONNECT 프록시 ↔ VS Code 명령 채널 ↔ 로컬, 허용 도메인. 원격 CLI에는 `HTTPS_PROXY`로 연결한다. Codex는 `http.proxy` 설정으로도 넘길 수 있다.
-3. 공식 확장 원격 설치·업데이트(폐쇄망 원격은 Marketplace에 닿지 않음). Codex 이전에는 원격 공식 Codex 확장이 필요하다.
-4. 원격 로그인 시험과 옮긴 대화 이어 가기 시험(Claude·Codex, 계정이 필요해 사용자와 함께).
-5. 회사 Windows PC의 실제 옛 Codex 대화로 경로 바꾸기 확인.
-6. 회사 Ubuntu 14.04(glibc 2.19)에서 공식 CLI 실행 여부.
-7. Marketplace publisher ID, 주석·문서 영문화.
+1. 마법사의 남은 클릭 경로([Move to <호스트>], [Reopen Remote Folder])를 확인한다.
+2. Codex 이전 뒤 로컬 색인 정리: 옮긴 대화가 로컬 Codex 목록에 남지 않게 한다(`thread/archive` → `thread/delete` 탐침 후, 로컬 파일 삭제를 이 방식으로 바꿀지 결정).
+3. 인터넷 중계: 원격 CONNECT 프록시 ↔ VS Code 명령 채널 ↔ 로컬, 허용 도메인. 원격 CLI에는 `HTTPS_PROXY`로 연결한다. Codex는 `http.proxy` 설정으로도 넘길 수 있다.
+4. 공식 확장 원격 설치·업데이트(폐쇄망 원격은 Marketplace에 닿지 않음). Codex 이전에는 원격 공식 Codex 확장이 필요하다.
+5. 원격 로그인 시험과 옮긴 대화 이어 가기 시험(Claude·Codex, 계정이 필요해 사용자와 함께).
+6. 회사 Windows PC의 실제 옛 Codex 대화로 경로 바꾸기 확인.
+7. 회사 Ubuntu 14.04(glibc 2.19)에서 공식 CLI 실행 여부.
+8. Marketplace publisher ID, 주석·문서 영문화.
 
 ## 개발 시 주의
 
@@ -214,7 +219,8 @@
     - `open -n -a "Visual Studio Code" --env HOME=<가짜 홈> --args --user-data-dir <dir> --extensions-dir <dir> --new-window [--folder-uri vscode-remote://ssh-remote+<호스트><경로>]`로 띄운다. 이미 떠 있는 인스턴스에 창을 더 열 때도 같은 명령을 쓴다(셸의 `code` CLI로 열면 셸 환경변수가 새 창에 넘어갈 수 있다).
     - 이렇게 다시 띄우면 이전 창들은 복원되지 않았다.
   - 원격 확장 로그는 원격의 `~/.vscode-server/data/logs/<시각>/exthost*/local.ai-agent-for-airgap-env-remote/`에 있다.
-  - 원격 서버도 따로 쓰려면 인스턴스 사용자 설정에 `"remote.SSH.serverInstallPath": {"<호스트>": "<원격 폴더>"}`를 둔다. 서버와 확장이 `<원격 폴더>/.vscode-server` 아래에 깔리고, 로그도 그 아래 `data/logs`에 있다. 원격 확장은 `<원격 폴더>/.vscode-server/cli/servers/Stable-<commit>/server/bin/code-server --extensions-dir <원격 폴더>/.vscode-server/extensions --install-extension <ID>`로 넣는다. 원격 `HOME`은 그대로라 `~/.claude`·`~/.codex`는 실제 것을 쓰므로, 시험 전에 백업하고 끝나면 되돌린다.
+  - 원격에서 시험 프로세스를 끌 때 `ssh <호스트> 'pkill -f <경로>'`처럼 패턴을 명령에 넣으면 그 명령을 실행하는 원격 셸도 패턴에 걸려 같이 꺼진다(exit 255). pid로 끄거나 `grep "[p]attern"` 꼴로 찾는다.
+  - 원격 서버도 따로 쓰려면 인스턴스 사용자 설정에 `"remote.SSH.serverInstallPath": {"<호스트>": "<원격 폴더>"}`를 둔다. 서버와 확장이 `<원격 폴더>/.vscode-server` 아래에 깔리고, 로그도 그 아래 `data/logs`에 있다. 원격 확장은 `<원격 폴더>/.vscode-server/cli/servers/Stable-<commit>/server/bin/code-server --extensions-dir <원격 폴더>/.vscode-server/extensions --install-extension <ID>`로 넣는다. 원격 `HOME`은 그대로라 `~/.claude`·`~/.codex`는 실제 것을 쓰므로, 시험 전에 백업하고 끝나면 되돌린다. 같은 머신의 다른 별칭(예: `cm3588-ext`)도 따로 지정한다. 빠뜨리면 그 별칭으로 연 창은 실제 `~/.vscode-server`를 쓴다.
   - 옛 Airlock이 있는 상태는 `name`이 `airlock`이고 명령 `airlock.attach`만 있는 빈 확장(vsce `--no-dependencies`로 패키징)으로 흉내 낸다. 실제 옛 Airlock을 격리 인스턴스에 설치하면 실제 `~/Library/Application Support/airlock/bin` wrapper를 덮어쓴다.
   - 회사 PC에서는 휴대용 VS Code(`%LOCALAPPDATA%\Temp\Home\VSCode-test\<버전>`)를 쓴다. 설치형 `code`로 띄우면 기본 인스턴스의 업데이트와 엉켜 "Code is currently being updated"로 실패했다.
   - Windows에서는 Git Bash가 아니라 PowerShell에서 띄운다. Git Bash의 `HOME=/c/Users/...`가 넘어가면 Codex가 `CODEX_HOME`을 POSIX 경로로 잡아 시작하지 못했다. `HOME`, `SHELL`, `MSYSTEM`도 지운다.

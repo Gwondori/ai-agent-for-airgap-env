@@ -6,26 +6,23 @@
  * thread/read 는 색인에 없는 대화 파일을 sessions/·archived_sessions/ 에서 찾아 색인에 넣고, 파일은 바꾸지 않는다(CLI 0.179 확인).
  */
 
-import { constants, realpathSync } from 'node:fs';
-import { access, utimes } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
+import { utimes } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
 import type { CodexIndexedThread, CodexIndexResult, CodexIndexThread, CodexLocation } from 'airgap-agent-common/codex';
+import { AppServerClient, isRunnable } from 'airgap-agent-common/codex-app-server';
+import { CLI_EXECUTABLE_KEY, cliRelativePath, CODEX_CONFIG_SECTION, CODEX_EXTENSION_ID } from 'airgap-agent-common/codex-cli';
 import { logger } from 'airgap-agent-common/logger';
 import * as vscode from 'vscode';
 
-import { AppServerClient, probeShellHome } from './adapter';
-import { chunk, cliRelativePath, CODEX_EXTENSION_ID, CODEX_HOME_ENV, isSameRollout, parseIndexRequest, resolveCodexHome, rolloutPath, shouldProbeShell } from './service';
+import { probeShellHome } from './adapter';
+import { chunk, CODEX_HOME_ENV, isSameRollout, parseIndexRequest, resolveCodexHome, rolloutPath, shouldProbeShell } from './service';
 
-/** 공식 Codex 확장의 설정 이름. 사용자가 CLI 를 직접 지정하면 확장은 그 CLI 를 실행한다. */
-const CODEX_SECTION = 'chatgpt';
-const CLI_EXECUTABLE_KEY = 'cliExecutable';
 const SHELL_ENV = 'SHELL';
 const RUST_LOG_ENV = 'RUST_LOG';
 const RUST_LOG_LEVEL = 'warn';
-const CLIENT_NAME = 'airgap_agent';
-const CLIENT_TITLE = 'AI Agent for Airgap Env';
 /** thread/list 의 includedThreadIds 최대 개수. */
 const LIST_PAGE_SIZE = 100;
 /** 색인 확인에서 빼지 않을 대화 종류. 생략하면 대화형만 찾으므로 모두 넣는다(app-server v2 ThreadSourceKind). */
@@ -39,15 +36,6 @@ async function resolveHome(): Promise<string> {
     return resolveCodexHome(env, probe, os.homedir(), (value) => realpathSync.native(value));
 }
 
-async function isExecutable(file: string): Promise<boolean> {
-    try {
-        await access(file, constants.X_OK);
-        return true;
-    } catch {
-        return false;
-    }
-}
-
 /** 원격 공식 Codex 확장과 그 확장이 실행하는 CLI. 사용자가 지정한 CLI 가 없으면 확장에 들어 있는 CLI 다. */
 async function findCli(): Promise<Omit<CodexLocation, 'codexHome'>> {
     const extension = vscode.extensions.getExtension(CODEX_EXTENSION_ID);
@@ -55,11 +43,11 @@ async function findCli(): Promise<Omit<CodexLocation, 'codexHome'>> {
         return {};
     }
     const version = typeof extension.packageJSON?.version === 'string' ? extension.packageJSON.version : undefined;
-    const configured = vscode.workspace.getConfiguration(CODEX_SECTION).get<unknown>(CLI_EXECUTABLE_KEY);
+    const configured = vscode.workspace.getConfiguration(CODEX_CONFIG_SECTION).get<unknown>(CLI_EXECUTABLE_KEY);
     const relative = cliRelativePath(process.platform, process.arch);
     const candidates = [typeof configured === 'string' ? configured.trim() : '', relative ? path.join(extension.extensionPath, relative) : ''].filter((value) => value.length > 0);
     for (const candidate of candidates) {
-        if (await isExecutable(candidate)) {
+        if (await isRunnable(candidate)) {
             return { cliPath: candidate, ...(version ? { extensionVersion: version } : {}) };
         }
     }
@@ -97,10 +85,8 @@ export async function codexIndex(raw: unknown, clientVersion: string): Promise<C
             results.set(thread.threadId, { threadId: thread.threadId, indexed: false, error: `could not set the modified time: ${err}` });
         }
     }
-    const client = AppServerClient.start(cliPath, { [CODEX_HOME_ENV]: codexHome, [RUST_LOG_ENV]: RUST_LOG_LEVEL }, os.homedir());
+    const client = await AppServerClient.connect(cliPath, { [CODEX_HOME_ENV]: codexHome, [RUST_LOG_ENV]: RUST_LOG_LEVEL }, os.homedir(), clientVersion);
     try {
-        await client.request('initialize', { clientInfo: { name: CLIENT_NAME, title: CLIENT_TITLE, version: clientVersion }, capabilities: { experimentalApi: true } });
-        client.notify('initialized');
         const read = await readThreads(client, ready, results);
         const listed = await listIndexed(client, read.map((thread) => thread.threadId));
         for (const thread of read) {

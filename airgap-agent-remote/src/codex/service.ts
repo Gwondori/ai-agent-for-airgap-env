@@ -14,8 +14,6 @@ import type { CodexIndexRequest, CodexIndexThread } from 'airgap-agent-common/co
 export const CODEX_HOME_ENV = 'CODEX_HOME';
 /** 환경변수가 없을 때 쓰는 홈 아래 Codex 홈 이름. */
 export const DEFAULT_CODEX_DIR_NAME = '.codex';
-/** 원격 공식 Codex 확장 ID. */
-export const CODEX_EXTENSION_ID = 'openai.chatgpt';
 /** 공식 확장이 로그인 셸을 확인하지 않는 원격 종류. */
 const LOCAL_LIKE_REMOTE = 'wsl';
 /** 공식 확장이 로그인 셸 확인을 건너뛰는 셸(`-l -i -c` 와 printf 를 그대로 쓸 수 없는 셸). */
@@ -23,12 +21,6 @@ const UNSUPPORTED_SHELLS = ['csh', 'tcsh', 'fish', 'nu', 'xonsh', 'pwsh', 'power
 /** 로그인 셸 출력에서 값을 찾는 표시. 공식 확장과 같은 값이다. */
 export const HOME_PROBE_START = '__CODEX_VSCODE_REMOTE_CODEX_HOME_START__';
 export const HOME_PROBE_END = '__CODEX_VSCODE_REMOTE_CODEX_HOME_END__';
-/** Node 플랫폼·아키텍처 → 공식 확장의 CLI 디렉터리 이름(`bin/<os>-<arch>`). */
-const CLI_OS: Record<string, string> = { aix: 'linux', android: 'linux', cygwin: 'linux', darwin: 'macos', freebsd: 'linux', haiku: 'linux', linux: 'linux', netbsd: 'linux', openbsd: 'linux', sunos: 'linux', win32: 'windows' };
-const CLI_ARCH: Record<string, string> = { arm64: 'aarch64', x64: 'x86_64' };
-const CLI_BIN_DIR = 'bin';
-const CLI_NAME = 'codex';
-const WINDOWS_EXECUTABLE_SUFFIX = '.exe';
 /** 대화 파일을 두는 Codex 홈 안의 폴더. */
 export const SESSION_DIRS = ['sessions', 'archived_sessions'];
 const ROLLOUT_NAME = /^rollout-[^/]*\.jsonl(?:\.zst)?$/;
@@ -102,17 +94,6 @@ export function resolveCodexHome(envCodexHome: string | undefined, probe: ShellH
     }
     const fromShell = probe ? probe.codexHome || codexHomeFromShellHome(probe.home, hostHome, realpath) : undefined;
     return fromShell ?? posix.join(hostHome, DEFAULT_CODEX_DIR_NAME);
-}
-
-/** 공식 확장 폴더 안의 CLI 상대경로(`bin/<os>-<arch>/codex`). 지원하지 않는 아키텍처면 undefined. */
-export function cliRelativePath(platform: string, arch: string): string | undefined {
-    const os = CLI_OS[platform];
-    const cpu = CLI_ARCH[arch];
-    if (!os || !cpu) {
-        return undefined;
-    }
-    const name = platform === 'win32' ? `${CLI_NAME}${WINDOWS_EXECUTABLE_SUFFIX}` : CLI_NAME;
-    return posix.join(CLI_BIN_DIR, `${os}-${cpu}`, name);
 }
 
 /** Codex 홈 기준 대화 파일 상대경로인지. sessions/·archived_sessions/ 아래의 rollout 파일만 받는다. */

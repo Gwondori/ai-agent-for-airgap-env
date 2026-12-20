@@ -9,9 +9,12 @@
         "./remote": "./src/remote/model.ts",
         "./claude-code": "./src/claude-code/model.ts",
         "./codex": "./src/codex/model.ts",
-        "./legacy": "./src/legacy/model.ts"
+        "./legacy": "./src/legacy/model.ts",
+        "./codex-cli": "./src/codex/cli.ts",
+        "./codex-app-server": "./src/codex/app-server.ts"
     },
     "scripts": {
-        "typecheck": "tsc --noEmit -p ."
+        "typecheck": "tsc --noEmit -p .",
+        "test": "vitest run"
     }
 }

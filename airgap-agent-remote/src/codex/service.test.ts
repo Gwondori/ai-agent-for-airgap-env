@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { chunk, cliRelativePath, codexHomeFromShellHome, HOME_PROBE_END, HOME_PROBE_START, homeProbeCommand, isRolloutPath, isSameRollout, parseHomeProbe, parseIndexRequest, resolveCodexHome, rolloutPath, shouldProbeShell } from './service';
+import { chunk, codexHomeFromShellHome, HOME_PROBE_END, HOME_PROBE_START, homeProbeCommand, isRolloutPath, isSameRollout, parseHomeProbe, parseIndexRequest, resolveCodexHome, rolloutPath, shouldProbeShell } from './service';
 
 const HOME = '/home/u';
 const THREAD = '01a16d47-0ecb-79b2-8d0d-fd4ea7e6efcf';
@@ -62,17 +62,6 @@ describe('Codex home like the official extension', () => {
     it('resolves a host home with parent segments', () => {
         expect(codexHomeFromShellHome('/home/u', '/home/x/../u', (value) => (value === '/home/x/../u' ? '/home/u' : value))).toBeUndefined();
         expect(codexHomeFromShellHome('/home/x/../u', '/home/x/../u', identity)).toBe('/home/u/.codex');
-    });
-});
-
-describe('Codex CLI location', () => {
-    it('maps the platform to the bundled binary folder', () => {
-        expect(cliRelativePath('linux', 'x64')).toBe('bin/linux-x86_64/codex');
-        expect(cliRelativePath('linux', 'arm64')).toBe('bin/linux-aarch64/codex');
-        expect(cliRelativePath('darwin', 'arm64')).toBe('bin/macos-aarch64/codex');
-        expect(cliRelativePath('win32', 'x64')).toBe('bin/windows-x86_64/codex.exe');
-        expect(cliRelativePath('linux', 'ia32')).toBeUndefined();
-        expect(cliRelativePath('plan9', 'x64')).toBeUndefined();
     });
 });
 

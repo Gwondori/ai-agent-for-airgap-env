@@ -13,8 +13,9 @@ export const PING_COMMAND = 'airgapAgentRemote.ping';
  * 로컬 확장과 원격 확장 사이 계약의 버전. 계약이 바뀌면 올린다.
  * 2: Claude Code 대화 기록 이전 명령(airgap-agent-common/claude-code) 추가.
  * 3: 옛 Airlock 원격 데이터 조사·정리 명령(airgap-agent-common/legacy) 추가.
+ * 4: Codex 대화 기록 이전 명령(airgap-agent-common/codex) 추가.
  */
-export const REMOTE_PROTOCOL_VERSION = 3;
+export const REMOTE_PROTOCOL_VERSION = 4;
 
 /** 상태 확인 응답. */
 export interface RemotePing {

@@ -8,6 +8,7 @@
         "./logger": "./src/core/logger.ts",
         "./remote": "./src/remote/model.ts",
         "./claude-code": "./src/claude-code/model.ts",
+        "./codex": "./src/codex/model.ts",
         "./legacy": "./src/legacy/model.ts"
     },
     "scripts": {

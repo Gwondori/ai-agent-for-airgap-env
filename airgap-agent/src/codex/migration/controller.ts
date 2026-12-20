@@ -10,6 +10,7 @@
 import * as path from 'node:path';
 
 import type { CodexIndexThread } from 'airgap-agent-common/codex';
+import type { AppServerClient } from 'airgap-agent-common/codex-app-server';
 import { logger } from 'airgap-agent-common/logger';
 import * as vscode from 'vscode';
 
@@ -43,6 +44,14 @@ interface ThreadOutcome {
     uploaded?: boolean;
 }
 
+/** 옮긴 대화를 PC 에서 지울 때 로컬 Codex CLI 를 찾고 실행하는 데 필요한 값. */
+export interface LocalCodexOptions {
+    /** 이 확장이 설치된 확장 설치 폴더. 원격 창에서는 여기서 로컬 공식 Codex 확장을 찾는다. */
+    extensionsDir: string;
+    /** app-server 에 알릴 이 확장의 버전. */
+    clientVersion: string;
+}
+
 /** 머리말 캐시 항목. 같은 크기·수정 시각이면 다시 읽지 않는다. */
 interface CachedHeader {
     size: number;
@@ -53,7 +62,7 @@ interface CachedHeader {
 export class CodexMigration {
     private readonly headers = new Map<string, CachedHeader>();
 
-    constructor(private readonly storageDir: string, private readonly sessions: () => Promise<LegacySession[]>) {}
+    constructor(private readonly storageDir: string, private readonly sessions: () => Promise<LegacySession[]>, private readonly localCodex: LocalCodexOptions) {}
 
     /** 모든 로컬 Codex 홈에서 옛 Airlock 대화를 찾아 원격 폴더별로 묶는다. */
     async findLocal(): Promise<FoundCodexConversations[]> {
@@ -228,29 +237,97 @@ export class CodexMigration {
         return updated;
     }
 
-    /** 원격 색인에서 확인한 대화를 PC 에서 지운다. 읽은 뒤 바뀐 파일은 지우지 않고 changed 로 바꾼다. */
+    /**
+     * 원격 색인에서 확인한 대화를 PC 에서 지운다. 읽은 뒤 바뀐 파일은 지우지 않고 changed 로 바꾼다.
+     * 로컬 Codex CLI 가 있으면 thread/delete 로 지워 로컬 Codex 색인과 이름 기록도 함께 정리한다. 파일만 지우면 로컬 Codex 목록에 열리지 않는 대화가 남는다.
+     */
     private async deleteLocalCopies(codexHome: string, outcomes: ThreadOutcome[]): Promise<ThreadOutcome[]> {
+        const log = logger();
+        const client = outcomes.some((item) => isSafeToDelete(item.outcome)) ? await this.openLocalCodex(codexHome) : undefined;
         const result: ThreadOutcome[] = [];
-        for (const item of outcomes) {
-            if (!isSafeToDelete(item.outcome)) {
-                result.push(item);
-                continue;
+        let unlisted = 0;
+        try {
+            for (const item of outcomes) {
+                if (!isSafeToDelete(item.outcome)) {
+                    result.push(item);
+                    continue;
+                }
+                const local = adapter.localPath(codexHome, item.thread.file.relativePath);
+                if (!isUnchanged(item.before ?? item.thread.file, await shared.statFile(local))) {
+                    result.push({ ...item, outcome: 'changed' });
+                    continue;
+                }
+                try {
+                    if (await this.deleteThread(client, local, item.thread.threadId)) {
+                        unlisted += 1;
+                    }
+                    this.headers.delete(local);
+                    result.push(item);
+                } catch (err) {
+                    log.warn(`could not delete ${local}: ${err}`);
+                    result.push({ ...item, outcome: 'failed' });
+                }
             }
-            const local = adapter.localPath(codexHome, item.thread.file.relativePath);
-            if (!isUnchanged(item.before ?? item.thread.file, await shared.statFile(local))) {
-                result.push({ ...item, outcome: 'changed' });
-                continue;
-            }
-            try {
-                await shared.deleteLocalFile(local);
-                this.headers.delete(local);
-                result.push(item);
-            } catch (err) {
-                logger().warn(`could not delete ${local}: ${err}`);
-                result.push({ ...item, outcome: 'failed' });
-            }
+        } finally {
+            await client?.close();
+        }
+        if (client) {
+            log.info(`removed ${unlisted} moved Codex chat(s) from the local Codex history`);
         }
         return result;
+    }
+
+    /** 로컬 Codex app-server. CLI 가 없거나 시작하지 못하면 undefined 이고, 그때는 대화 파일만 지운다. */
+    private async openLocalCodex(codexHome: string): Promise<AppServerClient | undefined> {
+        const log = logger();
+        const cli = await adapter.findLocalCli(this.localCodex.extensionsDir);
+        if (!cli) {
+            log.info('no local Codex CLI found; deleting the moved chat files only, so the local Codex history may still list them');
+            return undefined;
+        }
+        try {
+            const client = await adapter.connectLocalCodex(cli, codexHome, this.localCodex.clientVersion);
+            log.info(`using the local Codex CLI ${cli} to remove the moved chats from the local Codex history`);
+            return client;
+        } catch (err) {
+            log.warn(`could not start the local Codex CLI ${cli}; deleting the moved chat files only: ${err}`);
+            return undefined;
+        }
+    }
+
+    /**
+     * 대화 하나를 PC 에서 지운다. 로컬 Codex 가 이 대화를 이 파일로 알고 있으면 Codex 가 파일과 색인을 지우게 하고, 로컬 Codex 목록에서 뺐으면 true 를 반환한다.
+     * thread/delete 는 Codex 가 아는 경로의 파일을 지우므로, 같은 ID 의 다른 파일(사용자가 복사해 둔 것 등)을 알고 있으면 쓰지 않는다. 파일이 남으면 직접 지운다.
+     */
+    private async deleteThread(client: AppServerClient | undefined, local: string, threadId: string): Promise<boolean> {
+        let unlisted = false;
+        if (client && (await this.isListedAt(client, threadId, local))) {
+            try {
+                await client.request('thread/delete', { threadId });
+                unlisted = true;
+            } catch (err) {
+                logger().warn(`the local Codex could not delete ${threadId}; deleting the file only: ${err}`);
+            }
+        }
+        if (await shared.statFile(local)) {
+            await shared.deleteLocalFile(local);
+        }
+        return unlisted;
+    }
+
+    /** 로컬 Codex 가 이 대화를 이 파일로 알고 있는지. thread/read 는 색인에 없는 대화를 찾아 색인에 넣는다. */
+    private async isListedAt(client: AppServerClient, threadId: string, local: string): Promise<boolean> {
+        try {
+            const result = (await client.request('thread/read', { threadId, includeTurns: false })) as { thread?: { path?: unknown } } | undefined;
+            const reported = result?.thread?.path;
+            if (typeof reported === 'string' && (await adapter.isSameLocalFile(reported, local))) {
+                return true;
+            }
+            logger().info(`the local Codex has ${threadId} at ${String(reported)}, not ${local}; deleting the file only`);
+        } catch (err) {
+            logger().warn(`the local Codex could not read ${threadId}; deleting the file only: ${err}`);
+        }
+        return false;
     }
 
     private finishedFile(): string {

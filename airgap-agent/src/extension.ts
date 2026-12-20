@@ -6,6 +6,8 @@
  * 3) 원격 창: 원격 확장을 설치·업데이트한다.
  */
 
+import * as path from 'node:path';
+
 import { initLogger, logger } from 'airgap-agent-common/logger';
 import * as vscode from 'vscode';
 
@@ -21,7 +23,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const legacy = new LegacyGuard(context);
     const sessions = () => legacy.savedSessions();
     const migration = new ClaudeMigration(context.globalStorageUri.fsPath, sessions);
-    const codexMigration = new CodexMigration(context.globalStorageUri.fsPath, sessions);
+    const codexMigration = new CodexMigration(context.globalStorageUri.fsPath, sessions, { extensionsDir: path.dirname(context.extensionPath), clientVersion: context.extension.packageJSON.version });
     const wizard = new SetupWizard(context, legacy, migration, codexMigration);
     context.subscriptions.push(legacy, wizard, vscode.commands.registerCommand(OPEN_SETUP_COMMAND, () => wizard.open()));
     const ready = await legacy.start();

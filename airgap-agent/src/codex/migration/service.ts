@@ -10,11 +10,13 @@
 
 import { posix } from 'node:path';
 
+import { CODEX_EXTENSION_ID } from 'airgap-agent-common/codex-cli';
+
 import type { MigrationFile } from '../../core/migration/model';
 import { closingQuote, toBuffer } from '../../core/migration/service';
 import type { LegacySession } from '../../legacy/model';
 
-import type { CodexConversations, CodexThread, RolloutHeader } from './model';
+import type { CodexConversations, CodexThread, InstalledCodexExtension, RolloutHeader } from './model';
 
 /** 환경변수가 없을 때 Codex 가 쓰는 홈 아래 Codex 홈 이름. */
 export const DEFAULT_CODEX_DIR_NAME = '.codex';
@@ -24,6 +26,11 @@ export const SESSION_DIRS = ['sessions', 'archived_sessions'];
 export const SESSION_INDEX_FILE = 'session_index.jsonl';
 /** zstd 로 압축한 대화 파일 끝. */
 export const COMPRESSED_SUFFIX = '.zst';
+
+/** 확장 설치 폴더 안의 공식 Codex 확장 폴더 이름 앞부분. 뒤에 버전과 플랫폼이 붙는다. */
+const CODEX_EXTENSION_DIR_PREFIX = `${CODEX_EXTENSION_ID}-`;
+const VERSION_SEPARATOR = '.';
+const VERSION_NUMBER = /^\d+/;
 
 const ROLLOUT_FILE = /^rollout-.*-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$/i;
 /** 옛 Airlock 이 Codex 에 등록한 원격 환경 ID. 뒤의 16자리 16진수가 shadow 이름이다(옛 코드 environmentIdFor). */
@@ -247,4 +254,48 @@ function compareText(a: string, b: string): number {
         return -1;
     }
     return a > b ? 1 : 0;
+}
+
+/** 확장 설치 폴더 안의 폴더가 공식 Codex 확장의 것일 수 있는지(`openai.chatgpt-<버전>[-<플랫폼>]`). 대소문자를 구분하지 않는다. */
+export function isCodexExtensionDirName(name: string): boolean {
+    return name.toLowerCase().startsWith(CODEX_EXTENSION_DIR_PREFIX);
+}
+
+/** VS Code 가 지울 예정으로 표시한 확장 폴더 이름(확장 설치 폴더의 `.obsolete`, `{"<폴더 이름>": true}`). 읽을 수 없으면 빈 집합. */
+export function parseObsolete(text: string | undefined): Set<string> {
+    if (!text) {
+        return new Set();
+    }
+    try {
+        const value = JSON.parse(text) as unknown;
+        if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+            return new Set();
+        }
+        return new Set(Object.entries(value).filter(([, marked]) => marked === true).map(([name]) => name));
+    } catch {
+        return new Set();
+    }
+}
+
+/** 점으로 나눈 버전을 숫자로 비교한다. 각 부분의 숫자가 아닌 꼬리(`-preview` 등)는 무시하고, 없는 부분은 0 으로 본다. */
+export function compareVersions(a: string, b: string): number {
+    const left = a.split(VERSION_SEPARATOR);
+    const right = b.split(VERSION_SEPARATOR);
+    for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+        const diff = versionPart(left[index]) - versionPart(right[index]);
+        if (diff !== 0) {
+            return diff;
+        }
+    }
+    return 0;
+}
+
+function versionPart(part: string | undefined): number {
+    const digits = part?.match(VERSION_NUMBER)?.[0];
+    return digits ? Number(digits) : 0;
+}
+
+/** 설치된 공식 Codex 확장 중 쓸 것. VS Code 가 지울 예정으로 표시한 폴더는 빼고 가장 높은 버전을 고른다. */
+export function pickCodexExtension(found: InstalledCodexExtension[], obsolete: ReadonlySet<string>): InstalledCodexExtension | undefined {
+    return found.filter((item) => !obsolete.has(item.dirName)).sort((a, b) => compareVersions(b.version, a.version))[0];
 }

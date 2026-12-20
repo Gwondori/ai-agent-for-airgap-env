@@ -3,7 +3,7 @@
     "displayName": "AI Agent for Airgap Env",
     "description": "Runs the official Claude Code and Codex extensions on an air-gapped remote host and relays their internet access through your local machine.",
     "publisher": "local",
-    "version": "0.1.4",
+    "version": "0.1.5",
     "license": "MIT",
     "icon": "media/icon.png",
     "engines": {

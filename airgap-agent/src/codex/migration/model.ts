@@ -44,3 +44,11 @@ export interface CodexConversations {
     /** 가장 최근에 바뀐 대화 파일의 수정 시각. */
     lastModifiedMs: number;
 }
+
+/** 확장 설치 폴더에서 찾은 공식 Codex 확장 하나. */
+export interface InstalledCodexExtension {
+    /** 확장 설치 폴더 안의 폴더 이름(`openai.chatgpt-<버전>[-<플랫폼>]`). */
+    dirName: string;
+    extensionPath: string;
+    version: string;
+}

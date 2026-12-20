@@ -3,7 +3,7 @@
     "displayName": "AI Agent for Airgap Env (Remote)",
     "description": "Remote side of AI Agent for Airgap Env. The local extension installs it on the remote host.",
     "publisher": "local",
-    "version": "0.1.4",
+    "version": "0.1.5",
     "license": "MIT",
     "icon": "media/icon.png",
     "engines": {

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { LegacySession } from '../../legacy/model';
 
 import type { RolloutHeader } from './model';
-import { codexGroupId, groupThreads, isCompressed, isRolloutFileName, localCodexHomes, parseThreadNames, remoteRolloutPath, rewriteShadowPaths, rolloutVariants, scanHeaderLine, shadowPathToRemote, threadIdFromFileName, uncompressedName } from './service';
+import { codexGroupId, compareVersions, groupThreads, isCodexExtensionDirName, isCompressed, isRolloutFileName, localCodexHomes, parseObsolete, parseThreadNames, pickCodexExtension, remoteRolloutPath, rewriteShadowPaths, rolloutVariants, scanHeaderLine, shadowPathToRemote, threadIdFromFileName, uncompressedName } from './service';
 
 const KEY = 'f1c0e01ff8ded69a';
 const OTHER_KEY = 'aca85187361fd52b';
@@ -173,5 +173,38 @@ describe('rewriteShadowPaths', () => {
         expect(first.endsWith('\r')).toBe(true);
         expect(JSON.parse(first)).toEqual({ text: `say "${KEY}"`, [REMOTE]: 1, cwd: REMOTE });
         expect(JSON.parse(second)).toEqual({ cwd: REMOTE });
+    });
+});
+
+describe('local Codex CLI', () => {
+    it('recognizes the official Codex extension folders', () => {
+        expect(isCodexExtensionDirName('openai.chatgpt-26.1215.41732-darwin-arm64')).toBe(true);
+        expect(isCodexExtensionDirName('OpenAI.ChatGPT-26.1215.41732')).toBe(true);
+        expect(isCodexExtensionDirName('openai.codex-audio-26.1215.41732')).toBe(false);
+        expect(isCodexExtensionDirName('openai.chatgpt')).toBe(false);
+    });
+
+    it('reads the folders VS Code is about to remove', () => {
+        expect([...parseObsolete('{"openai.chatgpt-26.1.0-darwin-arm64":true,"other-1.0.0":false}')]).toEqual(['openai.chatgpt-26.1.0-darwin-arm64']);
+        expect(parseObsolete(undefined).size).toBe(0);
+        expect(parseObsolete('not json').size).toBe(0);
+        expect(parseObsolete('["a"]').size).toBe(0);
+    });
+
+    it('compares versions part by part as numbers', () => {
+        expect(compareVersions('26.1215.41732', '26.999.99999')).toBeGreaterThan(0);
+        expect(compareVersions('26.1215.41732', '26.1215.41732')).toBe(0);
+        expect(compareVersions('1.10.0', '1.9.9')).toBeGreaterThan(0);
+        expect(compareVersions('1.2', '1.2.0')).toBe(0);
+        expect(compareVersions('1.2.3-preview', '1.2.4')).toBeLessThan(0);
+    });
+
+    it('picks the newest installed extension that VS Code keeps', () => {
+        const old = { dirName: 'openai.chatgpt-26.1100.1-darwin-arm64', extensionPath: '/e/old', version: '26.1100.1' };
+        const current = { dirName: 'openai.chatgpt-26.1215.41732-darwin-arm64', extensionPath: '/e/current', version: '26.1215.41732' };
+        const newer = { dirName: 'openai.chatgpt-26.1300.1-darwin-arm64', extensionPath: '/e/newer', version: '26.1300.1' };
+        expect(pickCodexExtension([old, current], new Set())).toBe(current);
+        expect(pickCodexExtension([old, newer, current], new Set([newer.dirName]))).toBe(current);
+        expect(pickCodexExtension([], new Set())).toBeUndefined();
     });
 });

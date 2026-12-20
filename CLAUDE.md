@@ -42,7 +42,7 @@
 |---|---|
 | `airgap-agent/` | 로컬(UI) 확장. 옛 Airlock 확인·정리, 원격 확장 설치, 처음 실행 마법사, 대화 기록 이전, (예정) 인터넷 중계 |
 | `airgap-agent-remote/` | 원격(workspace) 확장. 버전 확인(`ping`), 설치 상태 확인(`inventory`), Claude 대화 기록 위치(`claudeLocation`)와 수정 시각 지정(`claudeSetModifiedTimes`), Codex 홈·CLI 위치(`codexLocation`)와 색인(`codexIndex`), 옛 Airlock 흔적 조사·정리(`legacyRemoteData`, `cleanLegacyRemoteData`), (예정) 프록시 |
-| `airgap-agent-common/` | 두 확장이 공유하는 코드(로거 `airgap-agent-common/logger`, 원격 명령 계약 `airgap-agent-common/remote`·`airgap-agent-common/claude-code`·`airgap-agent-common/codex`·`airgap-agent-common/legacy`). TS 소스로 참조되어 각 확장에 번들된다 |
+| `airgap-agent-common/` | 두 확장이 공유하는 코드(로거 `airgap-agent-common/logger`, 원격 명령 계약 `airgap-agent-common/remote`·`airgap-agent-common/claude-code`·`airgap-agent-common/codex`·`airgap-agent-common/legacy`, 공식 Codex CLI 위치 `airgap-agent-common/codex-cli`, app-server 클라이언트 `airgap-agent-common/codex-app-server`). TS 소스로 참조되어 각 확장에 번들된다 |
 | `scripts/` | 빌드(`build-extension.mjs`), 패키징(`bundle.mjs`: 원격 확장 vsix를 로컬 확장의 `resources/`에 넣음), 원격 개발 설치(`deploy-remote.sh`), 아이콘(`render-icons.mjs`), 버전(`set-version.mjs`) |
 | `docs/legacy/` | 옛 Airlock 문서와 실험 기록 |
 
@@ -140,7 +140,9 @@
   - 검증: 다시 만든 원본에서 계산한 기대값과 원격 파일의 해시·수정 시각이 모두 일치했다(충돌 파일 제외). 로컬에 남은 충돌 파일은 원본 그대로였다.
   - 2026-12-20 사용자가 직접 누름(Claude·Codex 카드, 한 창): 로컬 창에서 delta(`cm3588-ext`) [Open Here and Move] → 같은 창이 delta로 바뀌어 옮김 → epsilon(`cm3588-local`) [Open Here and Move] → 같은 창이 epsilon으로 바뀌어 옮김 → zeta(같은 호스트, 원격에 폴더 없음) [Move Now] → 확인 창 → [Move Anyway]로 옮김(폴더는 만들지 않음). 실패했던 alpha의 Codex도 다시 눌러 옮겼다(원격에 공식 Codex 확장을 깐 뒤, 창을 다시 열지 않고).
   - 검증: 해시·수정 시각·cwd·Codex 색인이 모두 맞았고, 로컬에는 옛 Airlock 대화가 아닌 것만 남았다.
-  - 아직 누르지 않은 것: [Move to <호스트>], [Reopen Remote Folder](옛 Airlock 워크스페이스 창), ⑤ [Try Again], 저장 안 한 파일이 있을 때 [Open Here and Move] 취소.
+  - 2026-12-20 사용자가 직접 누름(0.1.5, 로컬 Codex 목록 정리 포함): `cm3588-local:codex-eta` 창에서 theta(같은 호스트) [Move Now] → eta(출처 `cm3588-ext`) [Move to cm3588-local] → 확인 → 옮김. 이어서 옛 Airlock 워크스페이스 창(theta)에서 ③ [Reopen Remote Folder] → 같은 창이 원격 theta 폴더로 다시 열리고 마법사가 자동으로 뜸 → 새로 넣은 theta 대화 [Move Now].
+  - 검증: 원격 해시·수정 시각·cwd·Codex 색인(이름 포함)이 기대값과 맞았다. 로컬 대화 파일, 로컬 `state_5.sqlite`의 행, `session_index.jsonl`의 이름 줄이 모두 지워졌고, 옛 Airlock 대화가 아닌 것은 그대로였다.
+  - 아직 누르지 않은 것: ⑤ [Try Again], 저장 안 한 파일이 있을 때 [Open Here and Move] 취소.
 
 ## Codex 대화 기록 이전 규칙 (`airgap-agent/src/codex/migration/`, `airgap-agent-remote/src/codex/`)
 
@@ -159,15 +161,21 @@
   2. `thread/read`(includeTurns false)로 읽는다. 읽을 때 색인을 고친다. 이름이 있으면 `thread/name/set`을 보낸다.
   3. 사이드바와 같은 `thread/list`(`useStateDbOnly`, `includedThreadIds`, 보관·보관 안 함 둘 다, sourceKinds 전부, modelProviders `[]`)로 색인에 있는지 확인한다.
   - 같은 thread id가 다른 경로로 이미 있으면(`existingPath`) 이번에 올린 파일을 지우고 `conflict`로 로컬에 남긴다.
-- 순서(`CodexMigration.move`): 잠금 → 원격 위치 → 대화마다 올리고 다시 읽어 비교(`present`·`conflict`는 압축을 푼 내용으로 판단) → 색인 → 로컬 파일이 계획 때와 같으면 삭제 → 실패가 없으면 `codex-migration.json`에 기록.
+- 순서(`CodexMigration.move`): 잠금 → 원격 위치 → 대화마다 올리고 다시 읽어 비교(`present`·`conflict`는 압축을 푼 내용으로 판단) → 색인 → 로컬 파일이 계획 때와 같으면 로컬 Codex로 삭제 → 실패가 없으면 `codex-migration.json`에 기록.
 - 색인용 app-server도 시작할 때 `auth.json`으로 토큰 갱신과 모델 목록 요청을 한다(인터넷). 갱신에 성공하면 `auth.json`을 고쳐 쓴다. 공식 확장이 창마다 띄우는 app-server와 같은 동작이다. 폐쇄망에서는 실패해도 색인에는 영향이 없다(2026-12-20, 4월 토큰으로 갱신 실패, `auth.json` 그대로).
-- 로컬 색인은 그대로 남는다(2026-12-20 확인): 로컬 rollout을 지워도 로컬 `state_5.sqlite`에는 그 대화가 남아, `useStateDbOnly` 목록(사이드바)에 계속 나온다(전체 다시 훑기에는 안 나온다). 로컬에서도 Codex를 쓰면 열리지 않는 대화가 보일 수 있다. app-server에 `thread/delete`가 있지만 보관한 대화에만 쓸 수 있다("must be in archived sessions directory"). 보관 → 삭제로 정리할 수 있는지 깨끗한 홈으로 탐침이 필요하다.
+- 로컬 사본 삭제(`deleteLocalCopies`): 파일만 지우면 로컬 `state_5.sqlite`에 대화가 남아 로컬 Codex 사이드바(`useStateDbOnly`)에 열리지 않는 대화로 계속 나온다(2026-12-20 확인). 그래서 로컬 공식 CLI를 app-server로 실행해 `thread/delete`로 지운다.
+  - 로컬 CLI 찾는 순서(`findLocalCli`): `chatgpt.cliExecutable`(옛 wrapper 제외) → 이 창의 로컬 확장 호스트에서 실행 중인 `openai.chatgpt` → 확장 설치 폴더(`path.dirname(context.extensionPath)`)의 `openai.chatgpt-*` 중 `.obsolete`에 없는 가장 높은 버전. 원격 창에서는 공식 확장이 원격에서 실행되므로 세 번째로 찾는다. 실행할 수 있는 첫 번째를 쓴다.
+  - 지우기 전에 `thread/read`로 Codex가 아는 경로를 받아, 지울 파일과 같은 파일인지 장치 번호·inode로 비교한다. Codex는 심볼릭 링크를 푼 경로를, 압축 대화는 `.zst`를 뺀 이름으로 알려 주기 때문이다. `thread/delete`는 Codex가 아는 경로의 파일을 지우므로, 다른 파일(같은 ID의 복사본)이면 쓰지 않고 파일만 지운다.
+  - CLI가 없거나 시작하지 못하면 파일만 지운다(로그에 남긴다). `thread/delete`가 실패하거나 지운 뒤에도 파일이 남으면 직접 지운다.
+  - app-server 탐침(2026-12-20, CLI 0.179, 깨끗한 홈): `thread/delete`는 보관 여부와 관계없이 파일, `threads` 행, `session_index.jsonl`의 이름 줄을 지운다. 파일이 이미 없으면 행만 지운다. 모르는 ID는 오류 -32600 "no rollout found for thread id". `thread/archive`는 내용을 바꾸지 않고 `archived_sessions`로 옮긴다. 앞서 본 "must be in archived sessions directory"는 Codex 홈을 통째로 복사해 DB의 절대경로가 어긋났기 때문이었다.
+  - `backfill_state.last_watermark`에 지운 파일 경로가 남을 수 있지만 훑기 위치 표시일 뿐이다.
 - 공식 확장의 사이드바·기록 목록은 `currentAccountOnly`를 쓰지 않는다. 일부 기능(`activeAppServerScreens` 등)만 쓰므로, 원격에서 다른 계정으로 로그인하면 그 기능에서 빠질 수 있다(로그인 시험 때 확인).
 - E2E(2026-12-20, 격리 인스턴스 → `cm3588-local`, 원격 서버는 `remote.SSH.serverInstallPath`로 따로 설치, 원격 `~/.codex`는 백업 후 복원). 실제 대화의 사본을 시험 폴더 경로로 바꿔 썼다.
   - alpha(원격에 공식 Codex 확장 없음): Claude 1개는 옮겨지고, Codex는 안내 문구로 멈췄다.
   - beta(Windows 흉내, `.zst`): shadow 경로 85개를 바꿔 `.jsonl`로 올렸다. Windows 경로로 바꾸기 전 원본과 바이트까지 같았다.
   - gamma(옛 세션 정보 없음, 그 폴더 창에서 알아봄): Claude 1개와 Codex 2개(보관 1개)를 옮겼다. `.zst`는 해시가 같았다.
   - 원격 CLI의 사이드바 요청에 이름, cwd, updatedAt(=원래 수정 시각)이 맞게 나왔다. 보관 대화는 보관 목록에 나왔다. 수정 시각 5개가 모두 그대로였다. 옛 Airlock 대화가 아닌 것은 로컬에 남았다.
+  - 로컬 목록 정리(0.1.5, 격리 인스턴스에 로컬 `openai.chatgpt`를 깔아 둠): 로그에 확장 설치 폴더에서 찾은 CLI와 "removed N moved Codex chat(s) from the local Codex history"가 남았고, 로컬 `threads`에는 옛 Airlock 대화가 아닌 1개만 남았다.
 
 ## VS Code·공식 확장 동작 기록 (방식과 무관하게 유효)
 
@@ -192,14 +200,12 @@
 
 ## 다음 단계
 
-1. 마법사의 남은 클릭 경로([Move to <호스트>], [Reopen Remote Folder])를 확인한다.
-2. Codex 이전 뒤 로컬 색인 정리: 옮긴 대화가 로컬 Codex 목록에 남지 않게 한다(`thread/archive` → `thread/delete` 탐침 후, 로컬 파일 삭제를 이 방식으로 바꿀지 결정).
-3. 인터넷 중계: 원격 CONNECT 프록시 ↔ VS Code 명령 채널 ↔ 로컬, 허용 도메인. 원격 CLI에는 `HTTPS_PROXY`로 연결한다. Codex는 `http.proxy` 설정으로도 넘길 수 있다.
-4. 공식 확장 원격 설치·업데이트(폐쇄망 원격은 Marketplace에 닿지 않음). Codex 이전에는 원격 공식 Codex 확장이 필요하다.
-5. 원격 로그인 시험과 옮긴 대화 이어 가기 시험(Claude·Codex, 계정이 필요해 사용자와 함께).
-6. 회사 Windows PC의 실제 옛 Codex 대화로 경로 바꾸기 확인.
-7. 회사 Ubuntu 14.04(glibc 2.19)에서 공식 CLI 실행 여부.
-8. Marketplace publisher ID, 주석·문서 영문화.
+1. 인터넷 중계: 원격 CONNECT 프록시 ↔ VS Code 명령 채널 ↔ 로컬, 허용 도메인. 원격 CLI에는 `HTTPS_PROXY`로 연결한다. Codex는 `http.proxy` 설정으로도 넘길 수 있다.
+2. 공식 확장 원격 설치·업데이트(폐쇄망 원격은 Marketplace에 닿지 않음). Codex 이전에는 원격 공식 Codex 확장이 필요하다.
+3. 원격 로그인 시험과 옮긴 대화 이어 가기 시험(Claude·Codex, 계정이 필요해 사용자와 함께).
+4. 회사 Windows PC의 실제 옛 Codex 대화로 경로 바꾸기와 로컬 목록 정리 확인(Windows에서 inode 비교가 되는지 포함).
+5. 회사 Ubuntu 14.04(glibc 2.19)에서 공식 CLI 실행 여부.
+6. Marketplace publisher ID, 주석·문서 영문화.
 
 ## 개발 시 주의
 
@@ -218,6 +224,7 @@
     - `HOME`만 바꾸면 macOS가 로그인 키체인을 찾지 못한다. 가짜 홈에 `Library`와 `.ssh`를 실제 폴더로 이어 둔다. 사용자 설정에는 `"remote.SSH.configFile": "<실제 홈>/.ssh/config"`를 둔다.
     - `open -n -a "Visual Studio Code" --env HOME=<가짜 홈> --args --user-data-dir <dir> --extensions-dir <dir> --new-window [--folder-uri vscode-remote://ssh-remote+<호스트><경로>]`로 띄운다. 이미 떠 있는 인스턴스에 창을 더 열 때도 같은 명령을 쓴다(셸의 `code` CLI로 열면 셸 환경변수가 새 창에 넘어갈 수 있다).
     - 이렇게 다시 띄우면 이전 창들은 복원되지 않았다.
+  - 떠 있는 인스턴스에 다시 묶은 vsix를 넣을 때는 `"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" --user-data-dir <dir> --extensions-dir <dir> --install-extension <vsix> --force`를 쓴다(버전이 같아도 바뀐다). 셸의 `code`가 함수·별칭이면 `env -u ... code`로 부를 수 없다. 열린 창은 다시 로드하거나 폴더를 다시 열어야 새 코드가 올라온다.
   - 원격 확장 로그는 원격의 `~/.vscode-server/data/logs/<시각>/exthost*/local.ai-agent-for-airgap-env-remote/`에 있다.
   - 원격에서 시험 프로세스를 끌 때 `ssh <호스트> 'pkill -f <경로>'`처럼 패턴을 명령에 넣으면 그 명령을 실행하는 원격 셸도 패턴에 걸려 같이 꺼진다(exit 255). pid로 끄거나 `grep "[p]attern"` 꼴로 찾는다.
   - 원격 서버도 따로 쓰려면 인스턴스 사용자 설정에 `"remote.SSH.serverInstallPath": {"<호스트>": "<원격 폴더>"}`를 둔다. 서버와 확장이 `<원격 폴더>/.vscode-server` 아래에 깔리고, 로그도 그 아래 `data/logs`에 있다. 원격 확장은 `<원격 폴더>/.vscode-server/cli/servers/Stable-<commit>/server/bin/code-server --extensions-dir <원격 폴더>/.vscode-server/extensions --install-extension <ID>`로 넣는다. 원격 `HOME`은 그대로라 `~/.claude`·`~/.codex`는 실제 것을 쓰므로, 시험 전에 백업하고 끝나면 되돌린다. 같은 머신의 다른 별칭(예: `cm3588-ext`)도 따로 지정한다. 빠뜨리면 그 별칭으로 연 창은 실제 `~/.vscode-server`를 쓴다.

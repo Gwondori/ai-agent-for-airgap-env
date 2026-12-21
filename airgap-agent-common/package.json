@@ -11,7 +11,10 @@
         "./codex": "./src/codex/model.ts",
         "./legacy": "./src/legacy/model.ts",
         "./codex-cli": "./src/codex/cli.ts",
-        "./codex-app-server": "./src/codex/app-server.ts"
+        "./codex-app-server": "./src/codex/app-server.ts",
+        "./relay": "./src/relay/model.ts",
+        "./relay-service": "./src/relay/service.ts",
+        "./relay-socket": "./src/relay/socket.ts"
     },
     "scripts": {
         "typecheck": "tsc --noEmit -p .",

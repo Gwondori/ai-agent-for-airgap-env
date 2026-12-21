@@ -15,8 +15,9 @@ export const PING_COMMAND = 'airgapAgentRemote.ping';
  * 3: 옛 Airlock 원격 데이터 조사·정리 명령(airgap-agent-common/legacy) 추가.
  * 4: Codex 대화 기록 이전 명령(airgap-agent-common/codex) 추가.
  * 5: Claude Code 위치 응답에 대화 보관 기간(ClaudeLocation.retention) 추가.
+ * 6: 인터넷 중계 명령(airgap-agent-common/relay) 추가.
  */
-export const REMOTE_PROTOCOL_VERSION = 5;
+export const REMOTE_PROTOCOL_VERSION = 6;
 
 /** 상태 확인 응답. */
 export interface RemotePing {

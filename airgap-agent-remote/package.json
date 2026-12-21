@@ -13,7 +13,9 @@
         "workspace"
     ],
     "main": "./dist/extension.js",
-    "activationEvents": [],
+    "activationEvents": [
+        "onStartupFinished"
+    ],
     "contributes": {
         "commands": [
             {
@@ -55,6 +57,31 @@
                 "command": "airgapAgentRemote.cleanLegacyRemoteData",
                 "title": "Clean Up Old Airlock Data (internal)",
                 "category": "Airgap Agent"
+            },
+            {
+                "command": "airgapAgentRemote.relayPrepare",
+                "title": "Prepare Relay (internal)",
+                "category": "Airgap Agent"
+            },
+            {
+                "command": "airgapAgentRemote.relayStatus",
+                "title": "Relay Status (internal)",
+                "category": "Airgap Agent"
+            },
+            {
+                "command": "airgapAgentRemote.relayStart",
+                "title": "Start Relay (internal)",
+                "category": "Airgap Agent"
+            },
+            {
+                "command": "airgapAgentRemote.relayEvents",
+                "title": "Relay Events (internal)",
+                "category": "Airgap Agent"
+            },
+            {
+                "command": "airgapAgentRemote.relayStop",
+                "title": "Stop Relay (internal)",
+                "category": "Airgap Agent"
             }
         ],
         "menus": {
@@ -89,6 +116,26 @@
                 },
                 {
                     "command": "airgapAgentRemote.cleanLegacyRemoteData",
+                    "when": "false"
+                },
+                {
+                    "command": "airgapAgentRemote.relayPrepare",
+                    "when": "false"
+                },
+                {
+                    "command": "airgapAgentRemote.relayStatus",
+                    "when": "false"
+                },
+                {
+                    "command": "airgapAgentRemote.relayStart",
+                    "when": "false"
+                },
+                {
+                    "command": "airgapAgentRemote.relayEvents",
+                    "when": "false"
+                },
+                {
+                    "command": "airgapAgentRemote.relayStop",
                     "when": "false"
                 }
             ]

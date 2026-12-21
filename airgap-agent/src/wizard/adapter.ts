@@ -6,14 +6,16 @@
  * - 이전 요청: 원격 폴더를 새 창으로 열 때 남기고, 그 폴더를 연 창이 이어서 옮긴다.
  */
 
-import { unlinkSync } from 'node:fs';
-import { mkdir, open, readdir, stat, unlink, utimes, writeFile } from 'node:fs/promises';
+import { constants as fsConstants, unlinkSync } from 'node:fs';
+import { access, mkdir, open, readdir, stat, unlink, utimes, writeFile } from 'node:fs/promises';
+import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { logger } from 'airgap-agent-common/logger';
 import * as vscode from 'vscode';
 
 import { readTextFile, writeJsonFile } from '../core/files';
+import { resolveBackupFolder } from '../core/migration/service';
 import { REMOTE_SCHEME } from '../core/remote';
 import type { RemoteFolder } from '../core/remote';
 import type { WorkspaceFolderInfo } from '../legacy/service';
@@ -28,6 +30,13 @@ const OPEN_FOLDER_COMMAND = 'vscode.openFolder';
 /** vscode.FileSystemError 의 code. */
 const FILE_NOT_FOUND = 'FileNotFound';
 const RELOAD_WINDOW_COMMAND = 'workbench.action.reloadWindow';
+/** 대화 이전 백업 설정. package.json 의 contributes.configuration 과 맞춘다. */
+const BACKUP_SECTION = 'airgapAgent.migration.backup';
+const BACKUP_ENABLED_KEY = 'enabled';
+const BACKUP_FOLDER_KEY = 'folder';
+const UNTITLED_SCHEME = 'untitled';
+/** 백업 폴더 설정의 전체 이름. 안내 문구에 쓴다. */
+export const BACKUP_FOLDER_SETTING = `${BACKUP_SECTION}.${BACKUP_FOLDER_KEY}`;
 
 /** 이 창의 원격 워크스페이스 폴더. */
 export interface WindowRemoteFolder extends RemoteFolder {
@@ -187,4 +196,55 @@ export async function reloadWindow(): Promise<void> {
 /** 모달 확인 창. 사용자가 action 을 고르면 true. */
 export async function confirm(message: string, detail: string, action: string): Promise<boolean> {
     return (await vscode.window.showWarningMessage(message, { modal: true, detail }, action)) === action;
+}
+
+/** 동작을 여럿 둔 확인 창. 고른 동작을 반환하고, 닫으면 undefined. */
+export async function choose(message: string, detail: string, actions: string[]): Promise<string | undefined> {
+    return vscode.window.showWarningMessage(message, { modal: true, detail }, ...actions);
+}
+
+/** 원격 파일을 편집기로 연다. 없으면 그 경로의 제목 없는 문서로 열어, 사용자가 저장하면 만들어지게 한다. */
+export async function openRemoteFile(uri: vscode.Uri): Promise<void> {
+    try {
+        await vscode.workspace.fs.stat(uri);
+        await vscode.window.showTextDocument(uri);
+    } catch {
+        await vscode.window.showTextDocument(uri.with({ scheme: UNTITLED_SCHEME }));
+    }
+}
+
+/** 대화 이전 백업 설정. folder 는 PC 의 절대경로로 바꾼 값이고, 비었거나 절대경로가 아니면 undefined. raw 는 설정에 적힌 값이다. */
+export interface BackupSettings {
+    enabled: boolean;
+    folder: string | undefined;
+    raw: string;
+}
+
+export function backupSettings(): BackupSettings {
+    const config = vscode.workspace.getConfiguration(BACKUP_SECTION);
+    const raw = config.get<unknown>(BACKUP_FOLDER_KEY);
+    return { enabled: config.get<boolean>(BACKUP_ENABLED_KEY) === true, folder: resolveBackupFolder(raw, os.homedir(), path), raw: typeof raw === 'string' ? raw : '' };
+}
+
+/** 고른 백업 폴더를 사용자 설정에 저장한다. */
+export async function saveBackupFolder(folder: string): Promise<void> {
+    await vscode.workspace.getConfiguration(BACKUP_SECTION).update(BACKUP_FOLDER_KEY, folder, vscode.ConfigurationTarget.Global);
+}
+
+/** PC 의 폴더를 고르게 한다. 원격 창에서도 PC 의 파일 창을 열도록 file 스킴으로 시작한다. 고르지 않으면 undefined. */
+export async function pickLocalFolder(title: string, openLabel: string): Promise<string | undefined> {
+    const picked = await vscode.window.showOpenDialog({ title, openLabel, canSelectFiles: false, canSelectFolders: true, canSelectMany: false, defaultUri: vscode.Uri.file(os.homedir()) });
+    const uri = picked?.[0];
+    return uri?.scheme === 'file' ? uri.fsPath : undefined;
+}
+
+/** 폴더를 만들고 쓸 수 있는지 확인한다. 쓸 수 있으면 undefined, 아니면 이유. */
+export async function checkWritableFolder(dir: string): Promise<string | undefined> {
+    try {
+        await mkdir(dir, { recursive: true });
+        await access(dir, fsConstants.W_OK);
+        return undefined;
+    } catch (err) {
+        return err instanceof Error ? err.message : String(err);
+    }
 }

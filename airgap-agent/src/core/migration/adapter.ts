@@ -3,14 +3,14 @@
  * 로컬 파일은 node:fs, 원격 파일은 vscode.workspace.fs(원격 파일시스템 프로바이더)로 다룬다.
  */
 
-import { mkdir, open, stat, unlink } from 'node:fs/promises';
+import { mkdir, open, readFile, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 
 import * as vscode from 'vscode';
 
 import { readTextFile, writeJsonFile } from '../files';
 import type { FinishedMigration } from './model';
-import { FINISHED_LIST_VERSION, lockName, parseFinishedMigrations, UPLOAD_SUFFIX } from './service';
+import { contentDigest, FINISHED_LIST_VERSION, lockName, numberedFileName, parseFinishedMigrations, UPLOAD_SUFFIX } from './service';
 
 const FILE_NOT_FOUND = 'FileNotFound';
 const FILE_EXISTS = 'FileExists';
@@ -20,6 +20,8 @@ const LOCKS_DIR = 'locks';
 const LOCK_SUFFIX = '.lock';
 /** 이전 잠금 파일을 버려진 것으로 보는 시간. 창이 이전 도중 닫히면 잠금이 남는다. */
 const LOCK_STALE_MS = 60 * 60 * 1000;
+/** 같은 이름의 다른 사본이 있을 때 번호를 붙여 볼 최대 횟수. */
+const MAX_BACKUP_NAMES = 100;
 
 /** 파일의 크기와 수정 시각. 없으면 undefined. */
 export async function statFile(file: string): Promise<{ size: number; mtimeMs: number } | undefined> {
@@ -33,6 +35,42 @@ export async function statFile(file: string): Promise<{ size: number; mtimeMs: n
 
 export async function deleteLocalFile(file: string): Promise<void> {
     await unlink(file);
+}
+
+/**
+ * PC 파일을 백업 위치로 복사하고, 다시 읽어 내용이 같은지 확인한다. 수정 시각도 원본과 맞춘다. 둔 경로를 반환한다.
+ * 다른 드라이브·볼륨이어도 되도록 이름 바꾸기 대신 복사한다. 같은 이름의 파일이 있으면 내용이 같을 때만 그대로 쓰고,
+ * 다르면 번호를 붙인 이름으로 둔다. 확인하지 못하면 예외를 던지고, 부른 쪽은 원본을 지우지 않는다.
+ */
+export async function backupLocalFile(source: string, target: string): Promise<string> {
+    const bytes = await readFile(source);
+    const digest = contentDigest(bytes);
+    const info = await stat(source);
+    await mkdir(path.dirname(target), { recursive: true });
+    for (let attempt = 0; attempt < MAX_BACKUP_NAMES; attempt += 1) {
+        const candidate = attempt === 0 ? target : path.join(path.dirname(target), numberedFileName(path.basename(target), attempt, path));
+        const existing = await readFile(candidate).catch(() => undefined);
+        if (existing) {
+            if (contentDigest(existing) === digest) {
+                return candidate;
+            }
+            continue;
+        }
+        try {
+            await writeFile(candidate, bytes, { flag: 'wx' });
+        } catch (err) {
+            if ((err as NodeJS.ErrnoException).code === ALREADY_EXISTS) {
+                continue;
+            }
+            throw err;
+        }
+        if (contentDigest(await readFile(candidate)) !== digest) {
+            throw new Error(`the backup copy ${candidate} does not match the original`);
+        }
+        await utimes(candidate, info.atime, info.mtime);
+        return candidate;
+    }
+    throw new Error(`no free name for the backup copy of ${target}`);
 }
 
 /** 묶음 ID 의 이전 잠금 파일 경로(`<저장소>/locks/<해시>.lock`). */

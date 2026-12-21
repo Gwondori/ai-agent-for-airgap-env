@@ -31,6 +31,7 @@ const PATH_HASH_MULTIPLIER = 31;
 const PATH_HASH_RADIX = 36;
 const UTF8 = 'utf8';
 const RELATIVE_SEPARATOR = '/';
+const DAY_MS = 24 * 60 * 60 * 1000;
 /** 기록 안의 cwd 값 시작. CLI 는 JSON.stringify 로 기록하므로 콜론 뒤에 공백이 없다. */
 const CWD_PREFIX = Buffer.from('"cwd":"', UTF8);
 
@@ -156,6 +157,15 @@ export function rewriteCwdValues(bytes: Uint8Array, fromValues: string[], toCwd:
 /** 원격 대화 기록 폴더 안의 파일 경로. */
 export function remoteFilePath(remoteDir: string, relativePath: string): string {
     return posix.join(remoteDir, ...relativePath.split(RELATIVE_SEPARATOR));
+}
+
+/**
+ * 마지막 사용(수정 시각)이 보관 기간(일)보다 오래된 대화 수. 원격 CLI 는 다음에 시작할 때 이 대화를 지운다.
+ * 옮길 때 원래 수정 시각을 살리므로 PC 에서의 마지막 사용 시각으로 센다.
+ */
+export function expiredConversationCount(files: MigrationFile[], retentionDays: number, nowMs: number): number {
+    const limit = nowMs - retentionDays * DAY_MS;
+    return files.filter((file) => isConversationTranscript(file) && file.mtimeMs < limit).length;
 }
 
 function isConversationTranscript(file: MigrationFile): boolean {

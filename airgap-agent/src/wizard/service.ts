@@ -6,6 +6,7 @@
  * 다만 그 창에서만 할 수 있는 일(그 원격 폴더로 옮길 대화, 그 원격 호스트의 옛 Airlock 정리)이 있으면 그 창에서 한 번 더 띄운다.
  */
 
+import type { RetentionCheck } from '../claude-code/migration/model';
 import { hostLabel, sameRemoteFolder, sameRemoteHost } from '../core/remote';
 import type { RemoteFolder } from '../core/remote';
 import { legacyShadowDirName } from '../legacy/service';
@@ -23,6 +24,8 @@ const BUSY_STATUSES: readonly ConversationStatus[] = ['opening', 'moving'];
 /** 한 폴더 안에서 보여 주는 에이전트 순서. */
 const AGENT_ORDER: readonly AgentKind[] = ['claude', 'codex'];
 const KEPT_MESSAGE = 'Some files stayed on this computer because the remote host already has different files with the same names.';
+/** 보관 기간을 늘리라고 안내할 때 드는 예. CLI 가 오래 보관하려면 넣으라고 안내하는 값과 같다(약 10년). */
+const SUGGESTED_RETENTION_DAYS = 3650;
 const UNKNOWN_ORIGIN_MESSAGE = 'The remote folder these chats came from is unknown. Open that folder in a window and they are recognized there.';
 
 /** 사람이 읽는 크기. */
@@ -326,4 +329,33 @@ export function matchPendingMove<T extends RemoteFolder>(pending: PendingMove | 
         return undefined;
     }
     return folders.find((folder) => sameRemoteFolder(folder, pending.folder));
+}
+
+/** 원격 CLI 가 옮긴 대화를 지울 수 있다는 확인 창 문구. settingsFile 은 사용자가 보관 기간을 바꿀 설정 파일이다(관리자 정책이면 없다). */
+export interface RetentionWarning {
+    message: string;
+    detail: string;
+    settingsFile?: string;
+}
+
+/**
+ * 옮길 대화 가운데 원격 CLI 의 보관 기간(cleanupPeriodDays)보다 오래 쓰지 않은 것이 있을 때 보여 줄 문구.
+ * 이 확장은 Claude 설정을 바꾸지 않으므로 무엇이 지워지는지와 어디서 바꾸는지만 알린다.
+ */
+export function retentionWarning(check: RetentionCheck, host: string): RetentionWarning {
+    const { days, source, file, userSettingsFile } = check.retention;
+    const one = check.expired === 1;
+    const them = one ? 'it' : 'them';
+    const settingsFile = source === 'managed' ? undefined : source === 'default' ? userSettingsFile : file;
+    const origin = source === 'managed'
+        ? 'Your administrator set this period with cleanupPeriodDays, so only your administrator can change it.'
+        : source === 'default'
+            ? 'This is the default because cleanupPeriodDays is not set.'
+            : `This period comes from cleanupPeriodDays in ${file}.`;
+    const advice = settingsFile ? ` To keep ${them}, set cleanupPeriodDays in ${settingsFile} to a larger number of days (for example ${SUGGESTED_RETENTION_DAYS}) before moving the chats.` : '';
+    return {
+        message: `Claude Code on ${host} deletes chats that have not been used for ${days} days.`,
+        detail: `${check.expired} of the ${check.total} chats you are moving ${one ? 'was' : 'were'} last used more than ${days} days ago, so Claude Code will delete ${them} the next time it starts on ${host}. ${origin}${advice}`,
+        settingsFile,
+    };
 }

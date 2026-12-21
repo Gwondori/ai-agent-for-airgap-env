@@ -16,7 +16,7 @@ import * as vscode from 'vscode';
 
 import type { ClaudeMigration, FoundConversations } from '../claude-code/migration/controller';
 import type { CodexMigration, FoundCodexConversations } from '../codex/migration/controller';
-import type { MigrationProgress, MigrationResult } from '../core/migration/model';
+import type { MigrationProgress, MigrationResult, MoveOptions } from '../core/migration/model';
 import { hostLabel } from '../core/remote';
 import type { RemoteFolder } from '../core/remote';
 import type { LegacyGuard } from '../legacy/controller';
@@ -25,9 +25,9 @@ import { legacyWorkspaceRemote } from '../legacy/service';
 import { waitForRemoteExtension } from '../setup/controller';
 import * as adapter from './adapter';
 import type { WindowRemoteFolder } from './adapter';
-import type { ConversationInput, ConversationRun, WizardInput, WizardView } from './model';
+import type { ConversationInput, ConversationRun, ConversationStatus, WizardInput, WizardView } from './model';
 import { renderWizardPage } from './page';
-import { buildWizardView, folderHere, folderOnThisHost, hasWorkOnlyHere, isNewRun, isOpenInput, matchPendingMove, needsAttention, parseWizardRequest, sameFolderOtherHost, shouldResetShownMarker, statusSummary } from './service';
+import { buildWizardView, folderHere, folderOnThisHost, hasWorkOnlyHere, isNewRun, isOpenInput, matchPendingMove, needsAttention, parseWizardRequest, retentionWarning, sameFolderOtherHost, shouldResetShownMarker, statusSummary } from './service';
 
 /** 마법사를 여는 명령. package.json 에도 선언되어 있다. */
 export const OPEN_SETUP_COMMAND = 'airgapAgent.openSetup';
@@ -57,6 +57,9 @@ const STATUS_WARNING_BACKGROUND = 'statusBarItem.warningBackground';
 const MOVE_ACTION = 'Move';
 const MOVE_ANYWAY_ACTION = 'Move Anyway';
 const GONE_MESSAGE = 'These chats are no longer on this computer.';
+const OPEN_CLAUDE_SETTINGS_ACTION = 'Open Claude Code Settings';
+const PICK_BACKUP_TITLE = 'Choose a folder on this computer for backup copies of the moved chats';
+const PICK_BACKUP_LABEL = 'Use This Folder';
 const CLEAN_UP_ACTION = 'Clean Up';
 
 export class SetupWizard implements vscode.Disposable {
@@ -198,11 +201,11 @@ export class SetupWizard implements vscode.Disposable {
     }
 
     /**
-     * 원격 창이면 원격 확장이 준비되기를 기다려 원격 호스트에 남은 옛 Airlock 흔적을 확인한다.
+     * 원격 확장이 준비되기를 기다려 원격 호스트에 남은 옛 Airlock 흔적을 확인한다.
      * 호스트 이름은 이 창이 연 원격 폴더에서 얻는다. 폴더를 열지 않은 원격 창은 확인하지 않는다.
      */
     private async inspectRemoteLegacy(): Promise<void> {
-        const authority = vscode.env.remoteName ? adapter.remoteFolders()[0]?.authority : undefined;
+        const authority = adapter.remoteFolders()[0]?.authority;
         if (!authority) {
             return;
         }
@@ -380,19 +383,7 @@ export class SetupWizard implements vscode.Disposable {
         }
         this.render();
         await adapter.openRemoteFolder(adapter.remoteFolderUri(origin), false);
-        const timer = setTimeout(() => {
-            for (const [id, run] of before) {
-                if (this.runs.get(id)?.status !== 'opening') {
-                    continue;
-                }
-                if (run) {
-                    this.runs.set(id, run);
-                } else {
-                    this.runs.delete(id);
-                }
-            }
-            this.render();
-        }, STAY_CHECK_MS);
+        const timer = setTimeout(() => this.restoreRuns(before, 'opening'), STAY_CHECK_MS);
         this.disposables.push({ dispose: () => clearTimeout(timer) });
     }
 
@@ -412,22 +403,64 @@ export class SetupWizard implements vscode.Disposable {
         }
     }
 
-    /** 원격 폴더 하나에서 온 남은 묶음(Claude Code, Codex)을 그 원격 폴더로 차례로 옮긴다. 폴더가 없으면 확인을 받는다. */
+    /**
+     * 원격 폴더 하나에서 온 남은 묶음(Claude Code, Codex)을 확인을 거쳐 그 원격 폴더로 차례로 옮긴다.
+     * 확인하는 동안 카드를 옮기는 중으로 두어 버튼을 감춘다. 사용자가 취소하면 전 상태로 되돌린다.
+     */
     private async runFolder(folderId: string, folder: WindowRemoteFolder): Promise<void> {
-        if (!(await this.confirmMissingFolder(folderId, folder))) {
+        const inputs = this.openInputs(folderId);
+        if (inputs.length === 0) {
             return;
         }
-        for (const input of this.openInputs(folderId)) {
-            await this.runMove(input, folder);
+        const before = new Map(inputs.map((input) => [input.id, this.runs.get(input.id)]));
+        for (const input of inputs) {
+            this.runs.set(input.id, { status: 'moving', percent: 0 });
         }
+        this.render();
+        let prepared: Preparation;
+        try {
+            prepared = await this.prepareMove(inputs, folder);
+        } catch (err) {
+            logger().error(`preparing to move chats for ${folder.authority}:${folder.path} failed: ${err}`);
+            prepared = { move: false, message: err instanceof Error ? err.message : String(err) };
+        }
+        if (!prepared.move) {
+            if (prepared.message === undefined) {
+                this.restoreRuns(before, 'moving');
+                return;
+            }
+            for (const input of inputs) {
+                this.runs.set(input.id, { status: 'failed', message: prepared.message });
+            }
+            this.render();
+            return;
+        }
+        for (const input of inputs) {
+            await this.runMove(input, folder, prepared.options);
+        }
+    }
+
+    /** 옮기기 전에 원격 폴더, 원격 확장, Claude Code 보관 기간, 백업 폴더를 차례로 확인한다. */
+    private async prepareMove(inputs: ConversationInput[], folder: WindowRemoteFolder): Promise<Preparation> {
+        if (!(await this.confirmMissingFolder(folder))) {
+            return { move: false, message: `${folder.path} was not found on ${hostLabel(folder.authority)}. The chats stay on this computer until you move them.` };
+        }
+        const readiness = await waitForRemoteExtension(this.context);
+        if (!readiness.ready) {
+            return { move: false, message: readiness.reason };
+        }
+        const claude = inputs.find((input) => input.agent === 'claude');
+        if (claude && !(await this.confirmRetention(claude, folder))) {
+            return { move: false };
+        }
+        return this.prepareBackup();
     }
 
     /**
      * 원격에 폴더가 있으면 true. 없으면(지웠거나 이름을 바꿈) 그래도 옮길지 묻는다.
      * 대화 기록은 폴더 경로로 찾으므로 폴더가 없어도 옮길 수 있고, 그 경로에 폴더가 다시 생기면 보인다.
-     * 옮기지 않기로 하면 그 이유를 남기고 false.
      */
-    private async confirmMissingFolder(folderId: string, folder: WindowRemoteFolder): Promise<boolean> {
+    private async confirmMissingFolder(folder: WindowRemoteFolder): Promise<boolean> {
         if (!(await adapter.isMissingFolder(folder.uri))) {
             return true;
         }
@@ -435,31 +468,82 @@ export class SetupWizard implements vscode.Disposable {
         const confirmed = await adapter.confirm(`${folder.path} was not found on ${host}.`, `Move its chats there anyway? Claude Code and Codex show them when a folder at this path is opened on ${host}. The copies on this computer are deleted once the move is checked.`, MOVE_ANYWAY_ACTION);
         if (confirmed) {
             logger().info(`moving chats for ${folder.authority}:${folder.path}, which does not exist on the remote host`);
+        }
+        return confirmed;
+    }
+
+    /**
+     * 원격 Claude Code 가 시작할 때 지울 만큼 오래 쓰지 않은 대화가 있으면 알리고, 그래도 옮길지 묻는다.
+     * Claude 설정은 바꾸지 않는다. 설정 파일을 열어 주기만 하고, 그때는 옮기지 않는다.
+     * 보관 기간을 읽지 못하면 옮기기를 막지 않는다. 같은 원격 명령을 이전에서 다시 부르므로 오류는 그때 드러난다.
+     */
+    private async confirmRetention(input: ConversationInput, folder: WindowRemoteFolder): Promise<boolean> {
+        const item = this.found.find((entry) => entry.conversations.localDir === input.id);
+        if (!item) {
             return true;
         }
-        const message = `${folder.path} was not found on ${host}. The chats stay on this computer until you move them.`;
-        for (const input of this.openInputs(folderId)) {
-            this.runs.set(input.id, { status: 'failed', message });
+        let check;
+        try {
+            check = await this.migration.checkRetention(item.conversations, folder.uri);
+        } catch (err) {
+            logger().warn(`could not read the Claude Code chat retention period on ${folder.authority}: ${err}`);
+            return true;
         }
-        this.render();
+        logger().info(`Claude Code on ${folder.authority} keeps chats for ${check.retention.days} days (${check.retention.source}); ${check.expired} of ${check.total} chats to move are older`);
+        if (check.expired === 0) {
+            return true;
+        }
+        const warning = retentionWarning(check, hostLabel(folder.authority));
+        const actions = warning.settingsFile ? [MOVE_ANYWAY_ACTION, OPEN_CLAUDE_SETTINGS_ACTION] : [MOVE_ANYWAY_ACTION];
+        const choice = await adapter.choose(warning.message, warning.detail, actions);
+        if (choice === MOVE_ANYWAY_ACTION) {
+            logger().info(`moving ${check.expired} chat(s) older than the retention period of ${folder.authority}`);
+            return true;
+        }
+        if (choice === OPEN_CLAUDE_SETTINGS_ACTION && warning.settingsFile) {
+            try {
+                await adapter.openRemoteFile(folder.uri.with({ path: warning.settingsFile }));
+            } catch (err) {
+                logger().warn(`could not open ${warning.settingsFile}: ${err}`);
+            }
+        }
         return false;
     }
 
-    /** 대화 기록 묶음 하나를 이 창의 원격 폴더로 옮긴다. */
-    private async runMove(input: ConversationInput, folder: WindowRemoteFolder): Promise<void> {
-        const id = input.id;
-        if (this.runs.get(id)?.status === 'moving') {
-            return;
+    /**
+     * 백업이 켜져 있으면 백업 폴더를 정한다. 폴더가 비었으면 고르게 하고 설정에 저장한다.
+     * 폴더를 정하지 못하거나 쓸 수 없으면 옮기지 않는다(로컬 사본을 지우기 전에 백업을 남겨야 하므로).
+     */
+    private async prepareBackup(): Promise<Preparation> {
+        const settings = adapter.backupSettings();
+        if (!settings.enabled) {
+            return { move: true, options: {} };
         }
+        let folder = settings.folder;
+        if (!folder && settings.raw.trim() !== '') {
+            return { move: false, message: `The backup folder must be a full path on this computer (setting ${adapter.BACKUP_FOLDER_SETTING}): ${settings.raw}. The chats stay on this computer.` };
+        }
+        if (!folder) {
+            folder = await adapter.pickLocalFolder(PICK_BACKUP_TITLE, PICK_BACKUP_LABEL);
+            if (!folder) {
+                return { move: false, message: 'Backup copies are turned on, but no backup folder was chosen. The chats stay on this computer.' };
+            }
+            await adapter.saveBackupFolder(folder);
+            logger().info(`backup folder set to ${folder}`);
+        }
+        const problem = await adapter.checkWritableFolder(folder);
+        if (problem) {
+            return { move: false, message: `Cannot write to the backup folder ${folder}: ${problem}. The chats stay on this computer.` };
+        }
+        return { move: true, options: { backupRoot: folder } };
+    }
+
+    /** 대화 기록 묶음 하나를 원격 폴더로 옮긴다. 원격 확장 준비와 확인은 runFolder 가 끝냈다. */
+    private async runMove(input: ConversationInput, folder: WindowRemoteFolder, options: MoveOptions): Promise<void> {
+        const id = input.id;
         this.started.set(id, input);
         this.runs.set(id, { status: 'moving', percent: 0 });
         this.render();
-        const readiness = await waitForRemoteExtension(this.context);
-        if (!readiness.ready) {
-            this.runs.set(id, { status: 'failed', message: readiness.reason });
-            this.render();
-            return;
-        }
         const onProgress = (progress: MigrationProgress): void => {
             this.runs.set(id, { status: 'moving', percent: Math.floor((progress.doneBytes * PERCENT) / Math.max(1, progress.totalBytes)) });
             const now = Date.now();
@@ -469,7 +553,7 @@ export class SetupWizard implements vscode.Disposable {
             }
         };
         try {
-            const result = await this.moveSource(input, folder, onProgress);
+            const result = await this.moveSource(input, folder, onProgress, options);
             this.runs.set(id, runOf(result, input.chats, hostLabel(folder.authority)));
         } catch (err) {
             logger().error(`moving ${id} failed: ${err}`);
@@ -478,26 +562,44 @@ export class SetupWizard implements vscode.Disposable {
         await this.rescan();
     }
 
+    /** 바쁜 상태(busy)로 둔 묶음을 전 상태로 되돌린다. 그사이 상태가 바뀐 묶음은 그대로 둔다. */
+    private restoreRuns(before: Map<string, ConversationRun | undefined>, busy: ConversationStatus): void {
+        for (const [id, run] of before) {
+            if (this.runs.get(id)?.status !== busy) {
+                continue;
+            }
+            if (run) {
+                this.runs.set(id, run);
+            } else {
+                this.runs.delete(id);
+            }
+        }
+        this.render();
+    }
+
     /** 묶음의 에이전트에 맞는 이전을 실행한다. */
-    private async moveSource(input: ConversationInput, folder: WindowRemoteFolder, onProgress: (progress: MigrationProgress) => void): Promise<MigrationResult> {
+    private async moveSource(input: ConversationInput, folder: WindowRemoteFolder, onProgress: (progress: MigrationProgress) => void, options: MoveOptions): Promise<MigrationResult> {
         if (input.agent === 'codex') {
             const item = this.codexFound.find((entry) => entry.conversations.id === input.id);
             if (!item) {
                 throw new Error(GONE_MESSAGE);
             }
-            return this.codex.move(item.conversations, folder.uri, onProgress);
+            return this.codex.move(item.conversations, folder.uri, onProgress, options);
         }
         const item = this.found.find((entry) => entry.conversations.localDir === input.id);
         if (!item) {
             throw new Error(GONE_MESSAGE);
         }
-        return this.migration.move(item.conversations, folder.uri, onProgress);
+        return this.migration.move(item.conversations, folder.uri, onProgress, options);
     }
 
     private shownMarkerFile(): string {
         return path.join(this.storageDir, SHOWN_MARKER_FILE);
     }
 }
+
+/** 옮기기 전 확인 결과. 옮기지 않을 때 message 가 없으면 사용자가 취소한 것이다. */
+type Preparation = { move: true; options: MoveOptions } | { move: false; message?: string };
 
 /** 옛 세션 정보의 원래 원격 폴더. 모르면 undefined. */
 function originOf(session: LegacySession | undefined): RemoteFolder | undefined {

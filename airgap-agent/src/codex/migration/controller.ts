@@ -15,8 +15,9 @@ import { logger } from 'airgap-agent-common/logger';
 import * as vscode from 'vscode';
 
 import * as shared from '../../core/migration/adapter';
-import type { FileOutcome, MigrationFile, MigrationProgress, MigrationResult } from '../../core/migration/model';
-import { contentDigest, isSafeToDelete, isSettled, isUnchanged, recordFinished, summarizeOutcomes } from '../../core/migration/service';
+import type { FileOutcome, MigrationFile, MigrationProgress, MigrationResult, MoveOptions } from '../../core/migration/model';
+import { backupSegments, contentDigest, isSafeToDelete, isSettled, isUnchanged, recordFinished, summarizeOutcomes } from '../../core/migration/service';
+import { hostLabel } from '../../core/remote';
 import type { LegacySession } from '../../legacy/model';
 import * as adapter from './adapter';
 import type { CodexConversations, CodexThread, RolloutHeader } from './model';
@@ -92,7 +93,7 @@ export class CodexMigration {
      * 대화 묶음 하나를 원격 폴더(folder: 이 창의 원격 워크스페이스 폴더 URI)의 원격 Codex 홈으로 옮긴다.
      * 원격에 공식 Codex 확장이 없거나 다른 창이 같은 묶음을 옮기는 중이면 아무것도 옮기지 않고 예외를 던진다.
      */
-    async move(conversations: CodexConversations, folder: vscode.Uri, onProgress: (progress: MigrationProgress) => void): Promise<MigrationResult> {
+    async move(conversations: CodexConversations, folder: vscode.Uri, onProgress: (progress: MigrationProgress) => void, options: MoveOptions = {}): Promise<MigrationResult> {
         const log = logger();
         const lock = shared.lockFile(this.storageDir, conversations.id);
         if (!(await shared.acquireLock(lock))) {
@@ -112,7 +113,8 @@ export class CodexMigration {
                 onProgress({ doneBytes, totalBytes: conversations.totalBytes });
             }
             const indexed = await this.index(outcomes, folder, location.codexHome);
-            const settled = await this.deleteLocalCopies(conversations.codexHome, indexed);
+            const backupDir = options.backupRoot ? path.join(options.backupRoot, ...backupSegments(hostLabel(folder.authority), folder.path, 'codex')) : undefined;
+            const settled = await this.deleteLocalCopies(conversations.codexHome, indexed, backupDir);
             const result = summarizeOutcomes(settled.map((item) => ({ relativePath: item.thread.file.relativePath, outcome: item.outcome })));
             log.info(`moved ${result.moved} Codex chat(s); kept ${result.kept.length}; failed ${result.failed.length}`);
             if (result.failed.length === 0) {
@@ -240,8 +242,9 @@ export class CodexMigration {
     /**
      * 원격 색인에서 확인한 대화를 PC 에서 지운다. 읽은 뒤 바뀐 파일은 지우지 않고 changed 로 바꾼다.
      * 로컬 Codex CLI 가 있으면 thread/delete 로 지워 로컬 Codex 색인과 이름 기록도 함께 정리한다. 파일만 지우면 로컬 Codex 목록에 열리지 않는 대화가 남는다.
+     * backupDir 가 있으면 지우기 전에 그 아래로 복사해 확인한다. 복사하지 못한 대화는 지우지 않고 failed 로 바꾼다.
      */
-    private async deleteLocalCopies(codexHome: string, outcomes: ThreadOutcome[]): Promise<ThreadOutcome[]> {
+    private async deleteLocalCopies(codexHome: string, outcomes: ThreadOutcome[], backupDir: string | undefined): Promise<ThreadOutcome[]> {
         const log = logger();
         const client = outcomes.some((item) => isSafeToDelete(item.outcome)) ? await this.openLocalCodex(codexHome) : undefined;
         const result: ThreadOutcome[] = [];
@@ -258,13 +261,16 @@ export class CodexMigration {
                     continue;
                 }
                 try {
+                    if (backupDir) {
+                        await shared.backupLocalFile(local, path.join(backupDir, ...item.thread.file.relativePath.split('/')));
+                    }
                     if (await this.deleteThread(client, local, item.thread.threadId)) {
                         unlisted += 1;
                     }
                     this.headers.delete(local);
                     result.push(item);
                 } catch (err) {
-                    log.warn(`could not delete ${local}: ${err}`);
+                    log.warn(`could not ${backupDir ? 'back up and ' : ''}delete ${local}: ${err}`);
                     result.push({ ...item, outcome: 'failed' });
                 }
             }

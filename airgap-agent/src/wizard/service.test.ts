@@ -4,7 +4,7 @@ import type { LegacyStatus, RemoteLegacyStatus } from '../legacy/model';
 import { legacyShadowDirName } from '../legacy/service';
 
 import type { ConversationInput, WizardInput } from './model';
-import { buildWizardView, folderLabel, formatBytes, formatDate, groupByFolder, hasWorkOnlyHere, isNewRun, isOpenInput, matchPendingMove, needsAttention, parsePendingMove, parseWizardRequest, pendingChats, shouldResetShownMarker, statusSummary } from './service';
+import { buildWizardView, folderLabel, formatBytes, formatDate, groupByFolder, hasWorkOnlyHere, isNewRun, isOpenInput, matchPendingMove, needsAttention, parsePendingMove, parseWizardRequest, pendingChats, retentionWarning, shouldResetShownMarker, statusSummary } from './service';
 
 const CLEAN: LegacyStatus = {
     installed: [],
@@ -301,5 +301,30 @@ describe('pending move', () => {
         expect(parsePendingMove(JSON.stringify(pending))).toEqual(pending);
         expect(parsePendingMove('{"id":"/l/a"}')).toBeUndefined();
         expect(parsePendingMove('nope')).toBeUndefined();
+    });
+});
+
+describe('retentionWarning', () => {
+    const base = { userSettingsFile: '/home/u/.claude/settings.json' };
+
+    it('points to the user settings file when the default period applies', () => {
+        const warning = retentionWarning({ retention: { ...base, days: 30, source: 'default' }, expired: 3, total: 10 }, 'h');
+        expect(warning.message).toBe('Claude Code on h deletes chats that have not been used for 30 days.');
+        expect(warning.detail).toContain('3 of the 10 chats you are moving were last used more than 30 days ago');
+        expect(warning.detail).toContain('cleanupPeriodDays is not set');
+        expect(warning.settingsFile).toBe('/home/u/.claude/settings.json');
+    });
+
+    it('points to the file that set the period', () => {
+        const warning = retentionWarning({ retention: { ...base, days: 7, source: 'project', file: '/w/p/.claude/settings.json' }, expired: 1, total: 1 }, 'h');
+        expect(warning.detail).toContain('1 of the 1 chats you are moving was last used');
+        expect(warning.detail).toContain('delete it the next time');
+        expect(warning.settingsFile).toBe('/w/p/.claude/settings.json');
+    });
+
+    it('offers no settings file for an administrator policy', () => {
+        const warning = retentionWarning({ retention: { ...base, days: 14, source: 'managed', file: '/etc/claude-code/managed-settings.json' }, expired: 2, total: 5 }, 'h');
+        expect(warning.settingsFile).toBeUndefined();
+        expect(warning.detail).toContain('only your administrator can change it');
     });
 });

@@ -96,7 +96,7 @@ export async function removeEmptyDirectories(dir: string): Promise<boolean> {
 export async function remoteClaudeLocation(projectPath: string): Promise<ClaudeLocation> {
     const request: ClaudeLocationRequest = { projectPath };
     const location = await vscode.commands.executeCommand<ClaudeLocation | undefined>(CLAUDE_LOCATION_COMMAND, request);
-    if (typeof location?.configDir !== 'string' || typeof location.projectPath !== 'string') {
+    if (typeof location?.configDir !== 'string' || typeof location.projectPath !== 'string' || typeof location.retention?.days !== 'number' || typeof location.retention.userSettingsFile !== 'string') {
         throw new Error('the remote extension did not return the Claude Code location');
     }
     return location;

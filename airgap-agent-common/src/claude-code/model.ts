@@ -19,6 +19,30 @@ export interface ClaudeLocation {
     configDir: string;
     /** 프로젝트 폴더의 실제 경로. CLI 는 실제 경로(process.cwd())로 대화 기록 폴더 이름을 만든다. 확인하지 못하면 요청 경로 그대로다. */
     projectPath: string;
+    /** 원격 CLI 의 대화 보관 기간. 계약 버전 5 부터 있다. */
+    retention: ClaudeRetention;
+}
+
+/**
+ * 보관 기간을 정한 설정의 종류. CLI 설정 우선순위가 높은 것부터 managed > local > project > user 이고, 아무 데도 없으면 default 다.
+ * - managed: 관리자 정책 파일(managed-settings.json, managed-settings.d). 사용자가 바꿀 수 없다.
+ * - local: 프로젝트의 .claude/settings.local.json
+ * - project: 프로젝트의 .claude/settings.json
+ * - user: CLI 설정 디렉터리의 settings.json
+ */
+export type ClaudeRetentionSource = 'managed' | 'local' | 'project' | 'user' | 'default';
+
+/**
+ * 원격 CLI 가 대화 기록을 보관하는 기간(cleanupPeriodDays). CLI 는 시작할 때 이 기간 동안 쓰지 않은 대화를 지운다.
+ * 이 확장은 이 설정을 바꾸지 않고 읽기만 한다. 서버에서 내려오는 관리 설정은 원격 확장이 볼 수 없으므로 반영하지 못한다.
+ */
+export interface ClaudeRetention {
+    days: number;
+    source: ClaudeRetentionSource;
+    /** 값을 정한 설정 파일의 POSIX 절대경로. default 이면 없다. */
+    file?: string;
+    /** 사용자 설정 파일의 POSIX 절대경로. 사용자가 보관 기간을 바꿀 때 여는 파일이다. */
+    userSettingsFile: string;
 }
 
 /**

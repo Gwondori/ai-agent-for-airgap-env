@@ -2,14 +2,15 @@
  * 원격 Claude Code 명령 경계. 로컬 확장의 대화 기록 이전 요청을 처리한다.
  */
 
-import { realpath, utimes } from 'node:fs/promises';
+import { readdir, readFile, realpath, utimes } from 'node:fs/promises';
 import * as os from 'node:os';
+import * as path from 'node:path';
 
-import type { ClaudeLocation, SetModifiedTimesResult } from 'airgap-agent-common/claude-code';
+import type { ClaudeLocation, ClaudeRetention, SetModifiedTimesResult } from 'airgap-agent-common/claude-code';
 import { logger } from 'airgap-agent-common/logger';
 import * as vscode from 'vscode';
 
-import { CLAUDE_CONFIG_ENV, isInsideDir, parseLocationRequest, parseSetTimesRequest, projectsDir, resolveClaudeConfigDir } from './service';
+import { CLAUDE_CONFIG_ENV, isInsideDir, MANAGED_DROP_IN_DIR, managedSettingsDir, parseLocationRequest, parseSetTimesRequest, projectsDir, resolveClaudeConfigDir, resolveRetention, retentionCandidates } from './service';
 
 const CLAUDE_SECTION = 'claudeCode';
 const CLAUDE_ENVIRONMENT_KEY = 'environmentVariables';
@@ -32,9 +33,35 @@ export async function claudeLocation(raw: unknown): Promise<ClaudeLocation> {
     } catch (err) {
         logger().warn(`realpath ${request.projectPath} failed: ${err}`);
     }
-    const location = { configDir: claudeConfigDir(), projectPath };
-    logger().info(`claude location config=${location.configDir} project=${location.projectPath}`);
+    const configDir = claudeConfigDir();
+    const location = { configDir, projectPath, retention: await claudeRetention(configDir, projectPath) };
+    logger().info(`claude location config=${location.configDir} project=${location.projectPath} retention=${location.retention.days}d (${location.retention.source})`);
     return location;
+}
+
+/** 원격 CLI 가 이 프로젝트에서 시작할 때 쓰는 대화 보관 기간. 설정 파일을 읽기만 한다. */
+async function claudeRetention(configDir: string, projectPath: string): Promise<ClaudeRetention> {
+    const managedDir = managedSettingsDir(process.platform);
+    const dropIns = managedDir ? await listNames(path.posix.join(managedDir, MANAGED_DROP_IN_DIR)) : [];
+    const candidates = retentionCandidates(configDir, projectPath, managedDir, dropIns);
+    const texts = await Promise.all(candidates.map((candidate) => readText(candidate.file)));
+    return resolveRetention(candidates, texts, configDir);
+}
+
+async function listNames(dir: string): Promise<string[]> {
+    try {
+        return await readdir(dir);
+    } catch {
+        return [];
+    }
+}
+
+async function readText(file: string): Promise<string | undefined> {
+    try {
+        return await readFile(file, 'utf8');
+    } catch {
+        return undefined;
+    }
 }
 
 /** 대화 기록 파일의 수정 시각을 지정한다. 설정 디렉터리의 projects/ 아래 파일만 바꾼다. */

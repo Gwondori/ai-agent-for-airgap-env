@@ -5,6 +5,8 @@
  * 파일 단위 결과와 진행 상황 같은 공용 타입은 core/migration 에 있다.
  */
 
+import type { ClaudeRetention } from 'airgap-agent-common/claude-code';
+
 import type { MigrationFile } from '../../core/migration/model';
 import type { LegacySession } from '../../legacy/model';
 
@@ -31,4 +33,13 @@ export interface MigrationTarget {
     remoteDir: string;
     /** 원격 CLI 가 기록할 작업 폴더 경로. 원격에서 실제 경로로 바꾼 프로젝트 경로다. */
     remoteCwd: string;
+}
+
+/** 옮길 대화와 원격 CLI 보관 기간을 견준 결과. */
+export interface RetentionCheck {
+    retention: ClaudeRetention;
+    /** 보관 기간보다 오래 쓰지 않아 원격 CLI 가 다음에 시작할 때 지울 대화 수. */
+    expired: number;
+    /** 옮길 대화 수. */
+    total: number;
 }

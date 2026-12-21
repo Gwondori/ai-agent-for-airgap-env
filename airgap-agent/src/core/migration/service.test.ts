@@ -1,7 +1,9 @@
+import { posix, win32 } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import type { MigrationFile } from './model';
-import { contentDigest, isSettled, isUnchanged, lockName, parseFinishedMigrations, recordFinished, summarizeOutcomes } from './service';
+import { backupSegments, contentDigest, isSettled, isUnchanged, lockName, numberedFileName, parseFinishedMigrations, recordFinished, resolveBackupFolder, safeNameSegment, summarizeOutcomes } from './service';
 
 function bytesOf(text: string): Uint8Array {
     return new TextEncoder().encode(text);
@@ -59,5 +61,39 @@ describe('finished list', () => {
     it('reads entries written before the field was renamed', () => {
         const text = JSON.stringify({ version: 1, finished: [{ localDir: '/old', finishedAt: 3, kept: ['k'] }] });
         expect(parseFinishedMigrations(text)).toEqual([{ id: '/old', finishedAt: 3, kept: ['k'] }]);
+    });
+});
+
+describe('backup locations', () => {
+    it('makes names usable on every OS', () => {
+        expect(safeNameSegment('cm3588-local')).toBe('cm3588-local');
+        expect(safeNameSegment('a:b*c?')).toBe('a_b_c_');
+        expect(safeNameSegment('dir. ')).toBe('dir_');
+        expect(safeNameSegment('CON')).toBe('CON_');
+        expect(safeNameSegment('nul.txt')).toBe('nul.txt_');
+        expect(safeNameSegment('..')).toBe('_');
+        expect(safeNameSegment('')).toBe('_');
+    });
+
+    it('places each agent under the host and the remote path', () => {
+        expect(backupSegments('user@host', '/home/u/works/clearfog-bsp', 'claude')).toEqual(['user@host', 'home', 'u', 'works', 'clearfog-bsp', 'claude']);
+        expect(backupSegments('h (wsl)', '/', 'codex')).toEqual(['h (wsl)', 'codex']);
+    });
+
+    it('numbers a second copy before the extension', () => {
+        expect(numberedFileName('a.jsonl', 1, posix)).toBe('a.1.jsonl');
+        expect(numberedFileName('rollout-x.jsonl.zst', 2, posix)).toBe('rollout-x.jsonl.2.zst');
+        expect(numberedFileName('README', 1, win32)).toBe('README.1');
+    });
+
+    it('reads the backup folder setting', () => {
+        expect(resolveBackupFolder('', '/Users/u', posix)).toBeUndefined();
+        expect(resolveBackupFolder(undefined, '/Users/u', posix)).toBeUndefined();
+        expect(resolveBackupFolder('~/Backups/chats', '/Users/u', posix)).toBe('/Users/u/Backups/chats');
+        expect(resolveBackupFolder(' /data/b/ ', '/Users/u', posix)).toBe('/data/b/');
+        expect(resolveBackupFolder('relative/b', '/Users/u', posix)).toBeUndefined();
+        expect(resolveBackupFolder('~\\Backups', 'C:\\Users\\u', win32)).toBe('C:\\Users\\u\\Backups');
+        expect(resolveBackupFolder('D:\\Chat Backup', 'C:\\Users\\u', win32)).toBe('D:\\Chat Backup');
+        expect(resolveBackupFolder('D:relative', 'C:\\Users\\u', win32)).toBeUndefined();
     });
 });

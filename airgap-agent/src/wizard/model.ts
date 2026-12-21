@@ -46,7 +46,7 @@ export type AgentKind = 'claude' | 'codex';
  * - moveHere: 이 창이 그 원격 폴더다. 바로 옮긴다.
  * - moveOnThisHost: 그 원격 폴더가 이 창과 같은 연결 이름의 호스트에 있다. 폴더를 열지 않고 이 창에서 옮긴다.
  * - moveToThisHost: 이 창이 같은 경로를 다른 연결 이름으로 열었다. 확인을 받고 이 창의 호스트로 옮긴다.
- * - openAndMove: 이 창에서 그 원격 폴더를 열고(창의 폴더가 바뀐다) 이어서 옮긴다. 다른 호스트이거나 로컬 창일 때다.
+ * - openAndMove: 이 창에서 그 원격 폴더를 열고(창의 폴더가 바뀐다) 이어서 옮긴다. 다른 호스트일 때다.
  */
 export type ConversationAction = 'moveHere' | 'moveOnThisHost' | 'moveToThisHost' | 'openAndMove';
 

@@ -44,3 +44,15 @@ export interface FinishedMigration {
     /** PC 에 남긴 파일의 상대경로. */
     kept: string[];
 }
+
+/** 묶음 하나를 옮길 때의 선택 사항. */
+export interface MoveOptions {
+    /**
+     * 백업 폴더(PC 의 절대경로). 있으면 확인이 끝난 PC 사본을 지우기 전에 이 폴더 아래로 복사해 둔다.
+     * 사본은 `<백업 폴더>/<호스트>/<원격 경로>/<claude|codex>/<원래 상대경로>` 에 둔다. 없으면 백업하지 않는다.
+     */
+    backupRoot?: string;
+}
+
+/** 백업 폴더 아래 에이전트별 폴더 이름. */
+export type BackupAgent = 'claude' | 'codex';

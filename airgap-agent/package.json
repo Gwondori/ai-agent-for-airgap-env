@@ -3,7 +3,7 @@
     "displayName": "AI Agent for Airgap Env",
     "description": "Runs the official Claude Code and Codex extensions on an air-gapped remote host and relays their internet access through your local machine.",
     "publisher": "local",
-    "version": "0.1.5",
+    "version": "0.1.6",
     "license": "MIT",
     "icon": "media/icon.png",
     "engines": {
@@ -23,7 +23,25 @@
                 "title": "Open Setup",
                 "category": "Airgap Agent"
             }
-        ]
+        ],
+        "configuration": {
+            "title": "AI Agent for Airgap Env",
+            "properties": {
+                "airgapAgent.migration.backup.enabled": {
+                    "type": "boolean",
+                    "default": false,
+                    "scope": "application",
+                    "markdownDescription": "Keep a copy of each chat on this computer after it is moved to the remote host and checked. Off by default: the chats are deleted from this computer once the remote copy is verified. The copies go to `#airgapAgent.migration.backup.folder#`."
+                },
+                "airgapAgent.migration.backup.folder": {
+                    "type": "string",
+                    "default": "",
+                    "scope": "application",
+                    "ignoreSync": true,
+                    "markdownDescription": "Folder on this computer for the backup copies, as a full path (`~` means your home folder). Leave it empty to choose a folder the first time chats are moved. Copies are kept under `<host>/<remote folder>/claude` and `<host>/<remote folder>/codex`."
+                }
+            }
+        }
     },
     "scripts": {
         "build": "node ../scripts/build-extension.mjs",

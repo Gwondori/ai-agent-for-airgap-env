@@ -3,6 +3,7 @@
  *
  * 옮기는 순서: 파일마다 읽기 → cwd 값을 원격 경로로 바꾸기 → 원격에 임시 이름으로 쓰고 이름 바꾸기 → 원격에서 다시 읽어 해시 비교.
  * 모두 끝나면 원래 수정 시각을 원격에 지정하고, 원격에 같은 내용이 있다고 확인했고 그사이 바뀌지 않은 파일만 PC 에서 지운다.
+ * 백업 폴더를 받으면 지우기 전에 그 아래로 복사해 확인하고, 복사하지 못한 파일은 지우지 않는다.
  * 원격에 다른 내용의 같은 파일이 있으면 덮어쓰지 않고 PC 에 남긴다. 실패한 파일은 남겨 두고 다시 시도하면 이어서 옮긴다.
  */
 
@@ -13,12 +14,13 @@ import { logger } from 'airgap-agent-common/logger';
 import * as vscode from 'vscode';
 
 import * as shared from '../../core/migration/adapter';
-import type { FileOutcome, MigrationFile, MigrationProgress, MigrationResult } from '../../core/migration/model';
-import { contentDigest, isSafeToDelete, isSettled, isUnchanged, recordFinished, summarizeOutcomes } from '../../core/migration/service';
+import type { FileOutcome, MigrationFile, MigrationProgress, MigrationResult, MoveOptions } from '../../core/migration/model';
+import { backupSegments, contentDigest, isSafeToDelete, isSettled, isUnchanged, recordFinished, summarizeOutcomes } from '../../core/migration/service';
+import { hostLabel } from '../../core/remote';
 import type { LegacySession } from '../../legacy/model';
 import * as adapter from './adapter';
-import type { LocalConversations, MigrationTarget } from './model';
-import { collectCwdValues, cwdValuesToRewrite, legacyShadowKey, localProjectDirCandidates, PROJECTS_DIR, remoteFilePath, remoteProjectDir, rewriteCwdValues, summarizeConversations } from './service';
+import type { LocalConversations, MigrationTarget, RetentionCheck } from './model';
+import { collectCwdValues, cwdValuesToRewrite, expiredConversationCount, legacyShadowKey, localProjectDirCandidates, PROJECTS_DIR, remoteFilePath, remoteProjectDir, rewriteCwdValues, summarizeConversations } from './service';
 
 /** 끝난 이전 기록 파일. */
 const FINISHED_FILE = 'claude-migration.json';
@@ -61,11 +63,17 @@ export class ClaudeMigration {
         return found;
     }
 
+    /** 옮길 대화를 원격 CLI 의 보관 기간과 견준다. 원격 확장이 준비된 뒤에 부른다. */
+    async checkRetention(conversations: LocalConversations, folder: vscode.Uri): Promise<RetentionCheck> {
+        const { retention } = await adapter.remoteClaudeLocation(folder.path);
+        return { retention, expired: expiredConversationCount(conversations.files, retention.days, Date.now()), total: conversations.conversationCount };
+    }
+
     /**
      * 대화 기록 폴더 하나를 원격 폴더(folder: 이 창의 원격 워크스페이스 폴더 URI)의 원격 CLI 위치로 옮긴다.
      * 다른 창이 같은 폴더를 옮기는 중이면 예외를 던진다.
      */
-    async move(conversations: LocalConversations, folder: vscode.Uri, onProgress: (progress: MigrationProgress) => void): Promise<MigrationResult> {
+    async move(conversations: LocalConversations, folder: vscode.Uri, onProgress: (progress: MigrationProgress) => void, options: MoveOptions = {}): Promise<MigrationResult> {
         const log = logger();
         const lock = shared.lockFile(this.storageDir, conversations.localDir);
         if (!(await shared.acquireLock(lock))) {
@@ -88,7 +96,8 @@ export class ClaudeMigration {
                 onProgress({ doneBytes, totalBytes: conversations.totalBytes });
             }
             await this.restoreTimes(times);
-            const settled = await this.deleteLocalCopies(conversations.localDir, outcomes);
+            const backupDir = options.backupRoot ? path.join(options.backupRoot, ...backupSegments(hostLabel(folder.authority), folder.path, 'claude')) : undefined;
+            const settled = await this.deleteLocalCopies(conversations.localDir, outcomes, backupDir);
             const result = summarizeOutcomes(settled.map((item) => ({ relativePath: item.file.relativePath, outcome: item.outcome })));
             log.info(`moved ${result.moved} file(s); kept ${result.kept.length}; failed ${result.failed.length}`);
             if (result.failed.length === 0) {
@@ -153,9 +162,10 @@ export class ClaudeMigration {
 
     /**
      * 원격에 같은 내용이 있다고 확인한 파일을 PC 에서 지운다. 읽은 뒤 바뀐 파일은 지우지 않고 changed 로 바꾼다.
+     * backupDir 가 있으면 지우기 전에 그 아래로 복사해 확인한다. 복사하지 못한 파일은 지우지 않고 failed 로 바꾼다.
      * 빈 폴더도 정리한다. 바뀐 결과 목록을 반환한다.
      */
-    private async deleteLocalCopies(localDir: string, outcomes: { file: MigrationFile; outcome: FileOutcome; before?: MigrationFile }[]): Promise<{ file: MigrationFile; outcome: FileOutcome }[]> {
+    private async deleteLocalCopies(localDir: string, outcomes: { file: MigrationFile; outcome: FileOutcome; before?: MigrationFile }[], backupDir: string | undefined): Promise<{ file: MigrationFile; outcome: FileOutcome }[]> {
         const log = logger();
         const result: { file: MigrationFile; outcome: FileOutcome }[] = [];
         for (const item of outcomes) {
@@ -170,12 +180,18 @@ export class ClaudeMigration {
                 continue;
             }
             try {
+                if (backupDir) {
+                    await shared.backupLocalFile(local, path.join(backupDir, ...item.file.relativePath.split('/')));
+                }
                 await shared.deleteLocalFile(local);
                 result.push(item);
             } catch (err) {
-                log.warn(`could not delete ${local}: ${err}`);
+                log.warn(`could not ${backupDir ? 'back up and ' : ''}delete ${local}: ${err}`);
                 result.push({ file: item.file, outcome: 'failed' });
             }
+        }
+        if (backupDir) {
+            log.info(`kept backup copies of the moved files in ${backupDir}`);
         }
         if (await adapter.removeEmptyDirectories(localDir)) {
             log.info(`removed ${localDir}`);

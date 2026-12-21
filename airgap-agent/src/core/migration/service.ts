@@ -6,8 +6,9 @@
  */
 
 import { createHash } from 'node:crypto';
+import type { posix } from 'node:path';
 
-import type { FileOutcome, FinishedMigration, MigrationFile, MigrationResult } from './model';
+import type { BackupAgent, FileOutcome, FinishedMigration, MigrationFile, MigrationResult } from './model';
 
 /** 원격에 올리는 동안 쓰는 임시 파일 이름 끝. 다 올린 뒤 이름을 바꿔, 중간에 멈춰도 불완전한 기록이 대화로 보이지 않게 한다. */
 export const UPLOAD_SUFFIX = '.airgap-upload';
@@ -19,6 +20,15 @@ const DIGEST_ALGORITHM = 'sha256';
 const QUOTE = 0x22;
 const BACKSLASH = 0x5c;
 const NEWLINE = 0x0a;
+/** node:path 의 posix·win32 와 같은 경로 함수 묶음. 테스트에서 다른 OS 경로 규칙을 넘기려고 받는다. */
+type PathApi = typeof posix;
+/** Windows 파일 이름에 쓸 수 없는 글자와 제어 문자, 끝의 점·공백, 예약된 이름. 맥·리눅스에서도 같은 이름을 쓰도록 모두 바꾼다. */
+const UNSAFE_NAME_CHARS = /[<>:"/\\|?*\u0000-\u001f]/g;
+const TRAILING_DOTS_AND_SPACES = /[. ]+$/;
+const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+const NAME_REPLACEMENT = '_';
+/** 사용자가 설정에 적은 홈 폴더 표시. */
+const HOME_PREFIX = '~';
 
 /** 내용의 해시. 원격에서 다시 읽은 내용을 올린 내용과 비교하는 데 쓴다. 큰 기록을 두 벌 들고 있지 않아도 된다. */
 export function contentDigest(bytes: Uint8Array): string {
@@ -110,4 +120,43 @@ export function closingQuote(source: Buffer, from: number): number {
         }
     }
     return -1;
+}
+
+/** 파일·폴더 이름 하나를 어느 OS 에서나 쓸 수 있게 바꾼다. 빈 이름과 `.`, `..` 도 바꾼다. */
+export function safeNameSegment(name: string): string {
+    let safe = name.replace(UNSAFE_NAME_CHARS, NAME_REPLACEMENT).replace(TRAILING_DOTS_AND_SPACES, NAME_REPLACEMENT);
+    if (safe === '' || safe === '.' || safe === '..') {
+        safe = NAME_REPLACEMENT;
+    }
+    return RESERVED_NAME.test(safe) ? `${safe}${NAME_REPLACEMENT}` : safe;
+}
+
+/** 백업 폴더 안에서 묶음 하나의 사본을 둘 폴더 경로 구간. `<호스트>/<원격 경로 구간...>/<에이전트>` 이다. */
+export function backupSegments(host: string, remotePath: string, agent: BackupAgent): string[] {
+    const parts = remotePath.split('/').filter((part) => part.length > 0).map(safeNameSegment);
+    return [safeNameSegment(host), ...parts, agent];
+}
+
+/** 같은 이름의 다른 사본이 있을 때 쓸 이름. `a.jsonl` 은 `a.1.jsonl` 이 된다. */
+export function numberedFileName(name: string, number: number, pathApi: PathApi): string {
+    const extension = pathApi.extname(name);
+    return `${name.slice(0, name.length - extension.length)}.${number}${extension}`;
+}
+
+/**
+ * 설정의 백업 폴더 값을 PC 의 절대경로로 바꾼다. 비었으면 undefined.
+ * `~` 로 시작하면 홈 폴더 기준으로 본다. 절대경로가 아니면 쓰지 않고 undefined.
+ */
+export function resolveBackupFolder(value: unknown, home: string, pathApi: PathApi): string | undefined {
+    if (typeof value !== 'string') {
+        return undefined;
+    }
+    const trimmed = value.trim();
+    if (trimmed === '') {
+        return undefined;
+    }
+    if (trimmed === HOME_PREFIX || trimmed.startsWith(`${HOME_PREFIX}/`) || trimmed.startsWith(`${HOME_PREFIX}\\`)) {
+        return pathApi.join(home, trimmed.slice(HOME_PREFIX.length));
+    }
+    return pathApi.isAbsolute(trimmed) ? pathApi.normalize(trimmed) : undefined;
 }

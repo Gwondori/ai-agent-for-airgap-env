@@ -8,6 +8,7 @@
 
 - 전환 작업은 `remote-cli` 브랜치에서 한다. `main`은 아직 Airlock 0.1.x다.
 - 지금 있는 것: 새 이름의 확장 뼈대, 옛 Airlock 강제 확인과 설정 정리, 원격 확장 자동 설치, 처음 실행 마법사, Claude·Codex 대화 기록 이전, 원격 호스트의 옛 Airlock 흔적 정리. 마법사는 사용자가 실제 창에서 눌러 확인했다(2026-12-20). Codex 이전은 격리 인스턴스에서 자동으로 확인했다(2026-12-20).
+- 0.1.6(2026-12-21): 원격 창에서만 동작, 옮기기 전 Claude 보관 기간 경고, 로컬 백업 옵션. 아직 클릭 시험 전이다.
 - 아직 없는 것: 인터넷 중계, 공식 확장 원격 설치. "다음 단계" 참고.
 - 주석과 문서는 지금은 한국어로 쓴다. Marketplace에 올리기 전에 한꺼번에 영어로 바꾼다(사용자 결정, 2026-12-20).
 
@@ -23,6 +24,22 @@
   - 묻지 않고 하고 알리는 일: 옛 세션 목록 복사, 옛 wrapper 설정과 `AIRLOCK_*` 정리, 원격 확장 설치·업데이트·중복 정리.
   - 물어야 하는 일: 옛 Airlock 제거, 창 다시 로드, 대화 이전(한 번 동의하면 이전 → 검증 → 로컬 삭제까지 한다), 원격 인터넷 중계, 공식 확장 원격 설치, 원격의 옛 흔적 정리, 로컬 wrapper 파일 삭제.
 - 원격의 옛 흔적(`airlock-remote` 확장, `~/.airlock/codex`)도 지운다(2026-12-20 사용자 요청). 마법사 ⑤에서 확인을 받고 한다.
+
+## 결정 사항 (2026-12-21)
+
+- 확장은 원격 창에서만 동작한다. 로컬 창에서는 `airgapAgent.openSetup`만 등록하고, 누르면 원격 창에서 쓰라고 안내한다. 옛 Airlock 확인, 설정 정리, 마법사, 대화 이전 모두 원격 창에서만 한다.
+- **Claude 설정을 따른다.** 이 확장은 Claude 설정(`cleanupPeriodDays` 등)을 쓰지 않는다. Claude가 자기 설정대로 움직이게 두고, 우리는 옮기고 이어 주기만 한다(사용자: "Claude CLI Wrapping 형태", "claude 설정에 따라 움직였으면").
+  - 옮길 대화 중 원격 CLI가 시작할 때 지울 만큼 오래된 것이 있으면 경고하고, 설정 파일을 열어 주기만 한다. 원래 수정 시각은 그대로 둔다.
+- 로컬 백업은 옵션이고 기본은 끔. 켜면 로컬 사본을 지우기 전에 백업 폴더로 복사해 확인한다.
+  - 설정 `airgapAgent.migration.backup.enabled`(기본 false), `airgapAgent.migration.backup.folder`(기본 ""). 둘 다 `application` 범위다(원격 창에서 machine 범위 사용자 설정이 이상하게 보이는 문제 때문). 폴더는 PC마다 다르므로 `ignoreSync`.
+  - 폴더가 비었으면 처음 옮길 때 폴더 선택 창을 띄우고 설정에 저장한다. 고르지 않거나 쓸 수 없으면 옮기지 않는다. `~`는 홈으로 펼치고, 절대경로가 아니면 옮기지 않고 알린다.
+  - 구성: `<폴더>/<호스트>/<원격 경로 구간...>/claude|codex/<원래 상대 경로>`. 이름은 맥·Windows 모두에서 쓸 수 있게 바꾼다(`safeNameSegment`).
+- 로컬은 맥과 Windows를 모두 고려한다.
+- 인터넷 중계(설계, 구현 전)
+  - Remote-SSH 호스트별 `remote.SSH.httpProxy`·`remote.SSH.httpsProxy`(객체형)를 확장이 쓰고, 사용자는 마법사에서 [Turn On]만 누른다. 호스트별로 켠다.
+  - 터미널은 서버 환경으로 자동 포함된다. 목록 밖 도메인은 원격에서 직접 연결하고 도메인당 한 번 알린다.
+  - 사용자 원칙: 쓰기 위해 이것저것 설정해야 하는 일은 없어야 한다. 특수한 환경이면 설정을 건드려 동작하게 한다.
+  - 데이터는 포트 전달 터널(`asExternalUri`)로, 명령 채널은 준비할 때만 쓰는 방식을 권장했다(아래 관문 시험 0b). 사용자 확인 전이다.
 
 ## 이름
 
@@ -41,7 +58,7 @@
 | 디렉터리 | 역할 |
 |---|---|
 | `airgap-agent/` | 로컬(UI) 확장. 옛 Airlock 확인·정리, 원격 확장 설치, 처음 실행 마법사, 대화 기록 이전, (예정) 인터넷 중계 |
-| `airgap-agent-remote/` | 원격(workspace) 확장. 버전 확인(`ping`), 설치 상태 확인(`inventory`), Claude 대화 기록 위치(`claudeLocation`)와 수정 시각 지정(`claudeSetModifiedTimes`), Codex 홈·CLI 위치(`codexLocation`)와 색인(`codexIndex`), 옛 Airlock 흔적 조사·정리(`legacyRemoteData`, `cleanLegacyRemoteData`), (예정) 프록시 |
+| `airgap-agent-remote/` | 원격(workspace) 확장. 버전 확인(`ping`), 설치 상태 확인(`inventory`), Claude 대화 기록 위치와 보관 기간(`claudeLocation`), 수정 시각 지정(`claudeSetModifiedTimes`), Codex 홈·CLI 위치(`codexLocation`)와 색인(`codexIndex`), 옛 Airlock 흔적 조사·정리(`legacyRemoteData`, `cleanLegacyRemoteData`), (예정) 프록시 |
 | `airgap-agent-common/` | 두 확장이 공유하는 코드(로거 `airgap-agent-common/logger`, 원격 명령 계약 `airgap-agent-common/remote`·`airgap-agent-common/claude-code`·`airgap-agent-common/codex`·`airgap-agent-common/legacy`, 공식 Codex CLI 위치 `airgap-agent-common/codex-cli`, app-server 클라이언트 `airgap-agent-common/codex-app-server`). TS 소스로 참조되어 각 확장에 번들된다 |
 | `scripts/` | 빌드(`build-extension.mjs`), 패키징(`bundle.mjs`: 원격 확장 vsix를 로컬 확장의 `resources/`에 넣음), 원격 개발 설치(`deploy-remote.sh`), 아이콘(`render-icons.mjs`), 버전(`set-version.mjs`) |
 | `docs/legacy/` | 옛 Airlock 문서와 실험 기록 |
@@ -62,10 +79,10 @@
 
 ## 옛 Airlock 처리 (`airgap-agent/src/legacy/`)
 
-- 시작할 때마다(`LegacyGuard.start`) 옛 확장(이름이 `airlock`이고 판별 명령 `airlock.attach`를 가진 확장)이 있는지 본다. 있으면 다른 기능은 시작하지 않고 마법사 ① 단계로 제거를 요구한다. 상태는 `status()`와 `onDidChange`로 마법사에 알린다. 실행 중에 설치·제거돼도(`extensions.onDidChange`) 다시 판단한다.
+- 원격 창이 시작할 때마다(`LegacyGuard.start`) 옛 확장(이름이 `airlock`이고 판별 명령 `airlock.attach`를 가진 확장)이 있는지 본다. 있으면 다른 기능은 시작하지 않고 마법사 ① 단계로 제거를 요구한다. 상태는 `status()`와 `onDidChange`로 마법사에 알린다. 실행 중에 설치·제거돼도(`extensions.onDidChange`) 다시 판단한다.
   - 제거한 확장은 창을 다시 열 때까지 `vscode.extensions.all`에 남는다. 그래서 이 창에서 제거한 ID를 따로 기억해 제거된 것으로 본다.
   - 강제하는 이유: 옛 확장은 로컬 창이 열릴 때마다 wrapper 설정을 되돌리고, 원격 창마다 자동 attach하며, `extensions.onDidChange` 때도 Codex 설정을 다시 쓴다(옛 코드 확인). 다른 창이나 프로필에 남은 옛 확장도 설정을 되돌릴 수 있다.
-- 설정 정리(묻지 않고 하고 알린다): 옛 wrapper를 가리키는 `claudeCode.claudeProcessWrapper`·`chatgpt.cliExecutable`을 지우고, `claudeCode.environmentVariables`에서 `AIRLOCK_CLI_PATH`·`AIRLOCK_LOG_DIR`·`AIRLOCK_LOG_LEVEL`을 뺀다. wrapper 판별은 파일 이름(`airlock-wrapper`, `airlock-codex-wrapper`, Windows는 `.exe`·대소문자 무시)으로 한다.
+- 설정 정리(묻지 않고 하고 알린다, 0.1.6부터 원격 창에서만. 원격 창의 UI 확장이 machine 범위 설정을 제대로 지우는지는 아직 확인하지 않았다): 옛 wrapper를 가리키는 `claudeCode.claudeProcessWrapper`·`chatgpt.cliExecutable`을 지우고, `claudeCode.environmentVariables`에서 `AIRLOCK_CLI_PATH`·`AIRLOCK_LOG_DIR`·`AIRLOCK_LOG_LEVEL`을 뺀다. wrapper 판별은 파일 이름(`airlock-wrapper`, `airlock-codex-wrapper`, Windows는 `.exe`·대소문자 무시)으로 한다.
   - 사용자가 원래 쓰던 CLI 경로(`AIRLOCK_CLI_PATH`, Codex wrapper 설정 `airlock-codex-wrapper.json`의 `cliPath`)는 설정으로 되돌리지 않고 알리기만 한다. 이 설정들에 로컬 경로가 남으면 원격 창의 공식 확장이 시작되지 않는다(원격 공식 확장 로그에서 `spawn /Users/.../airlock-wrapper ENOENT` 확인).
   - 설정이 바뀔 때마다 다시 정리한다. 정리가 바꾼 설정이 다시 변경 이벤트를 부르므로 정리는 차례로 돌린다. 같은 값에서 실패한 설정은 다시 쓰지 않는다.
   - 이 창에서 지운 설정이 다시 옛 값을 가지면 다른 창·프로필에 옛 확장이 남았다고 본다(마법사 ①에 경고, 상태 표시줄 "Old Airlock elsewhere"). 실패해서 남은 설정은 "되돌아옴"으로 보지 않는다.
@@ -92,7 +109,7 @@
 - 확인 순서: 확장 ID별 명령 `<ID>.inventory`(자기 버전, 같은 이름의 다른 ID 확장 목록, 옛 `airlock-remote` 목록, 등록하지 못한 공용 명령) → 없으면 `airgapAgentRemote.ping`. 원격 확장 호스트가 늦게 뜰 수 있어 여러 번 시도한다.
 - 같은 이름의 다른 ID 확장(중복 설치)은 제거하고 다시 로드를 안내한다. 공용 명령은 먼저 등록한 확장이 응답하므로 오래된 쪽이 응답하는 문제가 있었다(옛 Airlock에서 확인).
 - 옛 `airlock-remote`는 로그만 남긴다.
-- 원격 명령 계약 버전 `REMOTE_PROTOCOL_VERSION`은 4다(2: 대화 기록 이전, 3: 옛 Airlock 흔적 조사·정리, 4: Codex 대화 기록 이전). 원격 기능을 쓰기 전에 `waitForRemoteExtension`으로 원격 확장이 이 버전 이상이 될 때까지 최대 150초 기다린다.
+- 원격 명령 계약 버전 `REMOTE_PROTOCOL_VERSION`은 5다(2: 대화 기록 이전, 3: 옛 Airlock 흔적 조사·정리, 4: Codex 대화 기록 이전, 5: Claude 대화 보관 기간). 원격 기능을 쓰기 전에 `waitForRemoteExtension`으로 원격 확장이 이 버전 이상이 될 때까지 최대 150초 기다린다.
 - 실행 중인 원격 확장의 계약 버전이 낮으면 확장 버전이 같아도 다시 설치한다(버전을 올리지 않은 개발 빌드). 실행 중인 원격 확장은 창을 다시 열어야 바뀐다.
 
 ## Claude 대화 기록 이전 규칙 (`airgap-agent/src/claude-code/migration/`)
@@ -111,11 +128,16 @@
 - 로컬 사본은 원격 확인(`moved`·`present`)이 끝나고, 로컬 파일이 계획 때와 같을 때만(`isUnchanged`) 지운다. 그사이 바뀐 파일은 `changed`로 남긴다. 빈 폴더도 정리한다.
 - 같은 PC의 여러 창이 같은 폴더를 동시에 옮기지 않도록 `<globalStorage>/locks/<16자>.lock`을 `wx`로 만든다. 1시간이 지난 잠금은 버려진 것으로 본다. 실패가 없으면 `claude-migration.json`에 끝난 폴더를 기록한다.
 - 검증·잠금·끝난 기록·원격 파일 쓰기는 Codex 이전과 같이 `airgap-agent/src/core/migration/`의 것을 쓴다.
+- 보관 기간(`ClaudeLocation.retention`): 원격 CLI는 시작할 때 수정 시각이 `cleanupPeriodDays`(기본 30일, 0은 거절)보다 오래된 대화를 지운다(CLI 2.1.353 실행 파일 문구). 원격 확장이 설정 파일을 읽기만 해서 알려 준다.
+  - 우선순위: managed(`managed-settings.d/*.json` 이름 역순 → `managed-settings.json`) > `<프로젝트>/.claude/settings.local.json` > `<프로젝트>/.claude/settings.json` > `<configDir>/settings.json` > 기본 30. 1 이상의 정수만 받는다.
+  - managed 위치: Linux `/etc/claude-code`, macOS `/Library/Application Support/ClaudeCode`, Windows `C:\Program Files\ClaudeCode`. 서버에서 내려오는 관리 설정은 볼 수 없다.
+  - 마법사는 옮기기 전에 오래된 대화 수(`expiredConversationCount`, 최상위 `.jsonl`)를 세어, 있으면 [Move Anyway]·[Open Claude Code Settings]를 묻는다. managed면 관리자만 바꿀 수 있다고 알리고 [Move Anyway]만 둔다. 설정 파일이 없으면 그 경로의 제목 없는 문서로 열어, 사용자가 저장하면 만들어진다. 읽지 못하면 막지 않는다.
+- 백업(`MoveOptions.backupRoot`, `backupLocalFile`): 지우기 직전에 원본 바이트를 복사하고 다시 읽어 해시를 비교한 뒤 수정 시각을 맞춘다. 다른 볼륨이어도 되도록 이름 바꾸기 대신 복사한다. 같은 이름이 있으면 내용이 같을 때만 그대로 쓰고, 다르면 `a.1.jsonl`처럼 번호를 붙인다. 백업에 실패한 파일은 지우지 않고 `failed`로 둔다.
 - E2E(2026-12-19, 격리 인스턴스 → `cm3588-ext`, 실제 기록의 사본): 52개 파일 145MB를 23초에 옮겼다. 따로 검증한 결과, 해시 52개가 일치했고 수정 시각이 유지됐다(2ms 이내). 임시 파일과 남은 로컬 파일은 없었고, cwd 34,416개가 바뀌었다.
 
 ## 처음 실행 마법사 (`airgap-agent/src/wizard/`)
 
-- 웹뷰 패널 "Airgap Agent Setup". 명령 `Airgap Agent: Open Setup`(`airgapAgent.openSetup`, 확장의 유일한 명령)이나 상태 표시줄 항목으로 다시 연다. CSP는 nonce로 허용하고, 데이터는 `textContent`로만 넣는다.
+- 웹뷰 패널 "Airgap Agent Setup"(원격 창에서만). 명령 `Airgap Agent: Open Setup`(`airgapAgent.openSetup`, 확장의 유일한 명령)이나 상태 표시줄 항목으로 다시 연다. CSP는 nonce로 허용하고, 데이터는 `textContent`로만 넣는다.
 - 단계
   1. 옛 Airlock 제거(버튼): 제거하기 직전에 옛 세션 목록을 한 번 더 복사한다.
   2. 설정 정리(자동): 정리한 설정, 실패한 설정, 되돌리지 않은 CLI 경로를 보여 준다.
@@ -123,8 +145,9 @@
   4. 대화 이전: 원래 원격 폴더(shadow 이름)마다 카드 하나에 Claude Code와 Codex 줄(대화 수, 크기, 마지막 사용, 상태)을 함께 보여 주고, 버튼 하나로 둘 다 차례로 옮긴다(사용자 요청, 2026-12-20). 새 창은 띄우지 않고 한 창에서 끝낸다(사용자 요청, 2026-12-20). 버튼은 폴더에 따라 다르다.
      - 이 창의 원격 폴더(`moveHere`), 또는 이 창과 연결 이름이 같은 호스트의 다른 폴더(`moveOnThisHost`): [Move Now]. 원격 파일은 그 호스트에 연결된 창이면 어느 창에서든 쓸 수 있으므로 폴더를 열지 않고 옮긴다.
      - 같은 경로인데 호스트 이름만 다름(예: `cm3588-local`과 `cm3588-ext`): 확인을 받고 [Move to <호스트>].
-     - 다른 호스트이거나 로컬 창(`openAndMove`): [Open Here and Move]. 이 창에서 그 폴더를 열고(창의 폴더가 바뀐다) `pending-move.json`으로 이어서 옮긴다. 이 창에서 옮기는 중이면 이 버튼을 감춘다(창이 바뀌면 끊긴다). 열러 가는 동안은 모든 버튼을 감추고, 15초 뒤에도 창이 그대로면(저장 안 한 파일 등으로 취소) 되살린다.
+     - 다른 호스트(`openAndMove`): [Open Here and Move]. 이 창에서 그 폴더를 열고(창의 폴더가 바뀐다) `pending-move.json`으로 이어서 옮긴다. 이 창에서 옮기는 중이면 이 버튼을 감춘다(창이 바뀌면 끊긴다). 열러 가는 동안은 모든 버튼을 감추고, 15초 뒤에도 창이 그대로면(저장 안 한 파일 등으로 취소) 되살린다.
      - 원격에 원래 폴더가 없으면(지웠거나 이름을 바꿈) "not found" 확인 창 → [Move Anyway]면 그 경로로 옮긴다. 폴더는 만들지 않는다. 대화 기록은 경로로 찾으므로 그 경로에 폴더가 다시 생기면 보인다. 취소하면 로컬에 남긴다. FileNotFound만 "없음"으로 보고, 연결 오류 등은 그대로 진행해 실제 오류가 드러나게 한다. 원격 확장은 realpath가 실패하면 받은 경로를 쓴다.
+     - 옮기기 전 확인 순서(`prepareMove`): 원격 폴더 있음 → 원격 확장 준비(계약 5) → Claude 보관 기간 → 백업 폴더. 확인하는 동안 카드를 옮기는 중(0%)으로 두어 버튼을 감추고, 사용자가 취소하면 전 상태로 되돌린다. 확인에서 막히면(폴더 없음 취소 제외) 이유를 카드에 남긴다.
      - 한 줄이 실패해도 다른 줄은 옮긴다. 다시 누르면 남은 줄만 옮긴다. 옮기는 중에는 카드의 버튼을 감춘다.
   5. 원격 호스트의 옛 Airlock 정리(원격 창에서 남은 것이 있을 때만): 남은 확장, `~/.airlock/codex`와 크기, 멈출 서버 수를 보여 주고 [Clean Up] → 확인 창. 사용 중이면 경고만 한다.
 - 자동으로 띄우기: VS Code 실행마다 한 번, 포커스를 가진 창에서, 할 일(옛 확장 제거, 남은 대화, 원격 정리)이 있을 때만 띄운다.
@@ -169,6 +192,7 @@
   - CLI가 없거나 시작하지 못하면 파일만 지운다(로그에 남긴다). `thread/delete`가 실패하거나 지운 뒤에도 파일이 남으면 직접 지운다.
   - app-server 탐침(2026-12-20, CLI 0.179, 깨끗한 홈): `thread/delete`는 보관 여부와 관계없이 파일, `threads` 행, `session_index.jsonl`의 이름 줄을 지운다. 파일이 이미 없으면 행만 지운다. 모르는 ID는 오류 -32600 "no rollout found for thread id". `thread/archive`는 내용을 바꾸지 않고 `archived_sessions`로 옮긴다. 앞서 본 "must be in archived sessions directory"는 Codex 홈을 통째로 복사해 DB의 절대경로가 어긋났기 때문이었다.
   - `backfill_state.last_watermark`에 지운 파일 경로가 남을 수 있지만 훑기 위치 표시일 뿐이다.
+- Codex는 대화(rollout)를 기간으로 지우지 않는다. 기간 정리는 memories(stage-1 outputs)에만 있다. 그래서 보관 기간 경고는 Claude만 한다.
 - 공식 확장의 사이드바·기록 목록은 `currentAccountOnly`를 쓰지 않는다. 일부 기능(`activeAppServerScreens` 등)만 쓰므로, 원격에서 다른 계정으로 로그인하면 그 기능에서 빠질 수 있다(로그인 시험 때 확인).
 - E2E(2026-12-20, 격리 인스턴스 → `cm3588-local`, 원격 서버는 `remote.SSH.serverInstallPath`로 따로 설치, 원격 `~/.codex`는 백업 후 복원). 실제 대화의 사본을 시험 폴더 경로로 바꿔 썼다.
   - alpha(원격에 공식 Codex 확장 없음): Claude 1개는 옮겨지고, Codex는 안내 문구로 멈췄다.
@@ -176,6 +200,30 @@
   - gamma(옛 세션 정보 없음, 그 폴더 창에서 알아봄): Claude 1개와 Codex 2개(보관 1개)를 옮겼다. `.zst`는 해시가 같았다.
   - 원격 CLI의 사이드바 요청에 이름, cwd, updatedAt(=원래 수정 시각)이 맞게 나왔다. 보관 대화는 보관 목록에 나왔다. 수정 시각 5개가 모두 그대로였다. 옛 Airlock 대화가 아닌 것은 로컬에 남았다.
   - 로컬 목록 정리(0.1.5, 격리 인스턴스에 로컬 `openai.chatgpt`를 깔아 둠): 로그에 확장 설치 폴더에서 찾은 CLI와 "removed N moved Codex chat(s) from the local Codex history"가 남았고, 로컬 `threads`에는 옛 Airlock 대화가 아닌 1개만 남았다.
+
+## 인터넷 중계 관문 시험 (2026-12-21)
+
+격리 인스턴스 → `cm3588-local`(`serverInstallPath`로 따로 설치한 서버). 원격에 기록용 프록시(`proxylog`, 18080)를 두고 시험했다.
+
+- 0a, Remote-SSH 호스트별 프록시 설정: 원격 서버의 모든 프로세스에 들어갔다. 확장 호스트(`--useHostProxy=false`), Codex app-server, 확장이 띄운 Claude CLI, 터미널(`echo $https_proxy` → `http://127.0.0.1:18080/`) 모두.
+  - CLI는 소문자 `https_proxy`(끝에 `/`)를 따랐다. CLI가 실행하는 git은 `git@github.com`(ssh)도 시도하며 이것은 프록시를 거치지 않는다.
+  - 접속한 도메인
+    - Claude: `api.anthropic.com`, `platform.claude.com`, `http-intake.logs.us5.datadoghq.com`
+    - Codex: `chatgpt.com`, `auth.openai.com`, `ab.chatgpt.com`, `chat.openai.com`
+    - VS Code: `default.exp-tas.com`, `exp.individual.githubcopilot.com`, `mobile.events.data.microsoft.com`
+- 0b, 통로 비교(탐침 확장). 비교 기준인 SSH 자체 속도는 올리기 26.5MB/s, 받기 14.8MB/s다.
+
+  | 항목 | 명령 채널 | 포트 전달 터널(`asExternalUri`) |
+  |---|---|---|
+  | 왕복 지연 p50 | 약 55ms(최소 9.5) | 8.7ms |
+  | 로컬→원격(내려받기 방향) | 3.49MB/s, 8개 동시 15.85MB/s | 33.5MB/s |
+  | 원격→로컬 | 0.62MB/s, 8개 동시 8.39MB/s | 18.9MB/s |
+  | 새 연결 첫 응답 | — | p50 51.6ms, p90 94.5ms |
+  | 터널 준비 | — | 134ms |
+
+  - 명령 인자의 `Uint8Array`는 상대편에 `ArrayBuffer`로 도착한다(base64 불필요).
+  - PORTS 탭: 별도 프로세스가 연 포트(18080)는 자동 전달됐고, 확장 호스트가 연 포트(Claude MCP)는 자동 전달되지 않았다. 다시 로드 전 탐침 터널 포트가 남아 VS Code가 복원하려다 "Failed to connect tunnel" 로그만 남겼다(알림 없음). VS Code는 새로 감지한 포트에 `GET /`을 보낸다.
+  - 옛 Airlock도 회사 Windows 11 → Ubuntu 14.04에서 `asExternalUri`를 썼다([docs/legacy/design-notes.md](docs/legacy/design-notes.md)).
 
 ## VS Code·공식 확장 동작 기록 (방식과 무관하게 유효)
 
@@ -194,18 +242,20 @@
 - 다른 프로세스(`code --uninstall-extension`)로 제거한 확장은 실행 중인 창의 `extensions.onDidChange`에 나타나지 않았다. 창을 다시 열어야 반영됐다.
 - 반대로 원격 서버 CLI(`code-server --install-extension`)로 설치한 `openai.chatgpt`는 이미 열려 있던 원격 창의 확장 호스트가 다시 로드 없이 켰다(onStartupFinished, 2026-12-20).
 - 공식 Codex 확장은 창마다 원격 app-server를 하나씩 띄운다(`codex -c features.code_mode_host=true ... app-server --analytics-default-enabled`). VS Code `http.proxy` 설정을 CLI의 `HTTP_PROXY`·`HTTPS_PROXY`로 넘긴다(확장 코드 확인).
+- Remote-SSH 호스트별 `remote.SSH.httpProxy`·`remote.SSH.httpsProxy`는 원격 서버의 모든 프로세스(확장 호스트, 공식 확장이 띄운 CLI, 터미널)에 `http_proxy`·`https_proxy`로 들어간다(2026-12-21).
 - Remote-SSH 0.128의 서버 설치 스크립트에는 원격 서버에 환경변수를 넣는 `server-env-setup`이 없다. 호스트별 서버 설치 위치 `remote.SSH.serverInstallPath`는 있다.
 - `vscode.workspace.fs`로는 파일 수정 시각을 지정할 수 없다. 원격 파일은 그 원격에 연결된 창에서만 `vscode-remote://` URI로 읽고 쓸 수 있다.
 - `vscode.env.remoteAuthority`는 제안 API라 쓸 수 없다. 원격 창인지는 `vscode.env.remoteName`(예: `ssh-remote`)으로 알고, authority는 원격 폴더 URI에서 얻는다.
 
 ## 다음 단계
 
-1. 인터넷 중계: 원격 CONNECT 프록시 ↔ VS Code 명령 채널 ↔ 로컬, 허용 도메인. 원격 CLI에는 `HTTPS_PROXY`로 연결한다. Codex는 `http.proxy` 설정으로도 넘길 수 있다.
-2. 공식 확장 원격 설치·업데이트(폐쇄망 원격은 Marketplace에 닿지 않음). Codex 이전에는 원격 공식 Codex 확장이 필요하다.
-3. 원격 로그인 시험과 옮긴 대화 이어 가기 시험(Claude·Codex, 계정이 필요해 사용자와 함께).
-4. 회사 Windows PC의 실제 옛 Codex 대화로 경로 바꾸기와 로컬 목록 정리 확인(Windows에서 inode 비교가 되는지 포함).
-5. 회사 Ubuntu 14.04(glibc 2.19)에서 공식 CLI 실행 여부.
-6. Marketplace publisher ID, 주석·문서 영문화.
+1. 0.1.6 클릭 시험: 보관 기간 경고(오래된 대화가 있는 사본으로), 백업 켜기와 폴더 고르기, 원격 창에서 옛 wrapper 설정 정리, 로컬 창의 안내.
+2. 인터넷 중계: 원격 CONNECT 프록시 ↔ 포트 전달 터널 ↔ 로컬, 허용 도메인. Remote-SSH 호스트별 프록시 설정으로 연결한다. 통로 방식은 사용자 확인 후 정한다.
+3. 공식 확장 원격 설치·업데이트(폐쇄망 원격은 Marketplace에 닿지 않음). Codex 이전에는 원격 공식 Codex 확장이 필요하다.
+4. 원격 로그인 시험과 옮긴 대화 이어 가기 시험(Claude·Codex, 계정이 필요해 사용자와 함께).
+5. 회사 Windows PC의 실제 옛 Codex 대화로 경로 바꾸기와 로컬 목록 정리 확인(Windows에서 inode 비교가 되는지 포함).
+6. 회사 Ubuntu 14.04(glibc 2.19)에서 공식 CLI 실행 여부.
+7. Marketplace publisher ID, 주석·문서 영문화.
 
 ## 개발 시 주의
 
@@ -213,6 +263,7 @@
 - 원격 확장만 원격 VS Code Server에 설치: `scripts/deploy-remote.sh <ssh 호스트>`. 이미 열린 원격 창은 다시 로드해야 반영된다.
 - 버전 올리기: `npm run set-version -- <버전>`. 확장 2개의 `package.json`과 루트 `package-lock.json` 2곳을 한 번에 바꾼다. 인자 없이 실행하면 현재 버전만 보여 준다.
 - 확장 아이콘: 원본은 `media/icon.svg`, `npm run icons`로 256px `icon.png`를 만들어 함께 커밋한다. 모티프는 에어록 해치, 원격 확장은 서버 배지를 붙인 변형이다. Claude·Anthropic 브랜드 색과 로고는 쓰지 않는다.
+- **공식 CLI를 시험으로 띄울 때는 설정 폴더를 격리한다.** 실제 HOME으로 띄우면 CLI가 시작할 때 `cleanupPeriodDays`(기본 30일)보다 오래 쓰지 않은 대화를 지운다. 2026-12-21 관문 시험에서 cm3588 원격의 실제 `~/.claude/projects/-home-gwondori-works-{cm3588nas,clearfog}-bsp` 대화가 모두 지워졌다(`.last-cleanup` 시각과 폴더 수정 시각이 패널을 연 때와 같음). `CLAUDE_CONFIG_DIR`이나 HOME을 따로 두거나, 시험 전에 `~/.claude` 전체를 백업한다. 설정 파일 몇 개만 백업하면 대화는 지켜지지 않는다.
 - **개발 PC에 옛 Airlock이 설치돼 있다.** 이 저장소를 Claude Code로 개발하는 세션도 옛 wrapper로 실행될 수 있다. 새 확장을 개발 PC의 기본 VS Code에 설치하면 옛 확장 제거를 강제하고 wrapper 설정을 지우므로, 시험은 격리 인스턴스에서 한다.
 - 격리 인스턴스: `code --user-data-dir <dir> --extensions-dir <dir>`. Claude Code 세션 셸에서 띄울 때는 `CLAUDE*`, `MCP_*`, `VSCODE_*`, `ELECTRON_RUN_AS_NODE`, `AIRLOCK_*`를 지운다(`VSCODE_*`, `ELECTRON_RUN_AS_NODE`가 남으면 `code`가 Node로 실행된다). 인스턴스 사용자 설정에 `"update.mode": "none"`을 둔다.
   ```sh

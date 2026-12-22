@@ -3,7 +3,7 @@
     "displayName": "AI Agent for Airgap Env (Remote)",
     "description": "Remote side of AI Agent for Airgap Env. The local extension installs it on the remote host.",
     "publisher": "local",
-    "version": "0.1.6",
+    "version": "0.1.7",
     "license": "MIT",
     "icon": "media/icon.png",
     "engines": {
@@ -82,6 +82,11 @@
                 "command": "airgapAgentRemote.relayStop",
                 "title": "Stop Relay (internal)",
                 "category": "Airgap Agent"
+            },
+            {
+                "command": "airgapAgentRemote.relayRestartServer",
+                "title": "Restart Remote Server for Relay (internal)",
+                "category": "Airgap Agent"
             }
         ],
         "menus": {
@@ -136,6 +141,10 @@
                 },
                 {
                     "command": "airgapAgentRemote.relayStop",
+                    "when": "false"
+                },
+                {
+                    "command": "airgapAgentRemote.relayRestartServer",
                     "when": "false"
                 }
             ]

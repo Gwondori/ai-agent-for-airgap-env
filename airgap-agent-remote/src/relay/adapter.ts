@@ -1,5 +1,5 @@
 /**
- * 원격 중계 입출력. 소켓 읽기와 잇기, /proc 읽기, 포트 확인, 포트 전달, 원격 기록 파일을 다룬다.
+ * 원격 중계 입출력. 소켓 읽기와 잇기, /proc 읽기, 포트 확인, 포트 전달, 원격 기록 파일, 직접 연결 확인을 다룬다.
  */
 
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -8,9 +8,13 @@ import * as path from 'node:path';
 
 import * as vscode from 'vscode';
 
-import { findSocketUid, STATUS_AGENT, STATUS_PATH } from './service';
+import { connectDirect } from 'airgap-agent-common/relay-socket';
+
+import type { RelayRecord } from './service';
+import { findSocketUid, parseRelayRecord, STATUS_AGENT, STATUS_PATH } from './service';
 
 export { bridge, connectDirect, readHead, readLine } from 'airgap-agent-common/relay-socket';
+export { listProcesses } from '../core/process/adapter';
 
 const LOOPBACK = '127.0.0.1';
 const PROC_TCP_TABLES = ['/proc/net/tcp', '/proc/net/tcp6'];
@@ -134,21 +138,33 @@ export async function externalUri(port: number): Promise<string> {
     return (await vscode.env.asExternalUri(vscode.Uri.parse(`http://${LOOPBACK}:${port}`))).toString(true);
 }
 
-/** 원격에 기록한 중계 포트. 원격 확장 저장소(같은 원격 서버의 모든 창이 같이 씀)에 둔다. */
-export async function readRecordedPort(storageDir: string): Promise<number | undefined> {
+/** 원격 확장 저장소(같은 원격 서버의 모든 창이 같이 씀)의 중계 기록. 없거나 읽을 수 없으면 빈 기록. */
+export async function readRecord(storageDir: string): Promise<RelayRecord> {
     try {
-        const value = JSON.parse(await readFile(path.join(storageDir, RECORD_FILE), TEXT_ENCODING)) as { port?: unknown };
-        return typeof value.port === 'number' && Number.isInteger(value.port) ? value.port : undefined;
+        return parseRelayRecord(await readFile(path.join(storageDir, RECORD_FILE), TEXT_ENCODING));
     } catch {
-        return undefined;
+        return parseRelayRecord(undefined);
     }
 }
 
-export async function writeRecordedPort(storageDir: string, port: number): Promise<void> {
+/** 중계 기록을 쓴다. 두 값이 모두 없으면 파일을 지운다. */
+export async function writeRecord(storageDir: string, record: RelayRecord): Promise<void> {
+    const file = path.join(storageDir, RECORD_FILE);
+    if (record.port === undefined && record.off === undefined) {
+        await rm(file, { force: true });
+        return;
+    }
     await mkdir(storageDir, { recursive: true });
-    await writeFile(path.join(storageDir, RECORD_FILE), `${JSON.stringify({ port }, undefined, 4)}\n`, TEXT_ENCODING);
+    await writeFile(file, `${JSON.stringify(record, undefined, 4)}\n`, TEXT_ENCODING);
 }
 
-export async function removeRecordedPort(storageDir: string): Promise<void> {
-    await rm(path.join(storageDir, RECORD_FILE), { force: true });
+/** 원격에서 그 목적지에 직접 TCP 연결이 되면 true. 연결되면 바로 닫는다. */
+export async function canConnect(host: string, port: number, timeoutMs: number): Promise<boolean> {
+    try {
+        const socket = await connectDirect(host, port, timeoutMs);
+        socket.destroy();
+        return true;
+    } catch {
+        return false;
+    }
 }

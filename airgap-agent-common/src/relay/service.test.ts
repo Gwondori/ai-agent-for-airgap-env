@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { RELAY_MAX_LINE_BYTES } from './model';
-import { encodeRelayMessage, isRelayAllowed, normalizeHost, parseRelayHello, parseRelayOpen, parseRelayOpened, parseRelayReady, parseRelayRule, parseRelayRules, takeRelayLine } from './service';
+import { encodeRelayMessage, isRelayAllowed, normalizeHost, parseRelayHello, parseRelayOpen, parseRelayOpened, parseRelayReady, parseRelayRule, parseRelayRules, relayProbeTargets, takeRelayLine } from './service';
 
 describe('relay rules', () => {
     it('reads host names, wildcards, ports and IPv6', () => {
@@ -36,6 +36,12 @@ describe('relay rules', () => {
         expect(isRelayAllowed('example.com', 8443, rules)).toBe(true);
         expect(isRelayAllowed('example.com', 443, rules)).toBe(false);
         expect(normalizeHost('[::1]')).toBe('::1');
+    });
+
+    it('picks exact hosts to probe directly', () => {
+        const { rules } = parseRelayRules(['*.claude.ai', 'api.anthropic.com', 'API.anthropic.com:8443', 'chatgpt.com', 'example.com:8443', 'more.com']);
+        expect(relayProbeTargets(rules, 3)).toEqual([{ host: 'api.anthropic.com', port: 443 }, { host: 'chatgpt.com', port: 443 }, { host: 'example.com', port: 8443 }]);
+        expect(relayProbeTargets(parseRelayRules(['*.claude.ai']).rules, 3)).toEqual([]);
     });
 });
 

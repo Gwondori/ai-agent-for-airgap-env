@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { effectiveHostProxy, parseEndpoint, parseEvents, parsePrepareResult, parseRelayHosts, parseRemoteStatus, parseStartResult, relayConfigState, relayProxyUrl, sshProxyKey, withHostProxy, withoutHostProxy } from './service';
+import { effectiveHostProxy, isSetupReopenRequest, parseEndpoint, parseEvents, parsePrepareResult, parseRelayHosts, parseRemoteStatus, parseStartResult, relayConfigState, relayProxyUrl, sshProxyKey, withHostProxy, withoutHostProxy } from './service';
 
 const hex = (text: string) => Buffer.from(text).toString('hex');
 
@@ -66,9 +66,19 @@ describe('stored records and remote replies', () => {
     it('checks remote replies', () => {
         expect(parsePrepareResult({ port: 21000 })).toEqual({ port: 21000 });
         expect(parsePrepareResult({ port: '21000' })).toBeUndefined();
-        expect(parseRemoteStatus({ envProxy: 'http://127.0.0.1:21000/', envPort: 21000, proxy: 'serving', idleConnections: 4 })).toEqual({ envProxy: 'http://127.0.0.1:21000/', envPort: 21000, recordedPort: undefined, proxy: 'serving', idleConnections: 4 });
+        expect(parseRemoteStatus({ envProxy: 'http://127.0.0.1:21000/', envPort: 21000, proxy: 'serving', idleConnections: 4, internet: 'blocked' })).toEqual({ envProxy: 'http://127.0.0.1:21000/', envPort: 21000, recordedPort: undefined, proxy: 'serving', idleConnections: 4, internet: 'blocked' });
+        expect(parseRemoteStatus({ proxy: 'stopped', idleConnections: 0, internet: 'maybe' })?.internet).toBe('unknown');
         expect(parseRemoteStatus({ proxy: 'odd', idleConnections: 0 })).toBeUndefined();
         expect(parseStartResult({ endpoint: 'http://localhost:1/', token: 'ab', proxy: 'standby' })).toEqual({ endpoint: 'http://localhost:1/', token: 'ab', proxy: 'standby' });
         expect(parseEvents({ next: 3, events: [{ kind: 'directFailed', host: 'a.com', port: 443, reason: 'r' }, { kind: 'proxyState', proxy: 'conflict' }, { kind: 'odd' }] })).toEqual({ next: 3, events: [{ kind: 'directFailed', host: 'a.com', port: 443, reason: 'r' }, { kind: 'proxyState', proxy: 'conflict' }] });
+    });
+
+    it('reopens the setup only for a recent request of the same host', () => {
+        const request = { host: 'cm3588-local', at: 1_000 };
+        expect(isSetupReopenRequest(request, 'cm3588-local', 5_000, 60_000)).toBe(true);
+        expect(isSetupReopenRequest(request, 'other', 5_000, 60_000)).toBe(false);
+        expect(isSetupReopenRequest(request, 'cm3588-local', 61_000, 60_000)).toBe(false);
+        expect(isSetupReopenRequest(request, 'cm3588-local', 500, 60_000)).toBe(false);
+        expect(isSetupReopenRequest(undefined, 'cm3588-local', 5_000, 60_000)).toBe(false);
     });
 });

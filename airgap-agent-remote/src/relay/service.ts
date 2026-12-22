@@ -1,8 +1,12 @@
 /**
- * 원격 프록시의 순수 함수. 프록시 요청 첫머리 해석, 서버 환경변수의 프록시 포트, 접속한 사용자 확인, 고정 포트 후보를 다룬다.
+ * 원격 프록시의 순수 함수. 프록시 요청 첫머리 해석, 서버 환경변수의 프록시 포트, 접속한 사용자 확인, 고정 포트 후보,
+ * 중계 기록과 직접 연결 확인 요청 읽기, 원격 서버 끄기 계획을 다룬다.
  */
 
-import { normalizeHost } from 'airgap-agent-common/relay-service';
+import type { RelayTarget } from 'airgap-agent-common/relay';
+import { normalizeHost, parseRelayRule } from 'airgap-agent-common/relay-service';
+
+import type { ProcessEntry } from '../core/process/model';
 
 /** 이 확장의 프록시인지 확인할 때 쓰는 경로. 프록시에 직접(origin-form) 보내는 요청이다. */
 export const STATUS_PATH = '/.airgap-agent/status';
@@ -172,6 +176,164 @@ export function portCandidates(ephemeralRange: string | undefined, uid: number, 
         }
     }
     return result;
+}
+
+/**
+ * 원격 확장 저장소에 둔 중계 기록(relay.json). 같은 원격 서버의 모든 창이 같이 쓴다.
+ * - port: 켠 포트. 원격 서버가 이 포트로 시작했으면 프록시를 열고 터널로 넘긴다.
+ * - off: 껐지만 지금 원격 서버가 아직 쓰는 포트. 서버를 다시 시작할 때까지 프록시를 열어 두고 모두 직접 연결한다.
+ */
+export interface RelayRecord {
+    port: number | undefined;
+    off: number | undefined;
+}
+
+function recordPort(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_PORT ? value : undefined;
+}
+
+/** relay.json 내용을 읽는다. 읽을 수 없으면 빈 기록. */
+export function parseRelayRecord(text: string | undefined): RelayRecord {
+    try {
+        const value = JSON.parse(text ?? '') as unknown;
+        const item = typeof value === 'object' && value !== null ? (value as { port?: unknown; off?: unknown }) : {};
+        return { port: recordPort(item.port), off: recordPort(item.off) };
+    } catch {
+        return { port: undefined, off: undefined };
+    }
+}
+
+/** relayStatus 요청의 확인 목적지를 읽는다. 잘못된 항목은 버리고 최대 max 개만 받는다. */
+export function parseProbeTargets(request: unknown, max: number): RelayTarget[] {
+    const probe = typeof request === 'object' && request !== null ? (request as { probe?: unknown }).probe : undefined;
+    if (!Array.isArray(probe)) {
+        return [];
+    }
+    const targets: RelayTarget[] = [];
+    for (const item of probe) {
+        const { host, port } = (typeof item === 'object' && item !== null ? item : {}) as { host?: unknown; port?: unknown };
+        const rule = typeof host === 'string' ? parseRelayRule(host) : undefined;
+        const targetPort = recordPort(port);
+        if (rule && !rule.subdomains && targetPort !== undefined && targets.length < max) {
+            targets.push({ host: rule.host, port: targetPort });
+        }
+    }
+    return targets;
+}
+
+/** VS Code Server 본체의 실행 파일 이름. 확장 호스트의 부모가 이것이어야 끈다. */
+const SERVER_MAIN_SCRIPT = 'server-main.js';
+/** Remote-SSH 가 원격에 띄우는 VS Code CLI(exec server)의 하위 명령과, 그 CLI 를 띄운 설치 스크립트 셸을 가리키는 인자. */
+const COMMAND_SHELL_ARGUMENT = 'command-shell';
+const PARENT_PROCESS_ARGUMENT = '--parent-process-id';
+/** CLI 의 데이터 폴더 인자. 그 CLI 가 띄우는 서버는 이 폴더의 servers/ 아래에 있다. */
+const CLI_DATA_DIR_ARGUMENT = '--cli-data-dir';
+/** server-main 에서 CLI 까지 거슬러 올라갈 최대 단계(server-main ← bin/code-server ← CLI). */
+const MAX_SERVER_ANCESTORS = 4;
+
+/**
+ * 명령줄 인자가 VS Code Server 본체(`node [옵션...] .../out/server-main.js ...`)이면 true.
+ * 실행 파일 다음에 처음 나오는 옵션이 아닌 인자(실행할 스크립트)만 본다.
+ */
+export function isServerMain(args: readonly string[]): boolean {
+    const script = args.slice(1).find((arg) => !arg.startsWith('-'));
+    if (script === undefined) {
+        return false;
+    }
+    return script === SERVER_MAIN_SCRIPT || script.endsWith(`/${SERVER_MAIN_SCRIPT}`) || script.endsWith(`\\${SERVER_MAIN_SCRIPT}`);
+}
+
+/** VS Code CLI 의 exec server(`code-<commit> command-shell ...`)인지. */
+export function isCommandShell(args: readonly string[]): boolean {
+    return args.slice(1).includes(COMMAND_SHELL_ARGUMENT);
+}
+
+/** 인자 목록에서 `<name> <값>` 또는 `<name>=<값>` 의 값. 없으면 undefined. */
+function argumentValue(args: readonly string[], name: string): string | undefined {
+    for (let i = 0; i < args.length; i++) {
+        if (args[i] === name) {
+            return args[i + 1];
+        }
+        if (args[i].startsWith(`${name}=`)) {
+            return args[i].slice(name.length + 1);
+        }
+    }
+    return undefined;
+}
+
+/** CLI 인자의 `--parent-process-id <pid>`(또는 `=<pid>`) 값. 없으면 undefined. */
+export function parentProcessArgument(args: readonly string[]): number | undefined {
+    const value = argumentValue(args, PARENT_PROCESS_ARGUMENT);
+    return value !== undefined && /^\d+$/.test(value) ? Number(value) : undefined;
+}
+
+/** CLI 가 이 서버 실행 파일을 띄우는 설치인지. 서버 실행 파일이 CLI 데이터 폴더 아래에 있으면 true. */
+export function cliOwnsServer(cliArgs: readonly string[], serverExecutable: string): boolean {
+    const dir = argumentValue(cliArgs, CLI_DATA_DIR_ARGUMENT)?.replace(/[\\/]+$/, '');
+    return dir !== undefined && dir !== '' && (serverExecutable.startsWith(`${dir}/`) || serverExecutable.startsWith(`${dir}\\`));
+}
+
+/** 서버를 다시 시작하기 위해 끌 프로세스. */
+export interface ServerStopPlan {
+    /** 하나씩 끌 프로세스. */
+    pids: number[];
+    /** 그룹째 끌 프로세스 그룹. SSH 세션 하나(설치 스크립트를 실행한 셸)와 그 아래 프로세스다. */
+    groups: number[];
+}
+
+/**
+ * 이 창의 VS Code Server 를 새 환경으로 다시 시작하려면 끌 프로세스를 정한다. serverPid 가 server-main 이 아니면 undefined.
+ *
+ * Remote-SSH(exec server 방식)는 SSH 세션마다 설치 스크립트 셸을 띄우고, 그 셸이 CLI(command-shell)를, CLI 가 서버를 띄운다.
+ * 서버 환경은 CLI 에서, CLI 환경은 설치 스크립트에서 오므로 서버만 끄면 살아 있는 CLI 가 옛 환경으로 다시 띄운다.
+ * 또 PC 의 Remote-SSH 로컬 연결 서버가 살아 있으면 설치를 건너뛰고 그 연결을 다시 쓴다. 그 연결의 원격 쪽은 표준 입력으로 명령을 기다리는
+ * 셸(`ssh <호스트> bash`)이라 설치 스크립트 셸만 끝나도 남는다. 그래서 같은 실행 파일의 CLI 마다, 그 CLI 를 띄운 설치 스크립트 셸이 속한
+ * 프로세스 그룹(SSH 세션 하나)을 끈다. 세션이 끝나면 PC 의 SSH 연결과 로컬 연결 서버가 끝나고, 다시 연결할 때 새 설정으로 설치 스크립트가 돈다.
+ * 같은 설치의 CLI 는 서버의 조상인 CLI 와 실행 파일이 같거나, --cli-data-dir 가 서버 실행 파일을 품는 CLI 다. 서버를 띄운 세션이 끝나도 서버는
+ * 남고(부모가 init 으로 바뀜) 다음 연결은 새 세션의 CLI 가 그 서버를 다시 쓰므로, 조상에 CLI 가 없어도 이 방법으로 찾는다.
+ * 설치 스크립트 셸은 CLI 의 --parent-process-id 가 가리키고 실제 부모일 때만 인정한다. 그룹은 그 셸 자신이나 바로 위 부모가 이끌 때만 끈다.
+ * 그렇지 않으면 그 셸과 자식만 끈다. 같은 설치의 CLI 가 없으면(설치 스크립트가 서버를 바로 띄우는 방식) 서버만 끈다.
+ */
+export function planServerStop(serverPid: number, table: readonly ProcessEntry[]): ServerStopPlan | undefined {
+    const byPid = new Map(table.map((entry) => [entry.pid, entry]));
+    const server = byPid.get(serverPid);
+    if (!server || !isServerMain(server.args)) {
+        return undefined;
+    }
+    const pids = new Set<number>([serverPid]);
+    const groups = new Set<number>();
+    let shell: ProcessEntry | undefined;
+    let current: ProcessEntry | undefined = server;
+    for (let i = 0; i < MAX_SERVER_ANCESTORS && current; i++) {
+        current = byPid.get(current.parentPid);
+        if (current && isCommandShell(current.args)) {
+            shell = current;
+            break;
+        }
+    }
+    const executable = shell?.args[0];
+    const serverExecutable = server.args[0] ?? '';
+    for (const cli of table) {
+        if (!isCommandShell(cli.args) || (cli.args[0] !== executable && !cliOwnsServer(cli.args, serverExecutable))) {
+            continue;
+        }
+        pids.add(cli.pid);
+        const owner = byPid.get(parentProcessArgument(cli.args) ?? 0);
+        if (!owner || owner.pid !== cli.parentPid) {
+            continue;
+        }
+        if (owner.groupId === owner.pid || (owner.groupId === owner.parentPid && byPid.has(owner.groupId))) {
+            groups.add(owner.groupId);
+            continue;
+        }
+        pids.add(owner.pid);
+        for (const child of table) {
+            if (child.parentPid === owner.pid) {
+                pids.add(child.pid);
+            }
+        }
+    }
+    return { pids: [...pids], groups: [...groups] };
 }
 
 /** 프록시가 직접 답할 때 쓰는 짧은 HTTP 응답. 응답 뒤 연결을 닫는다. */

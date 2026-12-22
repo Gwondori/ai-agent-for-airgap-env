@@ -3,7 +3,7 @@
  * vscode 와 node 입출력에 의존하지 않는다.
  */
 
-import type { RelayHello, RelayOpen, RelayOpened, RelayReady } from './model';
+import type { RelayHello, RelayOpen, RelayOpened, RelayReady, RelayTarget } from './model';
 import { RELAY_MAX_LINE_BYTES } from './model';
 
 /** 포트를 적지 않은 규칙이 허용하는 포트(HTTPS, HTTP). */
@@ -104,6 +104,23 @@ export function isRelayAllowed(host: string, port: number, rules: readonly Relay
         }
         return rule.subdomains ? target.endsWith(`.${rule.host}`) : target === rule.host;
     });
+}
+
+/**
+ * 원격에서 직접 연결해 볼 목적지. 와일드카드가 아닌 규칙을 앞에서부터 max 개 고르고, 포트는 규칙의 첫 포트를 쓴다.
+ * 이 목적지에 모두 직접 닿지 않으면 그 원격은 중계가 필요한 곳으로 본다.
+ */
+export function relayProbeTargets(rules: readonly RelayRule[], max: number): RelayTarget[] {
+    const targets: RelayTarget[] = [];
+    for (const rule of rules) {
+        if (targets.length >= max) {
+            break;
+        }
+        if (!rule.subdomains && !targets.some((target) => target.host === rule.host)) {
+            targets.push({ host: rule.host, port: rule.ports[0] });
+        }
+    }
+    return targets;
 }
 
 /** 제어 메시지 한 줄을 만든다. */

@@ -49,7 +49,7 @@ const SCRIPT = `
     'use strict';
     var vscode = acquireVsCodeApi();
     var root = document.getElementById('root');
-    var STATE_LABELS = { done: 'Done', action: 'To do', waiting: 'Waiting', warning: 'Needs attention' };
+    var STATE_LABELS = { done: 'Done', action: 'To do', waiting: 'Waiting', warning: 'Needs attention', optional: 'Optional' };
 
     function el(tag, className, text) {
         var node = document.createElement(tag);
@@ -221,15 +221,61 @@ const SCRIPT = `
         }
     }
 
+    var RELAY_LABELS = { turnOn: 'Turn On', turnOff: 'Turn Off', restart: 'Restart Remote Server', newPort: 'Use Another Port', editDomains: 'Edit Relay List', decline: "Don't Use Relay" };
+
+    function renderRelayOff(body, view) {
+        if (view.internet === 'blocked' && view.pending) {
+            add(body, 'p', 'warning-text', view.host + ' cannot reach the internet directly. Turn on the relay so that Claude Code and Codex there can sign in and reach their services.');
+        } else if (view.internet === 'blocked') {
+            add(body, 'p', 'muted', 'Off. ' + view.host + ' cannot reach the internet directly.');
+        } else if (view.internet === 'direct') {
+            add(body, 'p', 'muted', 'Off. ' + view.host + ' reaches the internet directly, so the relay is not needed.');
+        } else if (view.internet === 'proxy') {
+            add(body, 'p', 'muted', 'Off. The remote VS Code Server on ' + view.host + ' already uses a proxy.');
+        } else {
+            add(body, 'p', 'muted', 'Off.');
+        }
+        add(body, 'p', 'muted', 'Turning it on sets the Remote-SSH proxy for ' + view.host + ' and restarts the remote VS Code Server once.');
+    }
+
+    function renderRelay(view, number) {
+        var body = step(number, 'Internet relay for ' + view.host, view.state);
+        add(body, 'p', '', 'When the remote host has no internet, Claude Code, Codex and other programs there can reach the domains on the relay list through this computer. Everything else is still tried directly from the remote host.');
+        if (view.relay === 'off') {
+            renderRelayOff(body, view);
+        } else if (view.relay === 'restart') {
+            add(body, 'p', 'warning-text', 'Restart the remote VS Code Server so that it starts with the relay. Terminals and programs started from VS Code on ' + view.host + ' stop.');
+        } else if (view.relay === 'connecting') {
+            add(body, 'p', 'muted', 'Connecting\u2026');
+        } else if (view.relay === 'on') {
+            add(body, 'p', 'done-text', '\u2713 On' + (view.port ? ' (remote port ' + view.port + ')' : '') + '.' + (view.standby ? ' Another window connected to this host is passing the requests.' : ''));
+        } else if (view.relay === 'conflict') {
+            add(body, 'p', 'warning-text', 'Another program or another user on ' + view.host + ' uses port ' + view.port + '. Use another port; the remote VS Code Server restarts once more.');
+        }
+        if (view.message) {
+            add(body, 'p', view.relay === 'overridden' ? 'muted' : 'warning-text', view.message);
+        }
+        if (view.busy) {
+            add(body, 'p', 'muted', 'Working\u2026');
+        }
+        if (view.actions.length > 0) {
+            var row = actions(body);
+            view.actions.forEach(function (action, index) {
+                button(row, RELAY_LABELS[action], { type: 'relay', action: action }, index > 0);
+            });
+        }
+    }
+
     function render(view) {
         root.replaceChildren();
         add(root, 'h1', '', 'AI Agent for Airgap Env: Setup');
-        add(root, 'p', 'intro muted', view.complete ? 'Everything is set. Claude Code and Codex run on the remote host.' : 'Claude Code and Codex now run on the remote host. A few things left by the old Airlock extension need to be cleaned up.');
+        add(root, 'p', 'intro muted', view.complete ? 'Everything is set. Claude Code and Codex run on the remote host.' : 'Claude Code and Codex now run on the remote host. Finish the steps below.');
         renderLegacy(view.legacy);
         renderSettings(view.settings);
         renderReload(view.reload);
         renderConversations(view.conversations);
         if (view.remoteLegacy) { renderRemoteLegacy(view.remoteLegacy); }
+        if (view.relay) { renderRelay(view.relay, view.remoteLegacy ? 6 : 5); }
         var footer = add(root, 'footer');
         var row = actions(footer);
         button(row, 'Show Log', { type: 'showLog' }, true);

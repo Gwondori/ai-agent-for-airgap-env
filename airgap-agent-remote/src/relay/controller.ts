@@ -9,6 +9,9 @@
  *
  * 터널: 127.0.0.1 의 임의 포트를 asExternalUri 로 PC 에 연다. 로컬 확장이 그리로 연결을 미리 열어 두고(토큰 확인),
  * 프록시가 터널로 넘길 요청을 받으면 그중 하나를 그 요청에만 쓴다. PC 가 허용 목록을 다시 확인하고 목적지에 연결한다.
+ *
+ * 직접 연결 확인: 로컬 확장이 상태를 물을 때 허용 목록의 목적지 몇 곳에 원격에서 직접 연결해 본다. 모두 닿지 않으면 폐쇄망으로 보고,
+ * 로컬 확장은 중계 켜기를 꼭 할 일로 보여 준다.
  */
 
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -16,14 +19,14 @@ import type * as net from 'node:net';
 import { createServer } from 'node:net';
 
 import { logger } from 'airgap-agent-common/logger';
-import { RELAY_EVENTS_WAIT_MS, RELAY_WIRE_VERSION } from 'airgap-agent-common/relay';
-import type { RelayEvent, RelayEvents, RelayPrepareResult, RelayProxyState, RelayRemoteStatus, RelayStartResult } from 'airgap-agent-common/relay';
+import { RELAY_EVENTS_WAIT_MS, RELAY_PROBE_MAX_TARGETS, RELAY_WIRE_VERSION } from 'airgap-agent-common/relay';
+import type { RelayEvent, RelayEvents, RelayInternet, RelayPrepareResult, RelayProxyState, RelayRemoteStatus, RelayRestartResult, RelayStartResult, RelayTarget } from 'airgap-agent-common/relay';
 import { encodeRelayMessage, isRelayAllowed, parseRelayHello, parseRelayOpened, parseRelayRules } from 'airgap-agent-common/relay-service';
 import type { RelayRule } from 'airgap-agent-common/relay-service';
 import type * as vscode from 'vscode';
 
 import * as adapter from './adapter';
-import { CONNECT_ESTABLISHED, localProxyPort, parseProxyHead, plainResponse, portCandidates, proxyFromEnv, STATUS_AGENT } from './service';
+import { CONNECT_ESTABLISHED, localProxyPort, parseProbeTargets, parseProxyHead, planServerStop, plainResponse, portCandidates, proxyFromEnv, STATUS_AGENT } from './service';
 
 /** 로컬 확장이 붙기를 기다리는 시간. 지나면 붙을 때까지 직접 연결한다. */
 const ATTACH_WAIT_MS = 15_000;
@@ -39,6 +42,9 @@ const HELLO_WAIT_MS = 10_000;
 const STANDBY_RETRY_MS = 3_000;
 const CONFLICT_RETRY_MS = 30_000;
 const STATUS_PROBE_MS = 2_000;
+/** 직접 연결 확인에서 목적지마다 기다리는 시간과, 같은 확인 결과를 다시 쓰는 시간. */
+const INTERNET_PROBE_MS = 3_000;
+const INTERNET_REUSE_MS = 60_000;
 /** 쌓아 둘 대기 터널 연결 수의 상한. 넘게 오면 닫는다. */
 const MAX_IDLE_LINKS = 32;
 /** 고정 포트 후보 수. */
@@ -49,6 +55,9 @@ const EVENT_REPEAT_MS = 60_000;
 const TOKEN_BYTES = 32;
 const TOKEN_ENCODING = 'hex';
 const LINUX_PLATFORM = 'linux';
+/** 서버를 끄기 전에 기다리는 시간. 명령 응답이 로컬에 먼저 닿게 한다. */
+const SERVER_STOP_DELAY_MS = 500;
+const SERVER_STOP_SIGNAL = 'SIGTERM';
 const RESTART_MESSAGE = 'The remote VS Code Server was not started with the relay settings. Restart the remote server and try again.';
 
 interface EventEntry {
@@ -128,30 +137,56 @@ export class RelayServer implements vscode.Disposable {
     private readonly linkWaiters: ((link: net.Socket) => void)[] = [];
     private uidWarned = false;
     private disposed = false;
+    /** 마지막 직접 연결 확인. 목적지가 같고 INTERNET_REUSE_MS 안이면 다시 확인하지 않는다. */
+    private internetProbe: { key: string; at: number; result: Promise<RelayInternet> } | undefined;
 
     constructor(private readonly storageDir: string) {}
 
-    /** 원격 서버가 기록한 포트로 시작했으면 로컬 확장을 기다리지 않고 프록시를 연다. 창이 열리자마자 오는 요청도 받기 위해서다. */
+    /**
+     * 원격 서버가 기록한 포트로 시작했으면 로컬 확장을 기다리지 않고 프록시를 연다. 창이 열리자마자 오는 요청도 받기 위해서다.
+     * 중계를 껐지만 원격 서버가 아직 그 포트를 쓰면(다시 시작하지 않고 창만 다시 로드함) 프록시를 열어 모두 직접 연결한다.
+     * 열지 않으면 원격 프로그램이 닫힌 포트로 연결하다 실패한다.
+     */
     async init(): Promise<void> {
         const envPort = this.envPort();
-        const recorded = await adapter.readRecordedPort(this.storageDir);
-        if (envPort !== undefined && envPort === recorded) {
+        const record = await adapter.readRecord(this.storageDir);
+        if (record.off !== undefined && envPort !== record.off) {
+            await adapter.writeRecord(this.storageDir, { port: record.port, off: undefined });
+        }
+        if (envPort === undefined) {
+            return;
+        }
+        if (envPort === record.port) {
             this.log.info(`relay: the remote server uses the relay on port ${envPort}`);
+            await this.openProxy(envPort);
+        } else if (envPort === record.off) {
+            // 로컬 확장을 기다리지 않고 직접 연결한다. 로컬 확장이 다시 켜서 붙으면 그때부터 넘긴다.
+            this.localAbsent = true;
+            this.log.info(`relay: the relay is off, but the remote server still uses port ${envPort}; connecting directly until the remote server restarts`);
             await this.openProxy(envPort);
         }
     }
 
-    /** 고정 포트를 정해 기록한다. 기록한 포트가 있고 renew 가 아니면 그대로 쓴다. */
+    /**
+     * 고정 포트를 정해 기록한다. renew 가 아니면 켠 포트, 껐지만 서버가 아직 쓰는 포트 순으로 그대로 쓴다.
+     * 꺼 둔 포트를 다시 쓰면 원격 서버를 다시 시작하지 않고 다시 켤 수 있다.
+     */
     async prepare(request: unknown): Promise<RelayPrepareResult> {
         const renew = typeof request === 'object' && request !== null && (request as { renew?: unknown }).renew === true;
-        const recorded = await adapter.readRecordedPort(this.storageDir);
-        if (recorded !== undefined && !renew) {
-            return { port: recorded };
+        const record = await adapter.readRecord(this.storageDir);
+        if (!renew && record.port !== undefined) {
+            return { port: record.port };
         }
-        const candidates = portCandidates(await adapter.ephemeralPortRange(), this.uid ?? 0, PORT_CANDIDATES).filter((port) => port !== recorded);
+        if (!renew && record.off !== undefined && ((this.proxy !== undefined && this.proxyPort === record.off) || (await adapter.isPortFree(record.off)))) {
+            await adapter.writeRecord(this.storageDir, { port: record.off, off: undefined });
+            this.log.info(`relay: chose port ${record.off} again`);
+            return { port: record.off };
+        }
+        const used = [record.port, record.off];
+        const candidates = portCandidates(await adapter.ephemeralPortRange(), this.uid ?? 0, PORT_CANDIDATES).filter((port) => !used.includes(port));
         for (const port of candidates) {
             if (await adapter.isPortFree(port)) {
-                await adapter.writeRecordedPort(this.storageDir, port);
+                await adapter.writeRecord(this.storageDir, { port, off: undefined });
                 this.log.info(`relay: chose port ${port}`);
                 return { port };
             }
@@ -159,9 +194,14 @@ export class RelayServer implements vscode.Disposable {
         throw new Error('No free port was found on the remote host for the relay.');
     }
 
-    async status(): Promise<RelayRemoteStatus> {
+    /** 중계 상태. 요청에 확인할 목적지가 있으면 원격에서 직접 연결해 본 결과도 담는다(최대 INTERNET_PROBE_MS). */
+    async status(request: unknown): Promise<RelayRemoteStatus> {
         const envProxy = proxyFromEnv(process.env);
-        return { envProxy, envPort: localProxyPort(envProxy), recordedPort: await adapter.readRecordedPort(this.storageDir), proxy: this.state, idleConnections: this.idle.length };
+        const envPort = localProxyPort(envProxy);
+        const record = await adapter.readRecord(this.storageDir);
+        const ownProxy = envPort !== undefined && (envPort === record.port || envPort === record.off || envPort === this.proxyPort);
+        const internet = envProxy !== undefined && !ownProxy ? 'proxy' : await this.checkInternet(parseProbeTargets(request, RELAY_PROBE_MAX_TARGETS));
+        return { envProxy, envPort, recordedPort: record.port, proxy: this.state, idleConnections: this.idle.length, internet };
     }
 
     /** 로컬 확장이 붙는다. 허용 목록을 받고 프록시와 터널 입구를 연다. 이미 붙었으면 허용 목록만 바꾼다. */
@@ -208,8 +248,40 @@ export class RelayServer implements vscode.Disposable {
             wake();
         }
         await this.closeEndpoint();
-        await adapter.removeRecordedPort(this.storageDir);
+        const record = await adapter.readRecord(this.storageDir);
+        const envPort = this.envPort();
+        // 원격 서버가 켠 포트로 시작했으면 그 포트를 off 로 남긴다. 이 서버의 다른 창이나 다시 로드한 창도 프록시를 열어 직접 연결한다.
+        await adapter.writeRecord(this.storageDir, { port: undefined, off: envPort !== undefined && envPort === record.port ? envPort : undefined });
         this.log.info('relay: turned off; the proxy connects directly until the remote server restarts');
+    }
+
+    /**
+     * 이 확장 호스트를 띄운 VS Code Server 를 새 환경으로 다시 시작할 수 있게 끈다(planServerStop). 응답한 뒤 잠시 있다가 끈다.
+     * 부모 프로세스가 server-main.js 가 아니면 아무것도 끄지 않고 예외를 던진다. 같은 서버를 쓰는 다른 창도 연결이 끊겼다가 다시 연결된다.
+     */
+    async restartServer(): Promise<RelayRestartResult> {
+        const pid = process.ppid;
+        const table = await adapter.listProcesses();
+        const plan = planServerStop(pid, table);
+        if (!plan) {
+            const parent = table.find((entry) => entry.pid === pid)?.args.slice(0, 2).join(' ');
+            throw new Error(`The VS Code Server process was not found (parent ${pid}: ${parent || 'unknown'}).`);
+        }
+        // 이 확장 호스트가 든 그룹은 마지막에 끈다. 먼저 끄면 나머지를 끄지 못한다.
+        const ownGroup = table.find((entry) => entry.pid === process.pid)?.groupId;
+        const groups = [...plan.groups.filter((group) => group !== ownGroup), ...plan.groups.filter((group) => group === ownGroup)];
+        const pids = plan.pids.filter((target) => target !== process.pid);
+        this.log.info(`relay: stopping the VS Code Server (pid ${pid}, processes ${pids.join(', ')}, groups ${groups.join(', ') || 'none'}) so that it starts again with the relay settings`);
+        setTimeout(() => {
+            for (const target of [...pids, ...groups.map((group) => -group)]) {
+                try {
+                    process.kill(target, SERVER_STOP_SIGNAL);
+                } catch (err) {
+                    this.log.warn(`relay: could not stop ${target < 0 ? `process group ${-target}` : `process ${target}`}: ${err}`);
+                }
+            }
+        }, SERVER_STOP_DELAY_MS);
+        return { pid };
     }
 
     dispose(): void {
@@ -220,6 +292,22 @@ export class RelayServer implements vscode.Disposable {
 
     private envPort(): number | undefined {
         return localProxyPort(proxyFromEnv(process.env));
+    }
+
+    /** 원격에서 목적지들에 직접 연결해 본다. 하나라도 닿으면 direct, 모두 닿지 않으면 blocked, 목적지가 없으면 unknown. */
+    private checkInternet(targets: RelayTarget[]): Promise<RelayInternet> {
+        if (targets.length === 0) {
+            return Promise.resolve('unknown');
+        }
+        const key = targets.map((target) => `${target.host}:${target.port}`).join(' ');
+        const now = Date.now();
+        if (this.internetProbe && this.internetProbe.key === key && now - this.internetProbe.at < INTERNET_REUSE_MS) {
+            return this.internetProbe.result;
+        }
+        const result = Promise.all(targets.map((target) => adapter.canConnect(target.host, target.port, INTERNET_PROBE_MS))).then((reached): RelayInternet => (reached.some(Boolean) ? 'direct' : 'blocked'));
+        this.internetProbe = { key, at: now, result };
+        void result.then((internet) => this.log.info(`relay: direct connection check (${key}): ${internet}`));
+        return result;
     }
 
     private setState(state: RelayProxyState): void {

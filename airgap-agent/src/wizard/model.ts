@@ -2,15 +2,19 @@
  * 처음 실행 마법사 데이터 타입. vscode API 에 의존하지 않는다.
  *
  * 마법사는 새 확장이 실행됐을 때 정리할 일이 남아 있으면 뜬다. 단계는 ① 옛 Airlock 제거 ② 설정 정리(자동)
- * ③ 창 다시 열기 ④ 대화 기록(Claude Code·Codex)을 원격으로 옮기기 ⑤ 원격 호스트의 옛 Airlock 정리(원격 창에서 남은 흔적이 있을 때만) 순이다.
+ * ③ 창 다시 열기 ④ 대화 기록(Claude Code·Codex)을 원격으로 옮기기 ⑤ 원격 호스트의 옛 Airlock 정리(원격 창에서 남은 흔적이 있을 때만)
+ * ⑥ 인터넷 중계(Remote-SSH 창에서만) 순이다.
  * 웹뷰는 WizardView 를 받아 그리기만 하고, 동작은 WizardRequest 로 요청한다.
  */
 
+import type { RelayInternet } from 'airgap-agent-common/relay';
+
 import type { RemoteFolder } from '../core/remote';
 import type { LegacyStatus } from '../legacy/model';
+import type { RelayState, RelayStatus } from '../relay/model';
 
-/** 단계 상태. done: 끝남, action: 사용자가 할 일, waiting: 앞 단계를 기다림, warning: 끝나지 못함. */
-export type StepState = 'done' | 'action' | 'waiting' | 'warning';
+/** 단계 상태. done: 끝남, action: 사용자가 할 일, waiting: 앞 단계를 기다림, warning: 끝나지 못함, optional: 하지 않아도 되는 일. */
+export type StepState = 'done' | 'action' | 'waiting' | 'warning' | 'optional';
 
 /** ① 옛 Airlock 제거. */
 export interface LegacyStepView {
@@ -115,6 +119,27 @@ export interface RemoteLegacyStepView {
     message: string | undefined;
 }
 
+/** ⑥ 인터넷 중계에서 할 수 있는 동작. decline 은 이 호스트에서 중계를 쓰지 않기로 하는 것이다. */
+export type RelayAction = 'turnOn' | 'turnOff' | 'restart' | 'newPort' | 'editDomains' | 'decline';
+
+/** ⑥ 인터넷 중계. Remote-SSH 창에서만 보인다. */
+export interface RelayStepView {
+    state: StepState;
+    relay: RelayState;
+    /** Remote-SSH 호스트 이름. */
+    host: string;
+    port: number | undefined;
+    /** 같은 호스트의 다른 창이 요청을 받는다. */
+    standby: boolean;
+    /** 원격이 인터넷에 닿는 방식(꺼져 있을 때 확인한 결과). */
+    internet: RelayInternet;
+    message: string | undefined;
+    busy: boolean;
+    /** 할 일로 본다(원격 서버를 다시 시작해야 함, 포트 충돌, 꺼져 있는데 원격이 인터넷에 닿지 않음). */
+    pending: boolean;
+    actions: RelayAction[];
+}
+
 /** 웹뷰가 그리는 전체 화면. */
 export interface WizardView {
     legacy: LegacyStepView;
@@ -123,6 +148,8 @@ export interface WizardView {
     conversations: ConversationsStepView;
     /** 원격 창이 아니거나 원격 호스트에 남은 것이 없으면 undefined. */
     remoteLegacy: RemoteLegacyStepView | undefined;
+    /** Remote-SSH 창이 아니면 undefined. */
+    relay: RelayStepView | undefined;
     /** 할 일이 남지 않았다. */
     complete: boolean;
 }
@@ -134,6 +161,7 @@ export type WizardRequest =
     | { type: 'reload' }
     | { type: 'move'; id: string; action: ConversationAction }
     | { type: 'cleanRemote' }
+    | { type: 'relay'; action: RelayAction }
     | { type: 'showLog' }
     | { type: 'close' };
 
@@ -167,6 +195,7 @@ export interface WizardInput {
     /** 이 창이 연 원격 폴더들. */
     remoteFolders: RemoteFolder[];
     conversations: ConversationInput[];
+    relay: RelayStatus;
 }
 
 /** 다른 창에서 옮기려고 원격 폴더를 열 때 남기는 요청. 그 폴더를 연 창이 그 폴더의 대화를 이어서 옮긴다. */

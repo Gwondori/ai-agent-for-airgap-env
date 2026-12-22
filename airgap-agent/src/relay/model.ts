@@ -6,7 +6,7 @@
  * 바꿨으면 사용자 값을 따르고 건드리지 않는다.
  */
 
-import type { RelayProxyState } from 'airgap-agent-common/relay';
+import type { RelayInternet, RelayProxyState } from 'airgap-agent-common/relay';
 
 /** 이 확장이 중계를 켠 호스트 하나. */
 export interface RelayHostRecord {
@@ -44,8 +44,10 @@ export interface RelayStatus {
     message: string | undefined;
     /** 켜기·끄기·다시 시작을 하는 중이다. */
     busy: boolean;
-    /** 이 호스트에서 중계를 권한 적이 있다(꺼져 있어도 마법사를 다시 띄우지 않는다). */
-    offered: boolean;
+    /** 원격이 인터넷에 닿는 방식(꺼져 있을 때 확인한다). blocked 면 중계 켜기를 꼭 할 일로 본다. */
+    internet: RelayInternet;
+    /** 사용자가 이 호스트에서 중계를 쓰지 않기로 했다(끄거나 [Don't Use Relay]). blocked 여도 꼭 할 일로 보지 않는다. */
+    declined: boolean;
 }
 
 /** 터널 입구 주소. */

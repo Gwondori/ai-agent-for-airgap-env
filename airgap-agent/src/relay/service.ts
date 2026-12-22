@@ -2,7 +2,7 @@
  * 인터넷 중계(로컬 쪽) 순수 함수. Remote-SSH 프록시 설정 값 다루기와 원격 응답 확인을 맡는다.
  */
 
-import type { RelayEvent, RelayEvents, RelayPrepareResult, RelayProxyState, RelayRemoteStatus, RelayStartResult } from 'airgap-agent-common/relay';
+import type { RelayEvent, RelayEvents, RelayInternet, RelayPrepareResult, RelayProxyState, RelayRemoteStatus, RelayStartResult } from 'airgap-agent-common/relay';
 
 import type { RelayConfigState, RelayEndpoint, RelayHostRecord, RelayHosts } from './model';
 
@@ -16,6 +16,7 @@ const LOOPBACK = '127.0.0.1';
 const LOCALHOST = 'localhost';
 const MAX_PORT = 65535;
 const PROXY_STATES: readonly RelayProxyState[] = ['serving', 'standby', 'conflict', 'stopped'];
+const INTERNET_STATES: readonly RelayInternet[] = ['direct', 'blocked', 'proxy', 'unknown'];
 
 /**
  * 원격 authority 에 대한 Remote-SSH 프록시 설정의 키. Remote-SSH 는 연결 대상의 hostName 으로 찾는다.
@@ -155,6 +156,7 @@ export function parseRemoteStatus(value: unknown): RelayRemoteStatus | undefined
         recordedPort: isPort(item.recordedPort) ? item.recordedPort : undefined,
         proxy: item.proxy,
         idleConnections: item.idleConnections,
+        internet: typeof item.internet === 'string' && INTERNET_STATES.includes(item.internet as RelayInternet) ? (item.internet as RelayInternet) : 'unknown',
     };
 }
 
@@ -180,6 +182,15 @@ export function parseEvents(value: unknown): RelayEvents | undefined {
         return undefined;
     }
     return { next: item.next, events: item.events.map(parseEvent).filter((event): event is RelayEvent => event !== undefined) };
+}
+
+/**
+ * 마법사를 다시 열어 달라는 요청(중계 때문에 원격 서버를 다시 시작할 때 남긴다)이 이 호스트의 것이고 maxAgeMs 안에 남긴 것이면 true.
+ * 다시 시작하면 창을 다시 로드하므로 열려 있던 마법사가 닫힌다. 다시 연결된 뒤 결과를 보여 주려고 쓴다.
+ */
+export function isSetupReopenRequest(value: unknown, host: string, now: number, maxAgeMs: number): boolean {
+    const item = record(value);
+    return item !== undefined && item.host === host && typeof item.at === 'number' && now >= item.at && now - item.at < maxAgeMs;
 }
 
 /** 같은 일을 다시 알리지 않으려고 쓰는 키(호스트, 소문자). */

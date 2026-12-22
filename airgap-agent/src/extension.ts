@@ -5,6 +5,7 @@
  * 1) 옛 Airlock 확인: 옛 확장이 켜져 있으면 이 확장의 기능을 멈춘다. 남은 설정은 정리한다.
  * 2) 처음 실행 마법사: 옛 확장 제거, 창 다시 열기, PC 에 남은 대화 기록(Claude Code·Codex) 옮기기를 안내한다. 옛 확장이 있어도 실행한다.
  * 3) 원격 확장을 설치·업데이트한다.
+ * 4) 인터넷 중계: 이 창의 Remote-SSH 호스트에서 켜져 있으면 원격 확장에 붙어 허용한 도메인을 이 PC 로 넘긴다.
  */
 
 import * as path from 'node:path';
@@ -15,6 +16,7 @@ import * as vscode from 'vscode';
 import { ClaudeMigration } from './claude-code/migration/controller';
 import { CodexMigration } from './codex/migration/controller';
 import { LegacyGuard } from './legacy/controller';
+import { RelayController } from './relay/controller';
 import { ensureRemoteExtension } from './setup/controller';
 import { OPEN_SETUP_COMMAND, SetupWizard } from './wizard/controller';
 
@@ -31,8 +33,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const sessions = () => legacy.savedSessions();
     const migration = new ClaudeMigration(context.globalStorageUri.fsPath, sessions);
     const codexMigration = new CodexMigration(context.globalStorageUri.fsPath, sessions, { extensionsDir: path.dirname(context.extensionPath), clientVersion: context.extension.packageJSON.version });
-    const wizard = new SetupWizard(context, legacy, migration, codexMigration);
-    context.subscriptions.push(legacy, wizard, vscode.commands.registerCommand(OPEN_SETUP_COMMAND, () => wizard.open()));
+    const relay = new RelayController(context);
+    const wizard = new SetupWizard(context, legacy, migration, codexMigration, relay);
+    context.subscriptions.push(legacy, relay, wizard, vscode.commands.registerCommand(OPEN_SETUP_COMMAND, () => wizard.open()));
     const ready = await legacy.start();
     // 마법사는 로컬 대화 기록을 훑으므로 활성화를 늦추지 않도록 기다리지 않는다.
     wizard.start().catch((err) => logger().error(`setup wizard failed: ${err}`));
@@ -41,4 +44,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
     // 원격 확장 설치는 파일 전송이 있으므로 활성화를 늦추지 않도록 기다리지 않는다.
     ensureRemoteExtension(context).catch((err) => logger().error(`remote setup failed: ${err}`));
+    // 중계는 원격 확장이 준비되기를 스스로 기다린다. 옛 Airlock 이 있으면 켜지 않는다.
+    relay.start();
 }

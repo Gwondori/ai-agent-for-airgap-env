@@ -10,8 +10,9 @@ import type { RetentionCheck } from '../claude-code/migration/model';
 import { hostLabel, sameRemoteFolder, sameRemoteHost } from '../core/remote';
 import type { RemoteFolder } from '../core/remote';
 import { legacyShadowDirName } from '../legacy/service';
+import type { RelayState, RelayStatus } from '../relay/model';
 
-import type { AgentConversationsView, AgentKind, ConversationAction, ConversationInput, ConversationStatus, ConversationView, ConversationsStepView, LegacyStepView, PendingMove, ReloadStepView, RemoteLegacyStepView, SettingsStepView, StatusSummary, StepState, WizardInput, WizardRequest, WizardView } from './model';
+import type { AgentConversationsView, AgentKind, ConversationAction, ConversationInput, ConversationStatus, ConversationView, ConversationsStepView, LegacyStepView, PendingMove, RelayAction, RelayStepView, ReloadStepView, RemoteLegacyStepView, SettingsStepView, StatusSummary, StepState, WizardInput, WizardRequest, WizardView } from './model';
 
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 const BYTE_STEP = 1024;
@@ -26,6 +27,30 @@ const AGENT_ORDER: readonly AgentKind[] = ['claude', 'codex'];
 const KEPT_MESSAGE = 'Some files stayed on this computer because the remote host already has different files with the same names.';
 /** 보관 기간을 늘리라고 안내할 때 드는 예. CLI 가 오래 보관하려면 넣으라고 안내하는 값과 같다(약 10년). */
 const SUGGESTED_RETENTION_DAYS = 3650;
+/** 중계 상태별로 보여 줄 버튼. 첫 번째가 주 동작이다. */
+const RELAY_ACTIONS: Record<RelayState, RelayAction[]> = {
+    unsupported: [],
+    off: ['turnOn'],
+    overridden: ['turnOff'],
+    restart: ['restart', 'turnOff'],
+    connecting: [],
+    on: ['editDomains', 'turnOff'],
+    conflict: ['newPort', 'turnOff'],
+    error: ['turnOff'],
+};
+const RELAY_STEP_STATES: Record<RelayState, StepState> = {
+    unsupported: 'optional',
+    off: 'optional',
+    overridden: 'done',
+    restart: 'action',
+    connecting: 'waiting',
+    on: 'done',
+    conflict: 'warning',
+    error: 'warning',
+};
+const RELAY_ACTION_NAMES: readonly RelayAction[] = ['turnOn', 'turnOff', 'restart', 'newPort', 'editDomains', 'decline'];
+/** 폐쇄망 호스트에서 중계를 권할 때의 버튼. */
+const RELAY_REQUIRED_ACTIONS: RelayAction[] = ['turnOn', 'decline'];
 const UNKNOWN_ORIGIN_MESSAGE = 'The remote folder these chats came from is unknown. Open that folder in a window and they are recognized there.';
 
 /** 사람이 읽는 크기. */
@@ -224,15 +249,33 @@ function remoteLegacyStep(input: WizardInput): RemoteLegacyStepView | undefined 
     };
 }
 
+/**
+ * ⑥ 인터넷 중계. Remote-SSH 창이 아니면 undefined.
+ * 꺼져 있고 원격이 인터넷에 직접 닿지 않으면(blocked) 사용자가 쓰지 않기로 하지 않은 한 꼭 할 일로 본다.
+ * 인터넷이 되거나, 다른 프록시를 쓰거나, 아직 모르면 선택으로 둔다.
+ */
+export function relayStep(status: RelayStatus): RelayStepView | undefined {
+    if (status.state === 'unsupported' || !status.host) {
+        return undefined;
+    }
+    const required = status.state === 'off' && status.internet === 'blocked' && !status.declined;
+    const pending = required || status.state === 'restart' || status.state === 'conflict';
+    const state = required ? 'action' : RELAY_STEP_STATES[status.state];
+    const actions = status.busy ? [] : required ? RELAY_REQUIRED_ACTIONS : RELAY_ACTIONS[status.state];
+    return { state, relay: status.state, host: status.host, port: status.port, standby: status.proxy === 'standby', internet: status.internet, message: status.message, busy: status.busy, pending, actions };
+}
+
 /** 마법사 화면 상태를 만든다. */
+
 export function buildWizardView(input: WizardInput): WizardView {
     const legacy = legacyStep(input);
     const settings = settingsStep(input);
     const reload = reloadStep(input);
     const conversations = conversationsStep(input, input.legacy.installed.length > 0 || reload.state === 'action');
     const remoteLegacy = remoteLegacyStep(input);
-    const complete = legacy.state === 'done' && settings.state === 'done' && reload.state === 'done' && conversations.state === 'done' && (remoteLegacy === undefined || remoteLegacy.state === 'done');
-    return { legacy, settings, reload, conversations, remoteLegacy, complete };
+    const relay = relayStep(input.relay);
+    const complete = legacy.state === 'done' && settings.state === 'done' && reload.state === 'done' && conversations.state === 'done' && (remoteLegacy === undefined || remoteLegacy.state === 'done') && relay?.pending !== true;
+    return { legacy, settings, reload, conversations, remoteLegacy, relay, complete };
 }
 
 /** 남은 대화 수(옮기지 않았거나 실패한 묶음). */
@@ -242,7 +285,7 @@ export function pendingChats(view: WizardView): number {
 
 /** 사용자에게 알려야 할 일이 있는지. 마법사를 자동으로 띄울 때 쓴다. */
 export function needsAttention(view: WizardView): boolean {
-    return view.legacy.state === 'action' || allSources(view).some((source) => OPEN_STATUSES.includes(source.status)) || view.remoteLegacy?.state === 'action';
+    return view.legacy.state === 'action' || allSources(view).some((source) => OPEN_STATUSES.includes(source.status)) || view.remoteLegacy?.state === 'action' || view.relay?.pending === true;
 }
 
 /**
@@ -251,7 +294,7 @@ export function needsAttention(view: WizardView): boolean {
  */
 export function hasWorkOnlyHere(view: WizardView): boolean {
     const movableHere = view.conversations.items.some((item) => item.actions.some((action) => action !== 'openAndMove'));
-    return movableHere || view.remoteLegacy?.state === 'action';
+    return movableHere || view.remoteLegacy?.state === 'action' || view.relay?.pending === true;
 }
 
 /** 상태 표시줄 항목. 알릴 것이 없으면 undefined. */
@@ -275,7 +318,27 @@ export function statusSummary(view: WizardView): StatusSummary | undefined {
     if (view.legacy.state === 'warning') {
         return { text: '$(warning) Old Airlock elsewhere', tooltip: 'The old Airlock is still running in another VS Code window or profile. Click to open the setup.', warning: true };
     }
-    return undefined;
+    return relaySummary(view.relay);
+}
+
+/** 상태 표시줄의 중계 항목. 다른 할 일이 없을 때 보인다. 꺼져 있으면 undefined. */
+function relaySummary(relay: RelayStepView | undefined): StatusSummary | undefined {
+    switch (relay?.relay) {
+        case 'off':
+            return relay.pending ? { text: '$(radio-tower) Turn on relay', tooltip: `${relay.host} cannot reach the internet. Click to turn on the internet relay so that Claude Code and Codex there can reach their services through this computer.`, warning: true } : undefined;
+        case 'restart':
+            return { text: '$(radio-tower) Restart for relay', tooltip: `Restart the VS Code Server on ${relay.host} to start the internet relay. Click to open the setup.`, warning: true };
+        case 'conflict':
+            return { text: '$(radio-tower) Relay port in use', tooltip: `Another program uses the relay port on ${relay.host}. Click to choose another port.`, warning: true };
+        case 'error':
+            return { text: '$(radio-tower) Relay error', tooltip: `The internet relay for ${relay.host} could not start. Click to see why.`, warning: true };
+        case 'connecting':
+            return { text: '$(sync~spin) Relay', tooltip: `Connecting the internet relay for ${relay.host}.`, warning: false };
+        case 'on':
+            return { text: '$(radio-tower) Relay', tooltip: `Internet relay is on for ${relay.host}: domains on the relay list go through this computer. Click to open the setup.`, warning: false };
+        default:
+            return undefined;
+    }
 }
 
 /** 웹뷰 요청을 검증한다. 형식이 다르면 undefined. */
@@ -291,6 +354,8 @@ export function parseWizardRequest(raw: unknown): WizardRequest | undefined {
             return { type: message.type };
         case 'move':
             return typeof message.id === 'string' && ACTIONS.includes(message.action as ConversationAction) ? { type: 'move', id: message.id, action: message.action as ConversationAction } : undefined;
+        case 'relay':
+            return RELAY_ACTION_NAMES.includes(message.action as RelayAction) ? { type: 'relay', action: message.action as RelayAction } : undefined;
         default:
             return undefined;
     }

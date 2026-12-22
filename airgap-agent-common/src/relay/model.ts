@@ -15,7 +15,7 @@
 /** 중계에 쓸 고정 포트를 정해 원격에 기록하는 명령. 요청은 RelayPrepareRequest, 응답은 RelayPrepareResult 다. */
 export const RELAY_PREPARE_COMMAND = 'airgapAgentRemote.relayPrepare';
 
-/** 원격 서버의 중계 상태 확인 명령. 요청은 없고 응답은 RelayRemoteStatus 다. */
+/** 원격 서버의 중계 상태 확인 명령. 요청은 RelayStatusRequest, 응답은 RelayRemoteStatus 다. */
 export const RELAY_STATUS_COMMAND = 'airgapAgentRemote.relayStatus';
 
 /** 중계 시작(이미 시작했으면 허용 목록만 바꿈) 명령. 요청은 RelayStartRequest, 응답은 RelayStartResult 다. */
@@ -26,6 +26,18 @@ export const RELAY_EVENTS_COMMAND = 'airgapAgentRemote.relayEvents';
 
 /** 중계를 멈추고 원격 기록을 지우는 명령. 요청과 응답은 없다. */
 export const RELAY_STOP_COMMAND = 'airgapAgentRemote.relayStop';
+
+/**
+ * 이 창의 원격 VS Code Server 를 끄는 명령. 응답은 RelayRestartResult 이고, 응답한 뒤 잠시 있다가 끈다.
+ * 로컬 확장은 이어서 창을 다시 로드하고, Remote-SSH 가 새 프록시 설정으로 서버를 다시 시작한다.
+ * Remote-SSH 의 서버 끄기 명령은 이 창을 로컬 창으로 바꾸거나 그 사용자의 모든 서버를 끄므로 쓰지 않는다.
+ */
+export const RELAY_RESTART_SERVER_COMMAND = 'airgapAgentRemote.relayRestartServer';
+
+export interface RelayRestartResult {
+    /** 끌 서버 프로세스 ID. */
+    pid: number;
+}
 
 /** relayEvents 가 새 일이 없을 때 기다리는 최대 시간. 명령 호출이 너무 오래 걸리지 않도록 짧게 둔다. */
 export const RELAY_EVENTS_WAIT_MS = 25_000;
@@ -49,6 +61,29 @@ export interface RelayPrepareResult {
  */
 export type RelayProxyState = 'serving' | 'standby' | 'conflict' | 'stopped';
 
+/** 연결 목적지. */
+export interface RelayTarget {
+    host: string;
+    port: number;
+}
+
+/** relayStatus 가 한 번에 확인하는 목적지 수의 상한. */
+export const RELAY_PROBE_MAX_TARGETS = 4;
+
+export interface RelayStatusRequest {
+    /** 원격에서 직접 연결해 볼 목적지(최대 RELAY_PROBE_MAX_TARGETS). 비면 확인하지 않고 internet 은 unknown 이다. */
+    probe: RelayTarget[];
+}
+
+/**
+ * 원격 서버가 인터넷에 어떻게 닿는지.
+ * - direct: 확인한 목적지 중 하나 이상에 원격에서 직접 연결했다.
+ * - blocked: 확인한 목적지 모두에 직접 연결하지 못했다. 폐쇄망으로 본다.
+ * - proxy: 원격 서버가 이 중계가 아닌 다른 프록시를 받아 시작했다. 직접 연결은 확인하지 않는다.
+ * - unknown: 확인하지 않았다.
+ */
+export type RelayInternet = 'direct' | 'blocked' | 'proxy' | 'unknown';
+
 export interface RelayRemoteStatus {
     /** 원격 서버가 받은 https_proxy(없으면 http_proxy) 값. 대소문자 이름을 모두 본다. */
     envProxy: string | undefined;
@@ -59,6 +94,7 @@ export interface RelayRemoteStatus {
     proxy: RelayProxyState;
     /** 터널로 넘길 수 있는 대기 연결 수. */
     idleConnections: number;
+    internet: RelayInternet;
 }
 
 export interface RelayStartRequest {

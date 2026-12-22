@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { LegacyStatus, RemoteLegacyStatus } from '../legacy/model';
 import { legacyShadowDirName } from '../legacy/service';
+import type { RelayStatus } from '../relay/model';
 
 import type { ConversationInput, WizardInput } from './model';
 import { buildWizardView, folderLabel, formatBytes, formatDate, groupByFolder, hasWorkOnlyHere, isNewRun, isOpenInput, matchPendingMove, needsAttention, parsePendingMove, parseWizardRequest, pendingChats, retentionWarning, shouldResetShownMarker, statusSummary } from './service';
@@ -34,8 +35,14 @@ function codexChats(overrides: Partial<ConversationInput> = {}): ConversationInp
     return conversation({ id: `codex:${FOLDER}:/Users/u/.codex`, agent: 'codex', chats: 2, bytes: 4096, lastModifiedMs: Date.UTC(2026, 10, 2), ...overrides });
 }
 
+const NO_RELAY: RelayStatus = { state: 'unsupported', host: undefined, port: undefined, proxy: undefined, message: undefined, busy: false, internet: 'unknown', declined: false };
+
+function relayStatus(overrides: Partial<RelayStatus> = {}): RelayStatus {
+    return { ...NO_RELAY, host: 'cm3588-local', ...overrides };
+}
+
 function input(overrides: Partial<WizardInput> = {}): WizardInput {
-    return { legacy: CLEAN, legacyWorkspace: undefined, remoteFolders: [], conversations: [], ...overrides };
+    return { legacy: CLEAN, legacyWorkspace: undefined, remoteFolders: [], conversations: [], relay: NO_RELAY, ...overrides };
 }
 
 describe('buildWizardView', () => {
@@ -326,5 +333,58 @@ describe('retentionWarning', () => {
         const warning = retentionWarning({ retention: { ...base, days: 14, source: 'managed', file: '/etc/claude-code/managed-settings.json' }, expired: 2, total: 5 }, 'h');
         expect(warning.settingsFile).toBeUndefined();
         expect(warning.detail).toContain('only your administrator can change it');
+    });
+});
+
+describe('internet relay step', () => {
+    it('is hidden outside Remote-SSH windows', () => {
+        expect(buildWizardView(input()).relay).toBeUndefined();
+    });
+
+    it('requires the relay when the remote host has no internet', () => {
+        const blocked = buildWizardView(input({ relay: relayStatus({ state: 'off', internet: 'blocked' }) }));
+        expect(blocked.relay).toMatchObject({ state: 'action', pending: true, internet: 'blocked', actions: ['turnOn', 'decline'] });
+        expect(needsAttention(blocked)).toBe(true);
+        expect(hasWorkOnlyHere(blocked)).toBe(true);
+        expect(blocked.complete).toBe(false);
+        expect(statusSummary(blocked)).toMatchObject({ text: '$(radio-tower) Turn on relay', warning: true });
+    });
+
+    it('keeps the relay optional when it is not needed or declined', () => {
+        for (const relay of [relayStatus({ state: 'off', internet: 'direct' }), relayStatus({ state: 'off', internet: 'proxy' }), relayStatus({ state: 'off' }), relayStatus({ state: 'off', internet: 'blocked', declined: true })]) {
+            const view = buildWizardView(input({ relay }));
+            expect(view.relay).toMatchObject({ state: 'optional', pending: false, actions: ['turnOn'] });
+            expect(needsAttention(view)).toBe(false);
+            expect(view.complete).toBe(true);
+            expect(statusSummary(view)).toBeUndefined();
+        }
+    });
+
+    it('asks for a restart and reports conflicts', () => {
+        const restart = buildWizardView(input({ relay: relayStatus({ state: 'restart', port: 21000 }) }));
+        expect(restart.relay).toMatchObject({ state: 'action', pending: true, actions: ['restart', 'turnOff'] });
+        expect(statusSummary(restart)).toMatchObject({ text: '$(radio-tower) Restart for relay', warning: true });
+        const conflict = buildWizardView(input({ relay: relayStatus({ state: 'conflict', port: 21000 }) }));
+        expect(conflict.relay).toMatchObject({ state: 'warning', pending: true, actions: ['newPort', 'turnOff'] });
+    });
+
+    it('shows a running relay without asking for anything', () => {
+        const on = buildWizardView(input({ relay: relayStatus({ state: 'on', port: 21000, proxy: 'standby' }) }));
+        expect(on.relay).toMatchObject({ state: 'done', pending: false, standby: true, actions: ['editDomains', 'turnOff'] });
+        expect(needsAttention(on)).toBe(false);
+        expect(statusSummary(on)).toMatchObject({ text: '$(radio-tower) Relay', warning: false });
+        const busy = buildWizardView(input({ relay: relayStatus({ state: 'on', busy: true }) }));
+        expect(busy.relay?.actions).toEqual([]);
+    });
+
+    it('keeps other work ahead of the relay in the status bar', () => {
+        const view = buildWizardView(input({ remoteFolders: [ORIGIN], conversations: [conversation()], relay: relayStatus({ state: 'on' }) }));
+        expect(statusSummary(view)?.text).toBe('$(cloud-upload) 3 chats to move');
+    });
+
+    it('accepts only known relay requests', () => {
+        expect(parseWizardRequest({ type: 'relay', action: 'turnOn' })).toEqual({ type: 'relay', action: 'turnOn' });
+        expect(parseWizardRequest({ type: 'relay', action: 'decline' })).toEqual({ type: 'relay', action: 'decline' });
+        expect(parseWizardRequest({ type: 'relay', action: 'format' })).toBeUndefined();
     });
 });

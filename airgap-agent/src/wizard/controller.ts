@@ -21,11 +21,12 @@ import { hostLabel } from '../core/remote';
 import type { RemoteFolder } from '../core/remote';
 import type { LegacyGuard } from '../legacy/controller';
 import type { LegacySession } from '../legacy/model';
+import type { RelayController } from '../relay/controller';
 import { legacyWorkspaceRemote } from '../legacy/service';
 import { waitForRemoteExtension } from '../setup/controller';
 import * as adapter from './adapter';
 import type { WindowRemoteFolder } from './adapter';
-import type { ConversationInput, ConversationRun, ConversationStatus, WizardInput, WizardView } from './model';
+import type { ConversationInput, ConversationRun, ConversationStatus, RelayAction, WizardInput, WizardView } from './model';
 import { renderWizardPage } from './page';
 import { buildWizardView, folderHere, folderOnThisHost, hasWorkOnlyHere, isNewRun, isOpenInput, matchPendingMove, needsAttention, parseWizardRequest, retentionWarning, sameFolderOtherHost, shouldResetShownMarker, statusSummary } from './service';
 
@@ -78,7 +79,7 @@ export class SetupWizard implements vscode.Disposable {
     private openedForWorkHere = false;
     private lastProgressAt = 0;
 
-    constructor(private readonly context: vscode.ExtensionContext, private readonly legacy: LegacyGuard, private readonly migration: ClaudeMigration, private readonly codex: CodexMigration) {
+    constructor(private readonly context: vscode.ExtensionContext, private readonly legacy: LegacyGuard, private readonly migration: ClaudeMigration, private readonly codex: CodexMigration, private readonly relay: RelayController) {
         this.storageDir = context.globalStorageUri.fsPath;
         this.statusItem.command = OPEN_SETUP_COMMAND;
         this.disposables.push(this.statusItem);
@@ -89,12 +90,22 @@ export class SetupWizard implements vscode.Disposable {
         await this.startHeartbeat();
         this.disposables.push(
             this.legacy.onDidChange(() => this.render()),
+            // 중계 상태는 원격 확장이 준비된 뒤에 정해질 수 있으므로(다시 시작해야 함 등) 바뀔 때 자동으로 띄울지 다시 본다.
+            this.relay.onDidChange(() => {
+                this.render();
+                void this.maybeAutoOpen();
+            }),
             vscode.window.onDidChangeWindowState((state) => (state.focused ? void this.onFocus() : undefined)),
             vscode.workspace.onDidChangeWorkspaceFolders(() => void this.rescan()),
         );
         void this.inspectRemoteLegacy();
         await this.rescan();
         if (await this.takePendingMove()) {
+            return;
+        }
+        if (await this.relay.takeSetupReopen()) {
+            logger().info('opening the setup page (the remote server restarted for the relay)');
+            this.open();
             return;
         }
         await this.maybeAutoOpen();
@@ -268,7 +279,7 @@ export class SetupWizard implements vscode.Disposable {
     }
 
     private input(): WizardInput {
-        return { legacy: this.legacy.status(), legacyWorkspace: legacyWorkspaceRemote(adapter.workspaceFolderInfos()), remoteFolders: adapter.remoteFolders(), conversations: this.conversationInputs() };
+        return { legacy: this.legacy.status(), legacyWorkspace: legacyWorkspaceRemote(adapter.workspaceFolderInfos()), remoteFolders: adapter.remoteFolders(), conversations: this.conversationInputs(), relay: this.relay.status() };
     }
 
     private view(): WizardView {
@@ -312,6 +323,9 @@ export class SetupWizard implements vscode.Disposable {
             case 'cleanRemote':
                 await this.cleanRemoteLegacy();
                 break;
+            case 'relay':
+                await this.handleRelay(request.action);
+                break;
             case 'showLog':
                 logger().show();
                 break;
@@ -319,6 +333,31 @@ export class SetupWizard implements vscode.Disposable {
                 this.panel?.dispose();
                 break;
         }
+    }
+
+    private async handleRelay(action: RelayAction): Promise<void> {
+        switch (action) {
+            case 'turnOn':
+                await this.relay.turnOn();
+                break;
+            case 'turnOff':
+                await this.relay.turnOff();
+                break;
+            case 'restart':
+                await this.relay.restart();
+                break;
+            case 'newPort':
+                await this.relay.useAnotherPort();
+                break;
+            case 'editDomains':
+                await this.relay.editDomains();
+                break;
+            case 'decline':
+                await this.relay.decline();
+                break;
+        }
+        // 확인 창을 닫아 상태가 그대로여도 버튼을 되살린다.
+        this.render();
     }
 
     /** 창을 다시 연다. 옛 Airlock 워크스페이스 창이면 원격 폴더를 이 창에서 연다. */

@@ -8,7 +8,7 @@ import { CLAUDE_LOCATION_COMMAND, SET_MODIFIED_TIMES_COMMAND } from 'airgap-agen
 import { CODEX_INDEX_COMMAND, CODEX_LOCATION_COMMAND } from 'airgap-agent-common/codex';
 import { CLEAN_LEGACY_REMOTE_DATA_COMMAND, LEGACY_REMOTE_DATA_COMMAND } from 'airgap-agent-common/legacy';
 import { initLogger, logger } from 'airgap-agent-common/logger';
-import { RELAY_EVENTS_COMMAND, RELAY_PREPARE_COMMAND, RELAY_START_COMMAND, RELAY_STATUS_COMMAND, RELAY_STOP_COMMAND } from 'airgap-agent-common/relay';
+import { RELAY_EVENTS_COMMAND, RELAY_PREPARE_COMMAND, RELAY_RESTART_SERVER_COMMAND, RELAY_START_COMMAND, RELAY_STATUS_COMMAND, RELAY_STOP_COMMAND } from 'airgap-agent-common/relay';
 import { inventoryCommand, PING_COMMAND, REMOTE_PROTOCOL_VERSION } from 'airgap-agent-common/remote';
 import type { RemoteInventory, RemotePing } from 'airgap-agent-common/remote';
 import * as vscode from 'vscode';
@@ -44,10 +44,11 @@ export function activate(context: vscode.ExtensionContext): void {
         [LEGACY_REMOTE_DATA_COMMAND, () => legacyRemoteData()],
         [CLEAN_LEGACY_REMOTE_DATA_COMMAND, () => cleanLegacyRemoteData()],
         [RELAY_PREPARE_COMMAND, (request) => relay.prepare(request)],
-        [RELAY_STATUS_COMMAND, () => relay.status()],
+        [RELAY_STATUS_COMMAND, (request) => relay.status(request)],
         [RELAY_START_COMMAND, (request) => relay.start(request)],
         [RELAY_EVENTS_COMMAND, (request) => relay.events(request)],
         [RELAY_STOP_COMMAND, () => relay.stop()],
+        [RELAY_RESTART_SERVER_COMMAND, () => relay.restartServer()],
     ];
     // 공용 명령은 하나씩 등록한다. 다른 확장이 먼저 등록한 명령이 있어도 나머지와 상태 확인 명령은 동작해야 한다.
     for (const [command, handler] of shared) {

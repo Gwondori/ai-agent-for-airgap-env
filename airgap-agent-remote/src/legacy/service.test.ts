@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { classifyServer, isLegacyExecServer, isRunningState, legacyAirlockDir, legacyCodexDir, legacyRunDir, ownerPidOf, parseCommandLine, parsePid, parseStat } from './service';
+import { classifyServer, isLegacyExecServer, legacyAirlockDir, legacyCodexDir, legacyRunDir, ownerPidOf } from './service';
 
 describe('legacy remote paths', () => {
     it('puts the old Codex data under ~/.airlock/codex', () => {
@@ -16,33 +16,10 @@ describe('pid files', () => {
         expect(ownerPidOf('987238.txt')).toBeUndefined();
         expect(ownerPidOf('abc.pid')).toBeUndefined();
         expect(ownerPidOf('0.pid')).toBeUndefined();
-        expect(parsePid('988881\n')).toBe(988881);
-        expect(parsePid('-1')).toBeUndefined();
-        expect(parsePid('12 34')).toBeUndefined();
-        expect(parsePid('')).toBeUndefined();
     });
 });
 
 describe('process information', () => {
-    it('splits /proc cmdline on NUL', () => {
-        expect(parseCommandLine('/a/codex\0exec-server\0--listen\0ws://127.0.0.1:0\0')).toEqual(['/a/codex', 'exec-server', '--listen', 'ws://127.0.0.1:0']);
-        expect(parseCommandLine('')).toEqual([]);
-    });
-
-    it('reads the state and parent pid even when the process name has spaces and parentheses', () => {
-        expect(parseStat('988881 (codex) S 1 988880 987100 0 -1')).toEqual({ state: 'S', parentPid: 1 });
-        expect(parseStat('42 (my (odd) name) R 7 42 42 0')).toEqual({ state: 'R', parentPid: 7 });
-        expect(parseStat('42 (x)')).toBeUndefined();
-        expect(parseStat('garbage')).toBeUndefined();
-    });
-
-    it('treats zombie and dead processes as stopped', () => {
-        expect(isRunningState('S')).toBe(true);
-        expect(isRunningState('R')).toBe(true);
-        expect(isRunningState('Z')).toBe(false);
-        expect(isRunningState('X')).toBe(false);
-    });
-
     it('recognizes only exec-servers started from the old Codex directory', () => {
         const dir = '/home/user/.airlock/codex';
         expect(isLegacyExecServer([`${dir}/26.1212.32238/linux-x86_64/codex`, 'exec-server', '--listen', 'ws://127.0.0.1:0'], dir)).toBe(true);

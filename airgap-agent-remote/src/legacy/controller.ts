@@ -13,12 +13,12 @@ import * as path from 'node:path';
 import type { LegacyRemoteCleanup, LegacyRemoteData } from 'airgap-agent-common/legacy';
 import { logger } from 'airgap-agent-common/logger';
 
-import { classifyServer, isLegacyExecServer, isRunningState, legacyAirlockDir, legacyCodexDir, legacyRunDir, ownerPidOf, parseCommandLine, parsePid, parseStat } from './service';
+import { listProcesses, readProcess } from '../core/process/adapter';
+import type { ProcessEntry } from '../core/process/model';
+import { isRunningState, parsePid } from '../core/process/service';
+import { classifyServer, isLegacyExecServer, legacyAirlockDir, legacyCodexDir, legacyRunDir, ownerPidOf } from './service';
 import type { ServerState } from './service';
 
-const PROC_DIR = '/proc';
-const CMDLINE_FILE = 'cmdline';
-const STAT_FILE = 'stat';
 const LINUX_PLATFORM = 'linux';
 const TEXT_ENCODING = 'utf8';
 /** 신호 없이 프로세스가 있는지만 확인한다. */
@@ -57,8 +57,8 @@ async function isRunning(pid: number): Promise<boolean> {
     if (process.platform !== LINUX_PLATFORM) {
         return true;
     }
-    const stat = parseStat((await readText(path.join(PROC_DIR, String(pid), STAT_FILE))) ?? '');
-    return stat ? isRunningState(stat.state) : false;
+    const entry = await readProcess(pid);
+    return entry ? isRunningState(entry.state) : false;
 }
 
 /** pid 파일에서 exec-server pid 별 주인(확장 호스트) pid 를 읽는다. */
@@ -67,7 +67,7 @@ async function serverOwners(runDir: string): Promise<Map<number, number>> {
     const names = await readdir(runDir).catch(() => [] as string[]);
     for (const name of names) {
         const owner = ownerPidOf(name);
-        const server = owner === undefined ? undefined : parsePid((await readText(path.join(runDir, name))) ?? '');
+        const server = owner === undefined ? undefined : parsePid(await readText(path.join(runDir, name)));
         if (owner !== undefined && server !== undefined) {
             owners.set(server, owner);
         }
@@ -88,22 +88,13 @@ async function findServers(home: string): Promise<Server[]> {
         }
         return servers;
     }
-    const entries = await readdir(PROC_DIR).catch(() => [] as string[]);
-    for (const entry of entries) {
-        const pid = parsePid(entry);
-        if (pid === undefined || pid === process.pid) {
+    const table = await listProcesses().catch(() => [] as ProcessEntry[]);
+    for (const entry of table) {
+        if (entry.pid === process.pid || !isLegacyExecServer(entry.args, codexDir) || !isRunningState(entry.state)) {
             continue;
         }
-        const commandLine = await readText(path.join(PROC_DIR, entry, CMDLINE_FILE));
-        if (commandLine === undefined || !isLegacyExecServer(parseCommandLine(commandLine), codexDir)) {
-            continue;
-        }
-        const stat = parseStat((await readText(path.join(PROC_DIR, entry, STAT_FILE))) ?? '');
-        if (stat && !isRunningState(stat.state)) {
-            continue;
-        }
-        const owner = owners.get(pid);
-        servers.push({ pid, state: classifyServer(owner, owner !== undefined && (await isRunning(owner)), stat?.parentPid) });
+        const owner = owners.get(entry.pid);
+        servers.push({ pid: entry.pid, state: classifyServer(owner, owner !== undefined && (await isRunning(owner)), entry.parentPid) });
     }
     return servers;
 }

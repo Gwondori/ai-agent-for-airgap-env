@@ -26,7 +26,7 @@ import type { RelayRule } from 'airgap-agent-common/relay-service';
 import type * as vscode from 'vscode';
 
 import * as adapter from './adapter';
-import { CONNECT_ESTABLISHED, localProxyPort, parseProbeTargets, parseProxyHead, planServerStop, plainResponse, portCandidates, proxyFromEnv, STATUS_AGENT } from './service';
+import { CONNECT_ESTABLISHED, localProxyPort, MIN_STOP_TARGET, parseProbeTargets, parseProxyHead, planServerStop, plainResponse, portCandidates, proxyFromEnv, STATUS_AGENT } from './service';
 
 /** 로컬 확장이 붙기를 기다리는 시간. 지나면 붙을 때까지 직접 연결한다. */
 const ATTACH_WAIT_MS = 15_000;
@@ -269,8 +269,10 @@ export class RelayServer implements vscode.Disposable {
         }
         // 이 확장 호스트가 든 그룹은 마지막에 끈다. 먼저 끄면 나머지를 끄지 못한다.
         const ownGroup = table.find((entry) => entry.pid === process.pid)?.groupId;
-        const groups = [...plan.groups.filter((group) => group !== ownGroup), ...plan.groups.filter((group) => group === ownGroup)];
-        const pids = plan.pids.filter((target) => target !== process.pid);
+        // 계획에서 이미 뺐지만, 0·1 은 신호 하나로 많은 프로세스를 끌 수 있으므로 끄기 직전에도 다시 뺀다.
+        const safe = (target: number): boolean => target >= MIN_STOP_TARGET;
+        const groups = [...plan.groups.filter((group) => safe(group) && group !== ownGroup), ...plan.groups.filter((group) => safe(group) && group === ownGroup)];
+        const pids = plan.pids.filter((target) => safe(target) && target !== process.pid);
         this.log.info(`relay: stopping the VS Code Server (pid ${pid}, processes ${pids.join(', ')}, groups ${groups.join(', ') || 'none'}) so that it starts again with the relay settings`);
         setTimeout(() => {
             for (const target of [...pids, ...groups.map((group) => -group)]) {

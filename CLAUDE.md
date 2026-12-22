@@ -70,7 +70,7 @@
 | `docs/legacy/` | 옛 Airlock 문서와 실험 기록 |
 
 - 루트 npm workspaces로 묶는다. 개발 도구(TypeScript, esbuild, vitest, vsce, 타입)는 루트에만 두고 각 패키지는 런타임 의존성만 가진다. `tsconfig`는 루트 `tsconfig.base.json`을 확장한다.
-- 확장 소스 배치: 한 에이전트 전용 코드는 `src/claude-code/`, `src/codex/` 아래에 두고, 공용 도메인은 `src/` 바로 아래에 둔다(`legacy`, `setup`, `wizard`). 여러 도메인이 같이 쓰는 함수는 `src/core/`에 둔다(`extensions`: 확장 제거, `files`: JSON 원자적 쓰기, `remote`: 원격 폴더 비교·호스트 이름표, `migration`: Claude·Codex 이전이 같이 쓰는 검증·잠금·끝난 기록·원격 파일 쓰기). 원격 확장의 `src/core/process`는 프로세스 표 읽기(Linux `/proc`, 그 밖은 `ps`)다.
+- 확장 소스 배치: 한 에이전트 전용 코드는 `src/claude-code/`, `src/codex/` 아래에 두고, 공용 도메인은 `src/` 바로 아래에 둔다(`legacy`, `setup`, `wizard`). 여러 도메인이 같이 쓰는 함수는 `src/core/`에 둔다(`extensions`: 확장 제거, `files`: JSON 원자적 쓰기, `remote`: 원격 폴더 비교·호스트 이름표, `migration`: Claude·Codex 이전이 같이 쓰는 검증·잠금·끝난 기록·원격 파일 쓰기). 원격 확장의 `src/core/process`는 프로세스 표 읽기(Linux `/proc`, 그 밖은 `ps`, 상태·부모·그룹·인자)이고, 인터넷 중계의 서버 끄기와 옛 Airlock exec-server 찾기가 같이 쓴다.
 - 도메인 안은 `model`(타입) → `service`(순수 함수) → `adapter`(VS Code·파일 I/O) → `controller`(흐름·UI) 순으로 의존한다.
 
 ## 관문 시험 (2026-12-19)
@@ -217,7 +217,7 @@
 - 켜기: 원격이 포트를 정한다. 원격 서버가 이미 그 포트로 시작했으면 바로 켠다. 아니면 확인 창을 한 번 띄우고, 동의하면 사용자 설정의 `remote.SSH.httpProxy`·`httpsProxy`(객체형, 호스트 키)에 쓴 뒤 원격 서버를 다시 시작한다. 취소하면 설정을 건드리지 않는다. 다시 시작하면 창이 다시 로드되며 마법사가 닫히므로, 다시 연결된 뒤 마법사를 다시 열어 결과를 보여 준다(`airgapAgent.relay.reopenSetup`, 10분).
 - 끄기: 이 확장이 쓴 값만 지운다. 원격은 그 포트를 `relay.json`의 `off`로 남기고, 원격 서버를 다시 시작할 때까지(창만 다시 로드해도) 그 포트를 열어 모두 직접 연결한다. 열지 않으면 원격 프로그램이 닫힌 포트로 연결하다 실패한다. 그사이 다시 켜면 같은 포트를 써서 재시작 없이 켠다.
 - 사용자가 Remote-SSH 프록시 설정을 다른 값으로 바꿨으면 overridden으로 보고 건드리지 않는다. 모든 호스트에 쓰던 문자열 값은 `*` 키로 옮겨 다른 호스트가 그대로 쓰게 한다.
-- 원격 서버 다시 시작(`airgapAgentRemote.relayRestartServer`, `planServerStop`): 확장 호스트의 부모가 `server-main.js`일 때만 한다. 서버, 같은 설치의 CLI(`command-shell`: 서버의 조상 CLI와 실행 파일이 같거나 `--cli-data-dir`가 서버 실행 파일을 품음), CLI를 띄운 SSH 세션의 프로세스 그룹을 SIGTERM으로 끈다(이 확장 호스트가 든 그룹은 마지막). 로컬은 2초 뒤 창을 다시 로드하고, Remote-SSH가 새 설정으로 설치 스크립트를 다시 돌린다. 이유는 "VS Code·공식 확장 동작 기록"의 Remote-SSH 서버 다시 시작 항목.
+- 원격 서버 다시 시작(`airgapAgentRemote.relayRestartServer`, `planServerStop`): 확장 호스트의 부모가 `server-main.js`일 때만 한다. 서버, 같은 설치의 CLI(`command-shell`: 서버의 조상 CLI와 실행 파일이 같거나 `--cli-data-dir`가 서버 실행 파일을 품음), CLI를 띄운 SSH 세션의 프로세스 그룹을 SIGTERM으로 끈다(이 확장 호스트가 든 그룹은 마지막). pid·그룹 0과 1은 절대 끄지 않고(`kill(-1)`은 보낼 수 있는 모든 프로세스에 간다), 그룹이 0·1인 시스템 프로세스(WSL의 `/init` 등)는 설치 스크립트 셸로 보지 않는다. 로컬은 2초 뒤 창을 다시 로드하고, Remote-SSH가 새 설정으로 설치 스크립트를 다시 돌린다. 이유는 "VS Code·공식 확장 동작 기록"의 Remote-SSH 서버 다시 시작 항목.
 - E2E(2026-12-22, 격리 인스턴스 → `cm3588-local`의 따로 설치한 서버, 사용자가 누름). cm3588은 인터넷이 되므로 허용 목록의 와일드카드가 아닌 항목을 `airgap-probe.invalid` 하나로 두어 폐쇄망을 흉내 냈다.
   - 창을 다시 로드하자 ⑥이 꼭 할 일로 자동 표시 → [Turn On] → 확인 창 한 번 → 약 5초 뒤 on. 원격 서버 환경에 `https_proxy=http://127.0.0.1:21000/`가 들어갔고, 옛 서버·CLI·SSH 세션은 꺼졌다.
   - 원격에서 `api.anthropic.com` CONNECT는 PC의 격리 인스턴스 확장 호스트가 연결했다(lsof). 목록 밖 `example.com`은 원격에서 직접 200, 이름이 없는 목록 밖 도메인은 502와 알림.

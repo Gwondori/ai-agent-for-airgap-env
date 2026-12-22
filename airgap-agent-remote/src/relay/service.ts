@@ -230,6 +230,11 @@ const PARENT_PROCESS_ARGUMENT = '--parent-process-id';
 const CLI_DATA_DIR_ARGUMENT = '--cli-data-dir';
 /** server-main 에서 CLI 까지 거슬러 올라갈 최대 단계(server-main ← bin/code-server ← CLI). */
 const MAX_SERVER_ANCESTORS = 4;
+/**
+ * 끌 수 있는 가장 작은 pid·그룹 ID. 0 과 1 은 끄지 않는다. kill(0) 은 자기 그룹 전체에, kill(-1) 은 보낼 수 있는 모든 프로세스에 신호를 보내고,
+ * pid 1 은 init 이다.
+ */
+export const MIN_STOP_TARGET = 2;
 
 /**
  * 명령줄 인자가 VS Code Server 본체(`node [옵션...] .../out/server-main.js ...`)이면 true.
@@ -291,13 +296,14 @@ export interface ServerStopPlan {
  * 프로세스 그룹(SSH 세션 하나)을 끈다. 세션이 끝나면 PC 의 SSH 연결과 로컬 연결 서버가 끝나고, 다시 연결할 때 새 설정으로 설치 스크립트가 돈다.
  * 같은 설치의 CLI 는 서버의 조상인 CLI 와 실행 파일이 같거나, --cli-data-dir 가 서버 실행 파일을 품는 CLI 다. 서버를 띄운 세션이 끝나도 서버는
  * 남고(부모가 init 으로 바뀜) 다음 연결은 새 세션의 CLI 가 그 서버를 다시 쓰므로, 조상에 CLI 가 없어도 이 방법으로 찾는다.
- * 설치 스크립트 셸은 CLI 의 --parent-process-id 가 가리키고 실제 부모일 때만 인정한다. 그룹은 그 셸 자신이나 바로 위 부모가 이끌 때만 끈다.
+ * 설치 스크립트 셸은 CLI 의 --parent-process-id 가 가리키고 실제 부모이며 시스템 프로세스(pid·그룹 0·1)가 아닐 때만 인정한다.
+ * 그룹은 그 셸 자신이나 바로 위 부모가 이끌 때만 끈다.
  * 그렇지 않으면 그 셸과 자식만 끈다. 같은 설치의 CLI 가 없으면(설치 스크립트가 서버를 바로 띄우는 방식) 서버만 끈다.
  */
 export function planServerStop(serverPid: number, table: readonly ProcessEntry[]): ServerStopPlan | undefined {
     const byPid = new Map(table.map((entry) => [entry.pid, entry]));
     const server = byPid.get(serverPid);
-    if (!server || !isServerMain(server.args)) {
+    if (!server || serverPid < MIN_STOP_TARGET || !isServerMain(server.args)) {
         return undefined;
     }
     const pids = new Set<number>([serverPid]);
@@ -314,12 +320,13 @@ export function planServerStop(serverPid: number, table: readonly ProcessEntry[]
     const executable = shell?.args[0];
     const serverExecutable = server.args[0] ?? '';
     for (const cli of table) {
-        if (!isCommandShell(cli.args) || (cli.args[0] !== executable && !cliOwnsServer(cli.args, serverExecutable))) {
+        if (cli.pid < MIN_STOP_TARGET || !isCommandShell(cli.args) || (cli.args[0] !== executable && !cliOwnsServer(cli.args, serverExecutable))) {
             continue;
         }
         pids.add(cli.pid);
         const owner = byPid.get(parentProcessArgument(cli.args) ?? 0);
-        if (!owner || owner.pid !== cli.parentPid) {
+        // 그룹이 0·1 인 프로세스(init, WSL 의 /init 등 시스템 프로세스)는 설치 스크립트 셸로 보지 않는다.
+        if (!owner || owner.pid < MIN_STOP_TARGET || owner.groupId < MIN_STOP_TARGET || owner.pid !== cli.parentPid) {
             continue;
         }
         if (owner.groupId === owner.pid || (owner.groupId === owner.parentPid && byPid.has(owner.groupId))) {
@@ -328,7 +335,7 @@ export function planServerStop(serverPid: number, table: readonly ProcessEntry[]
         }
         pids.add(owner.pid);
         for (const child of table) {
-            if (child.parentPid === owner.pid) {
+            if (child.parentPid === owner.pid && child.pid >= MIN_STOP_TARGET) {
                 pids.add(child.pid);
             }
         }

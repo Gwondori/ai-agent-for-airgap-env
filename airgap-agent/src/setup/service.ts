@@ -51,7 +51,7 @@ export function parseInventory(raw: unknown): RemoteInventory | undefined {
         return undefined;
     }
     const conflicts = Array.isArray(inventory.conflicts) ? inventory.conflicts.filter((command): command is string => typeof command === 'string') : [];
-    return { ...(inventory as RemoteInventory), duplicates: extensionInfos(inventory.duplicates), legacy: extensionInfos(inventory.legacy), conflicts };
+    return { ...(inventory as RemoteInventory), duplicates: extensionInfos(inventory.duplicates), legacy: extensionInfos(inventory.legacy), conflicts, official: extensionInfos(inventory.official) };
 }
 
 /** 패키징 스크립트가 기록한 원격 확장 정보를 검증한다. 형식이 다르면 undefined. */

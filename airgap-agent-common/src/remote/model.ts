@@ -6,6 +6,9 @@
  * 이 모듈은 vscode 에 의존하지 않는다.
  */
 
+import { CLAUDE_CODE_EXTENSION_ID } from '../claude-code/model';
+import { CODEX_EXTENSION_ID } from '../codex/cli';
+
 /** 원격 확장이 등록하는 상태 확인 명령 ID. 로컬 확장이 설치 여부와 버전을 확인해 자동 설치·업데이트한다. */
 export const PING_COMMAND = 'airgapAgentRemote.ping';
 
@@ -17,8 +20,9 @@ export const PING_COMMAND = 'airgapAgentRemote.ping';
  * 5: Claude Code 위치 응답에 대화 보관 기간(ClaudeLocation.retention) 추가.
  * 6: 인터넷 중계 명령(airgap-agent-common/relay) 추가.
  * 7: 인터넷 중계 터널 규약 2(accepted·bye·데이터 틀). 터널은 로컬 쪽 닫힘을 원격에 전하지 않는다.
+ * 8: 확장 ID 별 상태 확인 응답에 원격에 설치된 공식 확장(RemoteInventory.official) 추가.
  */
-export const REMOTE_PROTOCOL_VERSION = 7;
+export const REMOTE_PROTOCOL_VERSION = 8;
 
 /** 상태 확인 응답. */
 export interface RemotePing {
@@ -36,6 +40,9 @@ export const REMOTE_EXTENSION_NAME = 'ai-agent-for-airgap-env-remote';
 
 /** 전환 전 방식(Airlock)의 원격 확장 이름. 남아 있으면 정리 대상으로 알린다. */
 export const LEGACY_REMOTE_EXTENSION_NAME = 'airlock-remote';
+
+/** 원격 확장 호스트에서 실행되는 공식 에이전트 확장. 원격 확장이 설치 여부를 알리고, 로컬 확장이 마법사에서 설치를 돕는다. */
+export const OFFICIAL_EXTENSION_IDS: readonly string[] = [CLAUDE_CODE_EXTENSION_ID, CODEX_EXTENSION_ID];
 
 /** 확장 ID 별 상태 확인 명령 이름의 끝부분. */
 const INVENTORY_COMMAND_SUFFIX = 'inventory';
@@ -64,4 +71,6 @@ export interface RemoteInventory extends RemotePing {
     legacy: RemoteExtensionInfo[];
     /** 다른 확장이 먼저 등록해 이 확장이 등록하지 못한 공용 명령. 중복을 제거하고 창을 다시 열면 없어진다. */
     conflicts: string[];
+    /** 원격 확장 호스트에서 켜진 공식 에이전트 확장(OFFICIAL_EXTENSION_IDS). 꺼 둔 확장은 들어가지 않는다. 계약 버전 8 부터 있다. */
+    official: RemoteExtensionInfo[];
 }

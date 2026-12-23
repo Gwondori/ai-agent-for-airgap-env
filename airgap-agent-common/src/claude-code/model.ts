@@ -6,6 +6,9 @@
  * 요청과 응답은 확장 호스트 사이에서 JSON 으로 직렬화되므로 직렬화 가능한 값만 둔다. 이 모듈은 vscode 에 의존하지 않는다.
  */
 
+/** 공식 Claude Code 확장 ID. */
+export const CLAUDE_CODE_EXTENSION_ID = 'anthropic.claude-code';
+
 /** 원격 Claude Code 위치 확인 명령. 요청은 ClaudeLocationRequest, 응답은 ClaudeLocation 이다. */
 export const CLAUDE_LOCATION_COMMAND = 'airgapAgentRemote.claudeLocation';
 

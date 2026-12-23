@@ -47,6 +47,10 @@ summary { cursor: pointer; }
 .blocked-row { display: flex; align-items: center; gap: 12px; padding: 2px 0; }
 .blocked-row .path { flex: 1; }
 .blocked-row button { padding: 2px 10px; }
+.official-row { display: flex; align-items: center; gap: 12px; padding: 4px 0; }
+.official-name { font-weight: 600; min-width: 110px; }
+.official-info { flex: 1; }
+.official-row button { padding: 2px 10px; }
 footer { margin-top: 24px; }
 `;
 
@@ -93,8 +97,8 @@ const SCRIPT = `
         return add(section, 'div', 'body');
     }
 
-    function renderLegacy(view) {
-        var body = step(1, 'Remove the old Airlock', view.state);
+    function renderLegacy(view, number) {
+        var body = step(number, 'Remove the old Airlock', view.state);
         if (view.state === 'action') {
             add(body, 'p', '', 'The old Airlock extension is installed. It switches Claude Code and Codex back to the old local mode whenever a window opens, so this extension stays paused until Airlock is removed. Its list of conversations is saved first, so no conversation is lost.');
             list(body, view.extensions, 'path');
@@ -109,8 +113,8 @@ const SCRIPT = `
         }
     }
 
-    function renderSettings(view) {
-        var body = step(2, 'Clean up settings (automatic)', view.state);
+    function renderSettings(view, number) {
+        var body = step(number, 'Clean up settings (automatic)', view.state);
         if (view.state === 'waiting') {
             add(body, 'p', 'muted', 'Runs by itself after the window is reloaded.');
             return;
@@ -131,8 +135,8 @@ const SCRIPT = `
         }
     }
 
-    function renderReload(view) {
-        var body = step(3, 'Reload the window', view.state);
+    function renderReload(view, number) {
+        var body = step(number, 'Reload the window', view.state);
         if (view.state === 'waiting') {
             add(body, 'p', 'muted', 'After step 1.');
         } else if (view.state === 'action' && view.reopenFolder) {
@@ -147,8 +151,43 @@ const SCRIPT = `
         }
     }
 
+    function renderOfficial(view, number) {
+        var where = view.host || 'the remote host';
+        var body = step(number, 'Install Claude Code and Codex on ' + where, view.state);
+        add(body, 'p', '', 'Claude Code and Codex run on the remote host, so their extensions are installed there. If the remote host cannot reach the Marketplace, VS Code downloads them on this computer and uploads them. Updates arrive the same way.');
+        if (view.blocked) {
+            add(body, 'p', 'muted', 'Finish the steps above first.');
+        }
+        view.items.forEach(function (item) {
+            var row = add(body, 'div', 'official-row');
+            add(row, 'span', 'official-name', item.name);
+            if (item.version !== undefined) {
+                add(row, 'span', 'official-info done-text', '\u2713 Installed' + (item.version ? ' (' + item.version + ')' : ''));
+            } else if (item.installing) {
+                add(row, 'span', 'official-info muted', 'Installing\u2026');
+            } else if (item.needed) {
+                add(row, 'span', 'official-info warning-text', 'Not installed. The chats below need it.');
+            } else {
+                add(row, 'span', 'official-info muted', 'Not installed.');
+            }
+            if (item.canInstall) {
+                button(row, item.error ? 'Try Again' : 'Install', { type: 'installOfficial', agent: item.agent }, !item.needed && view.state !== 'warning');
+            }
+            if (item.error) {
+                add(body, 'p', 'warning-text', item.error);
+            }
+        });
+        if (view.items.some(function (item) { return item.installing; })) {
+            add(body, 'p', 'muted', 'This can take a few minutes. Codex is large.');
+        }
+    }
+
     var ACTION_LABELS = { moveHere: 'Move Now', moveOnThisHost: 'Move Now', openAndMove: 'Open Here and Move' };
     var AGENT_LABELS = { claude: 'Claude Code', codex: 'Codex' };
+    var MISSING_LABELS = {
+        claude: 'Claude Code is not installed on this remote host. The chats can be moved now, but install it above to continue them there.',
+        codex: 'Codex is not installed on this remote host. Install it above first; Codex lists the chats once they are moved.'
+    };
 
     function renderSource(parent, source) {
         var node = add(parent, 'div', 'source');
@@ -166,6 +205,9 @@ const SCRIPT = `
         }
         if (source.message) {
             add(node, 'p', source.status === 'failed' || source.status === 'kept' ? 'warning-text' : 'muted', source.message);
+        }
+        if (source.missingExtension) {
+            add(node, 'p', 'warning-text', MISSING_LABELS[source.agent] || '');
         }
     }
 
@@ -186,10 +228,9 @@ const SCRIPT = `
         }
     }
 
-    function renderConversations(view) {
-        var body = step(4, 'Move conversations to the remote host', view.state);
+    function renderConversations(view, number) {
+        var body = step(number, 'Move conversations to the remote host', view.state);
         add(body, 'p', '', 'The old Airlock kept Claude Code and Codex conversations on this computer. Moving them lets Claude Code and Codex on the remote host continue them. The button of a folder moves both from this window; for a folder on another remote host, this window opens that folder first and continues there. Each file is read back from the remote host and checked before the copy on this computer is deleted.');
-        add(body, 'p', 'muted', 'Codex chats also need the Codex extension on the remote host, which lists them after the move.');
         if (view.blocked) {
             add(body, 'p', 'muted', 'Finish the steps above first.');
         }
@@ -200,8 +241,8 @@ const SCRIPT = `
         view.items.forEach(function (item) { renderItem(body, item); });
     }
 
-    function renderRemoteLegacy(view) {
-        var body = step(5, 'Clean up the old Airlock on ' + view.host, view.state);
+    function renderRemoteLegacy(view, number) {
+        var body = step(number, 'Clean up the old Airlock on ' + view.host, view.state);
         var leftovers = view.extensions.length > 0 || !!view.dataPath;
         if (leftovers) {
             add(body, 'p', '', 'The old Airlock left these on the remote host. Nothing uses them any more:');
@@ -304,12 +345,16 @@ const SCRIPT = `
         root.replaceChildren();
         add(root, 'h1', '', 'AI Agent for Airgap Env: Setup');
         add(root, 'p', 'intro muted', view.complete ? 'Everything is set. Claude Code and Codex run on the remote host.' : 'Claude Code and Codex now run on the remote host. Finish the steps below.');
-        renderLegacy(view.legacy);
-        renderSettings(view.settings);
-        renderReload(view.reload);
-        renderConversations(view.conversations);
-        if (view.remoteLegacy) { renderRemoteLegacy(view.remoteLegacy); }
-        if (view.relay) { renderRelay(view.relay, view.remoteLegacy ? 6 : 5); }
+        // 보이지 않는 단계가 있으면 번호를 앞으로 당긴다.
+        var number = 0;
+        function next() { number += 1; return number; }
+        renderLegacy(view.legacy, next());
+        renderSettings(view.settings, next());
+        renderReload(view.reload, next());
+        if (view.official) { renderOfficial(view.official, next()); }
+        renderConversations(view.conversations, next());
+        if (view.remoteLegacy) { renderRemoteLegacy(view.remoteLegacy, next()); }
+        if (view.relay) { renderRelay(view.relay, next()); }
         var footer = add(root, 'footer');
         var row = actions(footer);
         button(row, 'Show Log', { type: 'showLog' }, true);

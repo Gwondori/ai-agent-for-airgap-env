@@ -15,7 +15,7 @@ import * as vscode from 'vscode';
 
 import { claudeLocation, setModifiedTimes } from './claude-code/controller';
 import { codexIndex, codexLocation } from './codex/controller';
-import { findDuplicates, findLegacy } from './inventory/service';
+import { findDuplicates, findLegacy, findOfficial } from './inventory/service';
 import { cleanLegacyRemoteData, legacyRemoteData } from './legacy/controller';
 import { RelayServer } from './relay/controller';
 
@@ -34,6 +34,7 @@ export function activate(context: vscode.ExtensionContext): void {
         duplicates: findDuplicates(context.extension.id, vscode.extensions.all),
         legacy: findLegacy(vscode.extensions.all),
         conflicts: [...conflicts],
+        official: findOfficial(vscode.extensions.all),
     })));
     const shared: [string, (...args: unknown[]) => unknown][] = [
         [PING_COMMAND, () => ping],

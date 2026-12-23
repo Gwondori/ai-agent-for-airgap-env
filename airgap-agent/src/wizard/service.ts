@@ -10,10 +10,11 @@ import type { RetentionCheck } from '../claude-code/migration/model';
 import { hostLabel, sameRemoteFolder, sameRemoteHost } from '../core/remote';
 import type { RemoteFolder } from '../core/remote';
 import { legacyShadowDirName } from '../legacy/service';
+import type { OfficialStatus } from '../official/model';
 import type { RelayState, RelayStatus } from '../relay/model';
 import { BUILT_IN_RELAY_DOMAINS } from '../relay/service';
 
-import type { AgentConversationsView, AgentKind, ConversationAction, ConversationInput, ConversationStatus, ConversationView, ConversationsStepView, LegacyStepView, PendingMove, RelayAction, RelayStepView, ReloadStepView, RemoteLegacyStepView, SettingsStepView, StatusSummary, StepState, WizardInput, WizardRequest, WizardView } from './model';
+import type { AgentConversationsView, AgentKind, ConversationAction, ConversationInput, ConversationStatus, ConversationView, ConversationsStepView, LegacyStepView, OfficialRowView, OfficialStepView, PendingMove, RelayAction, RelayStepView, ReloadStepView, RemoteLegacyStepView, SettingsStepView, StatusSummary, StepState, WizardInput, WizardRequest, WizardView } from './model';
 
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 const BYTE_STEP = 1024;
@@ -25,6 +26,8 @@ const OPEN_STATUSES: readonly ConversationStatus[] = ['pending', 'failed'];
 const BUSY_STATUSES: readonly ConversationStatus[] = ['opening', 'moving'];
 /** 한 폴더 안에서 보여 주는 에이전트 순서. */
 const AGENT_ORDER: readonly AgentKind[] = ['claude', 'codex'];
+/** 웹뷰 요청에서 받는 에이전트 이름. */
+const AGENT_NAMES: readonly AgentKind[] = ['claude', 'codex'];
 const KEPT_MESSAGE = 'Some files stayed on this computer because the remote host already has different files with the same names.';
 /** 보관 기간을 늘리라고 안내할 때 드는 예. CLI 가 오래 보관하려면 넣으라고 안내하는 값과 같다(약 10년). */
 const SUGGESTED_RETENTION_DAYS = 3650;
@@ -144,22 +147,26 @@ export function isOpenInput(item: ConversationInput): boolean {
     return OPEN_STATUSES.includes(inputStatus(item));
 }
 
-function sourceView(item: ConversationInput): AgentConversationsView {
+/** reachable 은 이 묶음을 이 창의 원격 호스트로 옮길 수 있다는 뜻이고, missingHere 는 그 호스트에 공식 확장이 없는 에이전트다. */
+function sourceView(item: ConversationInput, reachable: boolean, missingHere: readonly AgentKind[]): AgentConversationsView {
     const status = inputStatus(item);
     const message = item.run?.message ?? (status === 'kept' ? KEPT_MESSAGE : undefined);
-    return { id: item.id, agent: item.agent, chats: item.chats, size: formatBytes(item.bytes), lastUsed: formatDate(item.lastModifiedMs), status, percent: item.run?.percent, message };
+    const missingExtension = reachable && OPEN_STATUSES.includes(status) && missingHere.includes(item.agent);
+    return { id: item.id, agent: item.agent, chats: item.chats, size: formatBytes(item.bytes), lastUsed: formatDate(item.lastModifiedMs), status, percent: item.run?.percent, message, missingExtension };
 }
 
 /**
  * 같은 원격 폴더(shadow 이름)에서 온 묶음들을 한 화면 항목으로 만든다. 남은 묶음이 있고 진행 중인 것이 없을 때만 버튼을 둔다.
  * windowBusy 면 이 창에서 옮기는 중이므로 창의 폴더를 바꾸는 버튼(openAndMove)은 두지 않는다.
+ * missingHere 는 이 창의 원격 호스트에 공식 확장이 없는 에이전트다. 이 호스트로 옮길 묶음에 표시한다.
  */
-function conversationView(shadowKey: string, items: ConversationInput[], folders: RemoteFolder[], blocked: boolean, windowBusy: boolean): ConversationView {
-    const sources = [...items].sort((a, b) => AGENT_ORDER.indexOf(a.agent) - AGENT_ORDER.indexOf(b.agent)).map(sourceView);
+function conversationView(shadowKey: string, items: ConversationInput[], folders: RemoteFolder[], blocked: boolean, windowBusy: boolean, missingHere: readonly AgentKind[]): ConversationView {
     const target: ConversationOrigin = { shadowKey, origin: items.find((item) => item.origin)?.origin };
     const here = folderHere(target, folders);
     const onThisHost = here ? undefined : folderOnThisHost(target.origin, folders);
     const other = here || onThisHost ? undefined : sameFolderOtherHost(target, folders);
+    const reachable = !blocked && (here !== undefined || onThisHost !== undefined || other !== undefined);
+    const sources = [...items].sort((a, b) => AGENT_ORDER.indexOf(a.agent) - AGENT_ORDER.indexOf(b.agent)).map((item) => sourceView(item, reachable, missingHere));
     const known = target.origin ?? here;
     const actions: ConversationAction[] = [];
     const open = sources.some((source) => OPEN_STATUSES.includes(source.status));
@@ -198,13 +205,13 @@ export function groupByFolder(items: ConversationInput[]): Map<string, Conversat
     return groups;
 }
 
-function conversationsStep(input: WizardInput, blocked: boolean): ConversationsStepView {
+function conversationsStep(input: WizardInput, blocked: boolean, missingHere: readonly AgentKind[]): ConversationsStepView {
     const visible = input.conversations.filter((item) => !item.settled || item.run);
     const statuses = input.conversations.map(inputStatus);
     // 이 창이 다른 폴더를 열러 가는 중이면 창이 곧 바뀌므로 어떤 버튼도 두지 않는다.
     const leaving = statuses.includes('opening');
     const windowBusy = statuses.some((status) => BUSY_STATUSES.includes(status));
-    const items = [...groupByFolder(visible)].map(([shadowKey, group]) => conversationView(shadowKey, group, input.remoteFolders, blocked || leaving, windowBusy));
+    const items = [...groupByFolder(visible)].map(([shadowKey, group]) => conversationView(shadowKey, group, input.remoteFolders, blocked || leaving, windowBusy, missingHere));
     const shown = items.flatMap((item) => item.sources.map((source) => source.status));
     let state: StepState = 'done';
     if (blocked && items.length > 0) {
@@ -220,6 +227,41 @@ function conversationsStep(input: WizardInput, blocked: boolean): ConversationsS
 /** 화면의 모든 에이전트별 묶음. */
 function allSources(view: WizardView): AgentConversationsView[] {
     return view.conversations.items.flatMap((item) => item.sources);
+}
+
+/** 원격 상태를 알면 이 창의 원격 호스트에 공식 확장이 없는 에이전트. 모르면 빈 목록이다. */
+function missingOnThisHost(status: OfficialStatus): AgentKind[] {
+    return status.known ? status.items.filter((item) => item.version === undefined).map((item) => item.agent) : [];
+}
+
+/**
+ * ④ 원격에 Claude Code·Codex 설치. 원격 상태를 모르면 undefined.
+ * 평소에는 선택이고, 이 창에서 이 원격 호스트로 옮길 대화가 그 확장을 기다릴 때만 할 일로 본다.
+ * 그 대화가 있으면 마법사는 이미 자동으로 뜨므로, 설치만으로는 마법사를 띄우지 않는다.
+ */
+export function officialStep(status: OfficialStatus, blocked: boolean, conversations: ConversationsStepView): OfficialStepView | undefined {
+    if (!status.known) {
+        return undefined;
+    }
+    const waiting = new Set(conversations.items.flatMap((item) => item.sources.filter((source) => source.missingExtension).map((source) => source.agent)));
+    const items: OfficialRowView[] = status.items.map((item) => {
+        const missing = item.version === undefined;
+        return { agent: item.agent, name: item.name, version: item.version, installing: item.installing, error: item.error, needed: missing && waiting.has(item.agent), canInstall: missing && !blocked && !item.installing };
+    });
+    const missing = items.filter((item) => item.version === undefined);
+    let state: StepState = 'done';
+    if (missing.length === 0) {
+        // 둘 다 설치되어 있다.
+    } else if (blocked) {
+        state = 'waiting';
+    } else if (missing.some((item) => item.error !== undefined)) {
+        state = 'warning';
+    } else if (missing.some((item) => item.installing || item.needed)) {
+        state = 'action';
+    } else {
+        state = 'optional';
+    }
+    return { state, host: status.host, blocked, items };
 }
 
 function remoteLegacyStep(input: WizardInput): RemoteLegacyStepView | undefined {
@@ -253,7 +295,7 @@ function remoteLegacyStep(input: WizardInput): RemoteLegacyStepView | undefined 
 }
 
 /**
- * ⑥ 인터넷 중계. Remote-SSH 창이 아니면 undefined.
+ * ⑦ 인터넷 중계. Remote-SSH 창이 아니면 undefined.
  * 꺼져 있고 원격이 인터넷에 직접 닿지 않으면(blocked) 사용자가 쓰지 않기로 하지 않은 한 꼭 할 일로 본다.
  * 인터넷이 되거나, 다른 프록시를 쓰거나, 아직 모르면 선택으로 둔다.
  */
@@ -275,11 +317,14 @@ export function buildWizardView(input: WizardInput): WizardView {
     const legacy = legacyStep(input);
     const settings = settingsStep(input);
     const reload = reloadStep(input);
-    const conversations = conversationsStep(input, input.legacy.installed.length > 0 || reload.state === 'action');
+    const blocked = input.legacy.installed.length > 0 || reload.state === 'action';
+    const conversations = conversationsStep(input, blocked, missingOnThisHost(input.official));
+    const official = officialStep(input.official, blocked, conversations);
     const remoteLegacy = remoteLegacyStep(input);
     const relay = relayStep(input.relay);
-    const complete = legacy.state === 'done' && settings.state === 'done' && reload.state === 'done' && conversations.state === 'done' && (remoteLegacy === undefined || remoteLegacy.state === 'done') && relay?.pending !== true;
-    return { legacy, settings, reload, conversations, remoteLegacy, relay, complete };
+    const officialSettled = official === undefined || official.state === 'done' || official.state === 'optional';
+    const complete = legacy.state === 'done' && settings.state === 'done' && reload.state === 'done' && officialSettled && conversations.state === 'done' && (remoteLegacy === undefined || remoteLegacy.state === 'done') && relay?.pending !== true;
+    return { legacy, settings, reload, official, conversations, remoteLegacy, relay, complete };
 }
 
 /** 남은 대화 수(옮기지 않았거나 실패한 묶음). */
@@ -311,6 +356,11 @@ export function statusSummary(view: WizardView): StatusSummary | undefined {
     }
     if (allSources(view).some((source) => source.status === 'moving')) {
         return { text: '$(sync~spin) Moving chats', tooltip: 'Moving conversations to the remote host. Click to open the setup.', warning: false };
+    }
+    const installing = view.official?.items.filter((item) => item.installing).map((item) => item.name) ?? [];
+    if (installing.length > 0) {
+        const where = view.official?.host ?? 'the remote host';
+        return { text: `$(sync~spin) Installing ${installing.join(', ')}`, tooltip: `Installing ${installing.join(' and ')} on ${where}. Click to open the setup.`, warning: false };
     }
     const chats = pendingChats(view);
     if (chats > 0) {
@@ -347,7 +397,7 @@ function relaySummary(relay: RelayStepView | undefined): StatusSummary | undefin
 
 /** 웹뷰 요청을 검증한다. 형식이 다르면 undefined. */
 export function parseWizardRequest(raw: unknown): WizardRequest | undefined {
-    const message = raw as { type?: unknown; id?: unknown; action?: unknown; domain?: unknown } | null;
+    const message = raw as { type?: unknown; id?: unknown; action?: unknown; domain?: unknown; agent?: unknown } | null;
     switch (message?.type) {
         case 'ready':
         case 'removeLegacy':
@@ -356,6 +406,8 @@ export function parseWizardRequest(raw: unknown): WizardRequest | undefined {
         case 'showLog':
         case 'close':
             return { type: message.type };
+        case 'installOfficial':
+            return AGENT_NAMES.includes(message.agent as AgentKind) ? { type: 'installOfficial', agent: message.agent as AgentKind } : undefined;
         case 'move':
             return typeof message.id === 'string' && ACTIONS.includes(message.action as ConversationAction) ? { type: 'move', id: message.id, action: message.action as ConversationAction } : undefined;
         case 'relay':

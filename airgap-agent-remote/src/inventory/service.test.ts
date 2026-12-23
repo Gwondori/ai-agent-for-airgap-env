@@ -6,7 +6,7 @@ import { CLEAN_LEGACY_REMOTE_DATA_COMMAND, LEGACY_REMOTE_DATA_COMMAND } from 'ai
 import { inventoryCommand, PING_COMMAND } from 'airgap-agent-common/remote';
 import { describe, expect, it } from 'vitest';
 
-import { findDuplicates, findLegacy } from './service';
+import { findDuplicates, findLegacy, findOfficial } from './service';
 
 const EXTENSIONS = [
     { id: 'local.ai-agent-for-airgap-env-remote', packageJSON: { name: 'ai-agent-for-airgap-env-remote', version: '0.2.0' } },
@@ -14,6 +14,9 @@ const EXTENSIONS = [
     { id: 'local.airlock-remote', packageJSON: { name: 'airlock-remote', version: '0.1.2' } },
     { id: 'ms-python.python', packageJSON: { name: 'python', version: '1.0.0' } },
     { id: 'other.ai-agent-for-airgap-env-remote', packageJSON: { name: 'ai-agent-for-airgap-env-remote' } },
+    { id: 'Anthropic.claude-code', packageJSON: { name: 'claude-code', version: '2.1.357' } },
+    { id: 'openai.chatgpt', packageJSON: { name: 'chatgpt', version: '26.1218.51550' } },
+    { id: 'openai.codex-audio', packageJSON: { name: 'codex-audio', version: '26.1218.51550' } },
 ];
 
 describe('findDuplicates', () => {
@@ -28,6 +31,19 @@ describe('findDuplicates', () => {
 describe('findLegacy', () => {
     it('lists the remote extension of the old Airlock', () => {
         expect(findLegacy(EXTENSIONS)).toEqual([{ id: 'local.airlock-remote', version: '0.1.2' }]);
+    });
+});
+
+describe('findOfficial', () => {
+    it('lists Claude Code and Codex whatever the case of their IDs', () => {
+        expect(findOfficial(EXTENSIONS)).toEqual([
+            { id: 'Anthropic.claude-code', version: '2.1.357' },
+            { id: 'openai.chatgpt', version: '26.1218.51550' },
+        ]);
+    });
+
+    it('returns nothing when neither is installed', () => {
+        expect(findOfficial(EXTENSIONS.slice(0, 4))).toEqual([]);
     });
 });
 

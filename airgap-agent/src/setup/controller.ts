@@ -136,6 +136,16 @@ export async function ensureRemoteExtension(context: vscode.ExtensionContext): P
     log.info(needsRemoteInstall(after, bundled.version) ? `remote extension ${bundled.version} installed; reload the window to activate it (running: ${after?.version ?? '<none>'})` : `remote extension ${after?.version} is active`);
 }
 
+/**
+ * 원격 확장 상태를 기다리지 않고 한 번 묻는다. 이 확장과 같은 계약 버전으로 응답하지 않으면 undefined.
+ * 원격에서 바뀔 수 있는 것(공식 확장 설치 등)을 다시 확인할 때 쓴다.
+ */
+export async function currentInventory(context: vscode.ExtensionContext): Promise<RemoteInventory | undefined> {
+    const id = (await bundledRemote(context))?.id;
+    const inventory = id ? await adapter.inspectRemote(id) : undefined;
+    return inventory && inventory.protocolVersion >= REMOTE_PROTOCOL_VERSION ? inventory : undefined;
+}
+
 /** 원격 확장 준비 결과. ready 가 아니면 reason 에 사용자에게 보여 줄 이유가 있다. inventory 는 확장 ID 로 물어 받은 마지막 상태다. */
 export interface RemoteReadiness {
     ready: boolean;

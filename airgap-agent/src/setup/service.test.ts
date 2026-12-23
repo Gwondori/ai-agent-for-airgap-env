@@ -24,7 +24,7 @@ describe('versions', () => {
 });
 
 describe('parseInventory', () => {
-    const inventory = { id: 'local.ai-agent-for-airgap-env-remote', version: '0.2.0', protocolVersion: 1, duplicates: [], legacy: [{ id: 'local.airlock-remote', version: '0.1.2' }], conflicts: [] };
+    const inventory = { id: 'local.ai-agent-for-airgap-env-remote', version: '0.2.0', protocolVersion: 1, duplicates: [], legacy: [{ id: 'local.airlock-remote', version: '0.1.2' }], conflicts: [], official: [{ id: 'anthropic.claude-code', version: '2.1.357' }] };
 
     it('accepts a well-formed answer', () => {
         expect(parseInventory(inventory)).toEqual(inventory);
@@ -32,7 +32,7 @@ describe('parseInventory', () => {
 
     it('drops malformed list entries and fills missing lists', () => {
         expect(parseInventory({ ...inventory, duplicates: [{ id: 'x' }, 'y', { id: 'z', version: '1' }], conflicts: [1, 'airgapAgentRemote.ping'] })).toEqual({ ...inventory, duplicates: [{ id: 'z', version: '1' }], conflicts: ['airgapAgentRemote.ping'] });
-        expect(parseInventory({ ...inventory, duplicates: undefined, legacy: undefined, conflicts: undefined })).toEqual({ ...inventory, duplicates: [], legacy: [], conflicts: [] });
+        expect(parseInventory({ ...inventory, duplicates: undefined, legacy: undefined, conflicts: undefined, official: undefined })).toEqual({ ...inventory, duplicates: [], legacy: [], conflicts: [], official: [] });
     });
 
     it('rejects answers without an id, version or protocol', () => {

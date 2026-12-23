@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { LegacyStatus, RemoteLegacyStatus } from '../legacy/model';
 import { legacyShadowDirName } from '../legacy/service';
+import type { InstallRun, OfficialAgent, OfficialStatus } from '../official/model';
+import { officialItems } from '../official/service';
 import type { RelayStatus } from '../relay/model';
 
 import type { ConversationInput, WizardInput } from './model';
@@ -41,8 +43,15 @@ function relayStatus(overrides: Partial<RelayStatus> = {}): RelayStatus {
     return { ...NO_RELAY, host: 'cm3588-local', ...overrides };
 }
 
+const UNKNOWN_OFFICIAL: OfficialStatus = { known: false, host: undefined, items: [] };
+
+/** 원격에 설치된 공식 확장(ID → 버전)과 이 창의 설치 시도로 만든 원격 상태. */
+function officialStatus(installed: Record<string, string>, runs: [OfficialAgent, InstallRun][] = []): OfficialStatus {
+    return { known: true, host: 'cm3588-local', items: officialItems(Object.entries(installed).map(([id, version]) => ({ id, version })), new Map(runs)) };
+}
+
 function input(overrides: Partial<WizardInput> = {}): WizardInput {
-    return { legacy: CLEAN, legacyWorkspace: undefined, remoteFolders: [], conversations: [], relay: NO_RELAY, ...overrides };
+    return { legacy: CLEAN, legacyWorkspace: undefined, remoteFolders: [], conversations: [], official: UNKNOWN_OFFICIAL, relay: NO_RELAY, ...overrides };
 }
 
 describe('buildWizardView', () => {
@@ -88,7 +97,7 @@ describe('buildWizardView', () => {
         const view = buildWizardView(input({ remoteFolders: [{ authority: 'ssh-remote+CM3588-local', path: ORIGIN.path }], conversations: [conversation()] }));
         expect(view.conversations.state).toBe('action');
         expect(view.conversations.items[0]).toMatchObject({ id: FOLDER, host: 'cm3588-local', remotePath: ORIGIN.path, actions: ['moveHere'] });
-        expect(view.conversations.items[0].sources).toEqual([{ id: '/l/a', agent: 'claude', chats: 3, size: '2.0 KB', lastUsed: '2026-11-01', status: 'pending', percent: undefined, message: undefined }]);
+        expect(view.conversations.items[0].sources).toEqual([{ id: '/l/a', agent: 'claude', chats: 3, size: '2.0 KB', lastUsed: '2026-11-01', status: 'pending', percent: undefined, message: undefined, missingExtension: false }]);
     });
 
     it('offers to open the folder in this window from a local window or another host, or to use another alias of the same path', () => {
@@ -188,6 +197,67 @@ describe('Claude Code and Codex chats of one folder', () => {
         expect(isOpenInput(conversation({ run: { status: 'failed' } }))).toBe(true);
         expect(isOpenInput(conversation({ run: { status: 'moved' } }))).toBe(false);
         expect(isOpenInput(conversation({ settled: true }))).toBe(false);
+    });
+});
+
+describe('installing Claude Code and Codex on the remote host', () => {
+    const CLAUDE_ONLY = { 'anthropic.claude-code': '2.1.357' };
+
+    it('stays hidden until the remote host answers', () => {
+        expect(buildWizardView(input()).official).toBeUndefined();
+    });
+
+    it('is optional while no chats wait for it and done once both are installed', () => {
+        const missing = buildWizardView(input({ official: officialStatus({}) }));
+        expect(missing.official).toMatchObject({ state: 'optional', host: 'cm3588-local', blocked: false });
+        expect(missing.official?.items.map((item) => [item.agent, item.canInstall, item.needed])).toEqual([['claude', true, false], ['codex', true, false]]);
+        expect(missing.complete).toBe(true);
+        expect(needsAttention(missing)).toBe(false);
+        const both = buildWizardView(input({ official: officialStatus({ ...CLAUDE_ONLY, 'openai.chatgpt': '26.1218.51550' }) }));
+        expect(both.official?.state).toBe('done');
+        expect(both.official?.items.map((item) => [item.version, item.canInstall])).toEqual([['2.1.357', false], ['26.1218.51550', false]]);
+    });
+
+    it('becomes a to-do when chats that can move to this host need it, and marks those chats', () => {
+        const view = buildWizardView(input({ remoteFolders: [ORIGIN], conversations: [conversation(), codexChats()], official: officialStatus(CLAUDE_ONLY) }));
+        expect(view.official?.state).toBe('action');
+        expect(view.official?.items.map((item) => [item.agent, item.needed])).toEqual([['claude', false], ['codex', true]]);
+        expect(view.conversations.items[0].sources.map((source) => [source.agent, source.missingExtension])).toEqual([['claude', false], ['codex', true]]);
+        expect(view.conversations.items[0].actions).toEqual(['moveHere']);
+        expect(view.complete).toBe(false);
+    });
+
+    it('does not mark chats that have to be moved from another window or are already moved', () => {
+        const elsewhere = buildWizardView(input({ remoteFolders: [{ authority: 'ssh-remote+other', path: '/w' }], conversations: [codexChats()], official: officialStatus({}) }));
+        expect(elsewhere.conversations.items[0].sources[0].missingExtension).toBe(false);
+        expect(elsewhere.official?.state).toBe('optional');
+        const moved = buildWizardView(input({ remoteFolders: [ORIGIN], conversations: [codexChats({ run: { status: 'moved', percent: 100 } })], official: officialStatus({}) }));
+        expect(moved.conversations.items[0].sources[0].missingExtension).toBe(false);
+    });
+
+    it('waits behind the old Airlock', () => {
+        const legacy: LegacyStatus = { ...CLEAN, installed: [{ id: 'local.airlock', version: '0.1.2' }], blocked: true };
+        const view = buildWizardView(input({ legacy, remoteFolders: [ORIGIN], conversations: [codexChats()], official: officialStatus({}) }));
+        expect(view.official).toMatchObject({ state: 'waiting', blocked: true });
+        expect(view.official?.items.every((item) => !item.canInstall)).toBe(true);
+        expect(view.conversations.items[0].sources[0].missingExtension).toBe(false);
+    });
+
+    it('shows an install in progress in the step and the status bar, and a failure as a warning', () => {
+        const installing = buildWizardView(input({ official: officialStatus(CLAUDE_ONLY, [['codex', { installing: true, error: undefined }]]) }));
+        expect(installing.official?.state).toBe('action');
+        expect(installing.official?.items[1]).toMatchObject({ installing: true, canInstall: false });
+        expect(statusSummary(installing)).toMatchObject({ text: '$(sync~spin) Installing Codex', warning: false });
+        const failed = buildWizardView(input({ official: officialStatus(CLAUDE_ONLY, [['codex', { installing: false, error: 'offline' }]]) }));
+        expect(failed.official?.state).toBe('warning');
+        expect(failed.official?.items[1]).toMatchObject({ error: 'offline', canInstall: true });
+        expect(failed.complete).toBe(false);
+    });
+
+    it('accepts install requests for known agents only', () => {
+        expect(parseWizardRequest({ type: 'installOfficial', agent: 'codex' })).toEqual({ type: 'installOfficial', agent: 'codex' });
+        expect(parseWizardRequest({ type: 'installOfficial', agent: 'copilot' })).toBeUndefined();
+        expect(parseWizardRequest({ type: 'installOfficial' })).toBeUndefined();
     });
 });
 

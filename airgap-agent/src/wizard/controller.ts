@@ -2,7 +2,7 @@
  * 처음 실행 마법사 경계. 정리할 일이 남아 있으면 상태 표시줄에 알리고, VS Code 실행마다 한 번 마법사를 띄운다.
  *
  * 마법사는 옛 Airlock 상태(LegacyGuard)와 PC 에 남은 대화 기록(ClaudeMigration, CodexMigration)을 보고 그린다.
- * 원격 창에서는 원격 확장이 준비된 뒤 원격 호스트에 남은 옛 Airlock 흔적도 확인한다.
+ * 원격 창에서는 원격 확장이 준비된 뒤 원격 호스트에 남은 옛 Airlock 흔적과 공식 확장(Claude Code, Codex) 설치 여부도 확인한다.
  * 대화 기록은 원격 폴더별로 보여 주고, 버튼 하나로 그 폴더의 Claude Code·Codex 대화를 차례로 옮긴다.
  * 대화 기록은 그 원격 폴더를 연 창에서만 옮길 수 있다(원격 파일은 그 원격에 연결된 창에서만 쓸 수 있다).
  * 다른 원격 폴더의 기록은 그 폴더를 새 창으로 열고, 이전 요청 파일을 남겨 그 창이 이어서 옮기게 한다.
@@ -23,6 +23,7 @@ import type { LegacyGuard } from '../legacy/controller';
 import type { LegacySession } from '../legacy/model';
 import type { RelayController } from '../relay/controller';
 import { legacyWorkspaceRemote } from '../legacy/service';
+import type { OfficialExtensions } from '../official/controller';
 import { waitForRemoteExtension } from '../setup/controller';
 import * as adapter from './adapter';
 import type { WindowRemoteFolder } from './adapter';
@@ -79,7 +80,7 @@ export class SetupWizard implements vscode.Disposable {
     private openedForWorkHere = false;
     private lastProgressAt = 0;
 
-    constructor(private readonly context: vscode.ExtensionContext, private readonly legacy: LegacyGuard, private readonly migration: ClaudeMigration, private readonly codex: CodexMigration, private readonly relay: RelayController) {
+    constructor(private readonly context: vscode.ExtensionContext, private readonly legacy: LegacyGuard, private readonly migration: ClaudeMigration, private readonly codex: CodexMigration, private readonly relay: RelayController, private readonly official: OfficialExtensions) {
         this.storageDir = context.globalStorageUri.fsPath;
         this.statusItem.command = OPEN_SETUP_COMMAND;
         this.disposables.push(this.statusItem);
@@ -96,10 +97,11 @@ export class SetupWizard implements vscode.Disposable {
                 void this.maybeAutoOpen();
             }),
             this.relay.onDidAskForSetup(() => this.open()),
+            this.official.onDidChange(() => this.render()),
             vscode.window.onDidChangeWindowState((state) => (state.focused ? void this.onFocus() : undefined)),
             vscode.workspace.onDidChangeWorkspaceFolders(() => void this.rescan()),
         );
-        void this.inspectRemoteLegacy();
+        void this.inspectRemote();
         await this.rescan();
         if (await this.takePendingMove()) {
             return;
@@ -114,6 +116,8 @@ export class SetupWizard implements vscode.Disposable {
 
     /** 마법사를 연다. 이미 열려 있으면 앞으로 가져온다. */
     open(): void {
+        // 사용자가 확장 보기에서 공식 확장을 직접 설치했을 수 있으므로 원격 상태를 다시 묻는다.
+        void this.official.refresh();
         if (this.panel) {
             this.panel.reveal();
             return;
@@ -157,6 +161,7 @@ export class SetupWizard implements vscode.Disposable {
     }
 
     private async onFocus(): Promise<void> {
+        void this.official.refresh();
         await this.rescan();
         if (!(await this.takePendingMove())) {
             await this.maybeAutoOpen();
@@ -213,10 +218,10 @@ export class SetupWizard implements vscode.Disposable {
     }
 
     /**
-     * 원격 확장이 준비되기를 기다려 원격 호스트에 남은 옛 Airlock 흔적을 확인한다.
+     * 원격 확장이 준비되기를 기다려 원격 호스트의 공식 확장 설치 여부와 남은 옛 Airlock 흔적을 확인한다.
      * 호스트 이름은 이 창이 연 원격 폴더에서 얻는다. 폴더를 열지 않은 원격 창은 확인하지 않는다.
      */
-    private async inspectRemoteLegacy(): Promise<void> {
+    private async inspectRemote(): Promise<void> {
         const authority = adapter.remoteFolders()[0]?.authority;
         if (!authority) {
             return;
@@ -226,6 +231,7 @@ export class SetupWizard implements vscode.Disposable {
             // 원격 확장이 아직 준비되지 않았다. 창을 다시 열면 다시 확인한다.
             return;
         }
+        this.official.update(hostLabel(authority), readiness.inventory.official);
         await this.legacy.inspectRemote(hostLabel(authority), readiness.inventory.legacy);
         await this.maybeAutoOpen();
     }
@@ -280,7 +286,7 @@ export class SetupWizard implements vscode.Disposable {
     }
 
     private input(): WizardInput {
-        return { legacy: this.legacy.status(), legacyWorkspace: legacyWorkspaceRemote(adapter.workspaceFolderInfos()), remoteFolders: adapter.remoteFolders(), conversations: this.conversationInputs(), relay: this.relay.status() };
+        return { legacy: this.legacy.status(), legacyWorkspace: legacyWorkspaceRemote(adapter.workspaceFolderInfos()), remoteFolders: adapter.remoteFolders(), conversations: this.conversationInputs(), official: this.official.status(), relay: this.relay.status() };
     }
 
     private view(): WizardView {
@@ -317,6 +323,9 @@ export class SetupWizard implements vscode.Disposable {
                 break;
             case 'reload':
                 await this.reload();
+                break;
+            case 'installOfficial':
+                await this.official.install(request.agent);
                 break;
             case 'move':
                 await this.handleMove(request.id, request.action);

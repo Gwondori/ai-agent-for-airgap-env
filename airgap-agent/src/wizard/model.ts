@@ -2,8 +2,9 @@
  * 처음 실행 마법사 데이터 타입. vscode API 에 의존하지 않는다.
  *
  * 마법사는 새 확장이 실행됐을 때 정리할 일이 남아 있으면 뜬다. 단계는 ① 옛 Airlock 제거 ② 설정 정리(자동)
- * ③ 창 다시 열기 ④ 대화 기록(Claude Code·Codex)을 원격으로 옮기기 ⑤ 원격 호스트의 옛 Airlock 정리(원격 창에서 남은 흔적이 있을 때만)
- * ⑥ 인터넷 중계(Remote-SSH 창에서만) 순이다.
+ * ③ 창 다시 열기 ④ 원격에 Claude Code·Codex 설치(원격 상태를 확인한 뒤) ⑤ 대화 기록(Claude Code·Codex)을 원격으로 옮기기
+ * ⑥ 원격 호스트의 옛 Airlock 정리(원격 창에서 남은 흔적이 있을 때만) ⑦ 인터넷 중계(Remote-SSH 창에서만) 순이다.
+ * 보이지 않는 단계가 있으면 번호는 앞으로 당겨진다.
  * 웹뷰는 WizardView 를 받아 그리기만 하고, 동작은 WizardRequest 로 요청한다.
  */
 
@@ -11,6 +12,7 @@ import type { RelayInternet } from 'airgap-agent-common/relay';
 
 import type { RemoteFolder } from '../core/remote';
 import type { LegacyStatus } from '../legacy/model';
+import type { OfficialStatus } from '../official/model';
 import type { RelayState, RelayStatus } from '../relay/model';
 
 /** 단계 상태. done: 끝남, action: 사용자가 할 일, waiting: 앞 단계를 기다림, warning: 끝나지 못함, optional: 하지 않아도 되는 일. */
@@ -45,6 +47,30 @@ export interface ReloadStepView {
 /** 대화 기록을 남긴 에이전트. */
 export type AgentKind = 'claude' | 'codex';
 
+/** ④ 원격 공식 확장 하나. */
+export interface OfficialRowView {
+    agent: AgentKind;
+    name: string;
+    /** 원격에서 켜진 버전. 없으면 undefined. */
+    version: string | undefined;
+    installing: boolean;
+    error: string | undefined;
+    /** 이 창에서 이 원격 호스트로 옮길 대화가 이 확장을 기다린다. */
+    needed: boolean;
+    /** [Install] 을 둔다. */
+    canInstall: boolean;
+}
+
+/** ④ 원격에 Claude Code·Codex 설치. 원격 확장이 원격 상태를 알려 준 원격 창에서만 보인다. */
+export interface OfficialStepView {
+    state: StepState;
+    /** 원격 호스트 이름. 모르면 undefined. */
+    host: string | undefined;
+    /** ①~③이 끝나지 않아 설치할 수 없다. */
+    blocked: boolean;
+    items: OfficialRowView[];
+}
+
 /**
  * 원격 폴더 하나의 대화 기록에 할 수 있는 동작. 그 폴더의 Claude Code·Codex 대화를 함께 옮긴다.
  * - moveHere: 이 창이 그 원격 폴더다. 바로 옮긴다.
@@ -57,7 +83,7 @@ export type ConversationAction = 'moveHere' | 'moveOnThisHost' | 'moveToThisHost
 /** 대화 기록 묶음 상태. kept: 끝났지만 원격과 내용이 다른 파일을 PC 에 남겼다. */
 export type ConversationStatus = 'pending' | 'opening' | 'moving' | 'moved' | 'kept' | 'failed';
 
-/** ④ 원격 폴더 하나에 딸린 에이전트 하나의 대화 기록 묶음. */
+/** ⑤ 원격 폴더 하나에 딸린 에이전트 하나의 대화 기록 묶음. */
 export interface AgentConversationsView {
     /** 묶음 ID. Claude Code 는 로컬 대화 기록 폴더 경로, Codex 는 로컬 Codex 홈과 shadow 이름으로 만든 값이다. */
     id: string;
@@ -72,9 +98,11 @@ export interface AgentConversationsView {
     percent: number | undefined;
     /** 결과나 오류 설명. */
     message: string | undefined;
+    /** 이 창의 원격 호스트로 옮길 수 있는데 그 호스트에 이 에이전트의 공식 확장이 없다. */
+    missingExtension: boolean;
 }
 
-/** ④ 원격 폴더 하나에서 온 대화 기록. 버튼은 그 폴더의 남은 묶음을 에이전트와 상관없이 차례로 옮긴다. */
+/** ⑤ 원격 폴더 하나에서 온 대화 기록. 버튼은 그 폴더의 남은 묶음을 에이전트와 상관없이 차례로 옮긴다. */
 export interface ConversationView {
     /** 원격 폴더 ID(옛 shadow 이름). 요청에서 폴더를 가리킨다. */
     id: string;
@@ -91,7 +119,7 @@ export interface ConversationView {
     thisHost: string | undefined;
 }
 
-/** ④ 대화 기록 옮기기. */
+/** ⑤ 대화 기록 옮기기. */
 export interface ConversationsStepView {
     state: StepState;
     /** ①~③이 끝나지 않아 옮길 수 없다. */
@@ -99,7 +127,7 @@ export interface ConversationsStepView {
     items: ConversationView[];
 }
 
-/** ⑤ 원격 호스트의 옛 Airlock 정리. 원격 창에서 남은 흔적이 있거나 이 창에서 정리했을 때만 보인다. */
+/** ⑥ 원격 호스트의 옛 Airlock 정리. 원격 창에서 남은 흔적이 있거나 이 창에서 정리했을 때만 보인다. */
 export interface RemoteLegacyStepView {
     state: StepState;
     host: string;
@@ -119,10 +147,10 @@ export interface RemoteLegacyStepView {
     message: string | undefined;
 }
 
-/** ⑥ 인터넷 중계에서 할 수 있는 동작. decline 은 이 호스트에서 중계를 쓰지 않기로 하는 것이다. */
+/** ⑦ 인터넷 중계에서 할 수 있는 동작. decline 은 이 호스트에서 중계를 쓰지 않기로 하는 것이다. */
 export type RelayAction = 'turnOn' | 'turnOff' | 'restart' | 'newPort' | 'editDomains' | 'decline';
 
-/** ⑥ 인터넷 중계. Remote-SSH 창에서만 보인다. */
+/** ⑦ 인터넷 중계. Remote-SSH 창에서만 보인다. */
 export interface RelayStepView {
     state: StepState;
     relay: RelayState;
@@ -151,6 +179,8 @@ export interface WizardView {
     legacy: LegacyStepView;
     settings: SettingsStepView;
     reload: ReloadStepView;
+    /** 원격 상태를 아직 모르면 undefined. */
+    official: OfficialStepView | undefined;
     conversations: ConversationsStepView;
     /** 원격 창이 아니거나 원격 호스트에 남은 것이 없으면 undefined. */
     remoteLegacy: RemoteLegacyStepView | undefined;
@@ -165,6 +195,7 @@ export type WizardRequest =
     | { type: 'ready' }
     | { type: 'removeLegacy' }
     | { type: 'reload' }
+    | { type: 'installOfficial'; agent: AgentKind }
     | { type: 'move'; id: string; action: ConversationAction }
     | { type: 'cleanRemote' }
     | { type: 'relay'; action: RelayAction }
@@ -202,6 +233,7 @@ export interface WizardInput {
     /** 이 창이 연 원격 폴더들. */
     remoteFolders: RemoteFolder[];
     conversations: ConversationInput[];
+    official: OfficialStatus;
     relay: RelayStatus;
 }
 

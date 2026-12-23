@@ -95,6 +95,7 @@ export class SetupWizard implements vscode.Disposable {
                 this.render();
                 void this.maybeAutoOpen();
             }),
+            this.relay.onDidAskForSetup(() => this.open()),
             vscode.window.onDidChangeWindowState((state) => (state.focused ? void this.onFocus() : undefined)),
             vscode.workspace.onDidChangeWorkspaceFolders(() => void this.rescan()),
         );
@@ -325,6 +326,10 @@ export class SetupWizard implements vscode.Disposable {
                 break;
             case 'relay':
                 await this.handleRelay(request.action);
+                break;
+            case 'relayDomain':
+                await this.relay.relayDomain(request.domain);
+                this.render();
                 break;
             case 'showLog':
                 logger().show();

@@ -5,20 +5,23 @@
  * 켜기: 원격 확장이 고정 포트를 정하면 Remote-SSH 호스트별 프록시 설정에 그 주소를 쓴다. 원격 서버가 그 설정으로 시작하지 않았으면
  * 확인을 한 번 받고 다시 시작한다. 확인을 받기 전에는 설정을 쓰지 않는다.
  * 끄기: 이 확장이 쓴 값만 지운다. 원격 프록시는 서버를 다시 시작할 때까지 모든 요청을 직접 연결하므로 바로 다시 시작하지 않아도 된다.
- * 허용 목록은 이 PC 의 설정이다. 원격에도 보내 어느 요청을 넘길지 정하게 하지만, 실제 연결은 이 PC 가 목록을 다시 확인하고 한다.
+ * 허용 목록은 늘 중계하는 기본 목록에 사용자가 설정으로 더한 것을 붙인 것이다. 원격에도 보내 어느 요청을 넘길지 정하게 하지만,
+ * 실제 연결은 이 PC 가 목록을 다시 확인하고 한다.
+ * 목록 밖이라 원격에서 직접 연결했는데 닿지 못한 도메인은 모아서 마법사에 보여 주고, 처음 보는 것이 있으면 잠시 모았다가 알림 하나로 알린다.
+ * 폐쇄망에서는 VS Code 자체 통신 등 없어도 되는 연결이 창을 열자마자 여럿 실패하므로 도메인마다 알리지 않는다.
  */
 
 import { logger } from 'airgap-agent-common/logger';
 import { RELAY_PROBE_MAX_TARGETS } from 'airgap-agent-common/relay';
 import type { RelayEvent } from 'airgap-agent-common/relay';
-import { DEFAULT_RELAY_PORTS, isRelayAllowed, parseRelayRules, relayProbeTargets } from 'airgap-agent-common/relay-service';
+import { isRelayAllowed, parseRelayRules, relayProbeTargets } from 'airgap-agent-common/relay-service';
 import type { RelayRule } from 'airgap-agent-common/relay-service';
 import * as vscode from 'vscode';
 
 import { waitForRemoteExtension } from '../setup/controller';
 import * as adapter from './adapter';
 import type { RelayStatus } from './model';
-import { notificationKey, parseEndpoint, relayConfigState, relayProxyUrl, sshProxyKey, withHostProxy, withoutHostProxy } from './service';
+import { blockedNotice, blockedTarget, BUILT_IN_RELAY_DOMAINS, mergeRelayDomains, notificationKey, parseEndpoint, relayConfigState, relayProxyUrl, sshProxyKey, withBlocked, withHostProxy, withoutHostProxy } from './service';
 import { RelayPool } from './pool';
 
 /** 창마다 열어 둘 대기 터널 연결 수. */
@@ -29,8 +32,12 @@ const RETRY_MS = 3_000;
 const SETUP_REOPEN_MAX_AGE_MS = 10 * 60_000;
 const RESTART_ACTION = 'Restart Remote Server';
 const TURN_ON_ACTION = 'Turn On and Restart';
-const RELAY_DOMAIN_ACTION = 'Relay This Domain';
+const SHOW_ACTION = 'Show in Setup';
 const QUIET_ACTION = "Don't Show Again";
+/** 닿지 못한 도메인을 처음 받은 뒤 알리기 전에 더 모으는 시간. 창을 열 때 한꺼번에 생기는 실패를 알림 하나로 묶는다. */
+const BLOCKED_NOTICE_DELAY_MS = 5_000;
+/** 마법사에 보여 줄 닿지 못한 도메인 수. 넘으면 오래된 것부터 버린다. */
+const MAX_BLOCKED = 50;
 const OVERRIDDEN_MESSAGE = 'The Remote-SSH proxy settings for this host were changed by hand, so they are left as they are and the relay is not used.';
 
 function delay(ms: number): Promise<void> {
@@ -46,14 +53,21 @@ export class RelayController implements vscode.Disposable {
     private readonly changed = new vscode.EventEmitter<void>();
     /** 상태가 바뀌면 알린다. 마법사가 다시 그린다. */
     readonly onDidChange = this.changed.event;
-    private readonly disposables: vscode.Disposable[] = [this.changed];
-    private current: RelayStatus = { state: 'unsupported', host: undefined, port: undefined, proxy: undefined, message: undefined, busy: false, internet: 'unknown', declined: false };
+    private readonly askedForSetup = new vscode.EventEmitter<void>();
+    /** 사용자가 알림에서 [Show in Setup] 을 눌렀다. 마법사가 열린다. */
+    readonly onDidAskForSetup = this.askedForSetup.event;
+    private readonly disposables: vscode.Disposable[] = [this.changed, this.askedForSetup];
+    private current: RelayStatus = { state: 'unsupported', host: undefined, port: undefined, proxy: undefined, message: undefined, busy: false, internet: 'unknown', declined: false, addedDomains: [], blocked: [] };
     private pool: RelayPool | undefined;
     private rules: RelayRule[] = [];
+    /** 마지막으로 로그에 남긴 읽지 못한 허용 목록 항목. 같은 경고를 되풀이하지 않는다. */
+    private lastInvalid = '';
     /** 붙기를 새로 시작할 때마다 올린다. 앞선 붙기가 늦게 끝나도 상태를 덮어쓰지 않게 한다. */
     private generation = 0;
     /** 이 창에서 이미 알린 터널 실패(호스트). */
     private readonly relayFailures = new Set<string>();
+    /** 닿지 못한 도메인 알림을 띄우기 전에 모으는 타이머. */
+    private blockedNoticeTimer: NodeJS.Timeout | undefined;
     private disposed = false;
 
     constructor(private readonly context: vscode.ExtensionContext) {}
@@ -69,7 +83,7 @@ export class RelayController implements vscode.Disposable {
             adapter.onDidChangeSettings((event) => {
                 if (event.affectsConfiguration(adapter.SSH_HTTP_PROXY_SETTING) || event.affectsConfiguration(adapter.SSH_HTTPS_PROXY_SETTING)) {
                     void this.refresh();
-                } else if (event.affectsConfiguration(adapter.ALLOWED_DOMAINS_SETTING)) {
+                } else if (event.affectsConfiguration(adapter.ADDITIONAL_DOMAINS_SETTING)) {
                     void this.updateRules();
                 }
             }),
@@ -80,6 +94,7 @@ export class RelayController implements vscode.Disposable {
     dispose(): void {
         this.disposed = true;
         this.generation += 1;
+        clearTimeout(this.blockedNoticeTimer);
         this.pool?.stop();
         for (const item of this.disposables) {
             item.dispose();
@@ -112,24 +127,27 @@ export class RelayController implements vscode.Disposable {
         this.pool?.stop();
         this.pool = undefined;
         const host = this.hostKey();
+        this.loadRules();
         if (!host) {
-            this.set({ state: 'unsupported', host: undefined, port: undefined, proxy: undefined, message: undefined, internet: 'unknown', declined: false });
+            this.set({ state: 'unsupported', host: undefined, port: undefined, proxy: undefined, message: undefined, internet: 'unknown', declined: false, blocked: [] });
             return;
         }
         const record = adapter.relayHosts(this.context)[host];
         const declined = adapter.isDeclined(this.context, host);
         const { http, https } = adapter.sshProxySettings();
         const config = relayConfigState(record, http, https, host);
-        // 같은 호스트에서 다시 보는 동안 앞서 확인한 결과를 지우지 않는다. 마법사가 깜박이지 않게 한다.
-        const internet = host === this.current.host ? this.current.internet : 'unknown';
+        // 같은 호스트에서 다시 보는 동안 앞서 확인한 결과와 닿지 못한 도메인을 지우지 않는다. 마법사가 깜박이지 않게 한다.
+        const sameHost = host === this.current.host;
+        const internet = sameHost ? this.current.internet : 'unknown';
+        const blocked = sameHost ? this.current.blocked : [];
         if (config === 'overridden' || !record) {
-            this.set({ state: config === 'overridden' ? 'overridden' : 'off', host, port: record?.port, proxy: undefined, message: config === 'overridden' ? OVERRIDDEN_MESSAGE : undefined, internet, declined });
+            this.set({ state: config === 'overridden' ? 'overridden' : 'off', host, port: record?.port, proxy: undefined, message: config === 'overridden' ? OVERRIDDEN_MESSAGE : undefined, internet, declined, blocked });
             if (config === 'off') {
                 await this.checkInternet(generation);
             }
             return;
         }
-        this.set({ state: 'connecting', host, port: record.port, proxy: undefined, message: undefined, internet, declined });
+        this.set({ state: 'connecting', host, port: record.port, proxy: undefined, message: undefined, internet, declined, blocked });
         await this.attach(generation, record.port);
     }
 
@@ -200,20 +218,31 @@ export class RelayController implements vscode.Disposable {
         }
     }
 
-    /** 허용 목록 설정을 읽어 규칙으로 바꾼다. 읽지 못한 항목은 로그에 남긴다. */
+    /** 기본 목록과 사용자가 더한 도메인을 합쳐 규칙으로 바꾼다. 읽지 못한 항목은 로그에 남긴다(같은 항목은 한 번만). */
     private loadRules(): string[] {
-        const domains = adapter.allowedDomains();
+        const setting = adapter.additionalDomains();
+        const domains = mergeRelayDomains(BUILT_IN_RELAY_DOMAINS, setting);
         const { rules, invalid } = parseRelayRules(domains);
-        if (invalid.length > 0) {
-            this.log.warn(`relay: ignored invalid entries in ${adapter.ALLOWED_DOMAINS_SETTING}: ${invalid.join(', ')}`);
+        const invalidText = invalid.join(', ');
+        if (invalid.length > 0 && invalidText !== this.lastInvalid) {
+            this.log.warn(`relay: ignored invalid entries in ${adapter.ADDITIONAL_DOMAINS_SETTING}: ${invalidText}`);
         }
+        this.lastInvalid = invalidText;
         this.rules = rules;
+        const added = setting.filter((item): item is string => typeof item === 'string');
+        if (added.join('\n') !== this.current.addedDomains.join('\n')) {
+            this.set({ addedDomains: added });
+        }
         return domains;
     }
 
-    /** 허용 목록이 바뀌면 이 PC 의 규칙을 바꾸고 원격에도 보낸다. */
+    /** 허용 목록이 바뀌면 이 PC 의 규칙을 바꾸고 원격에도 보낸다. 목록에 들어간 도메인은 닿지 못한 목록에서 뺀다. */
     private async updateRules(): Promise<void> {
         const domains = this.loadRules();
+        const blocked = this.current.blocked.filter((item) => !isRelayAllowed(item.host, item.port, this.rules));
+        if (blocked.length !== this.current.blocked.length) {
+            this.set({ blocked });
+        }
         if (this.current.state !== 'on' || this.current.port === undefined) {
             return;
         }
@@ -263,22 +292,43 @@ export class RelayController implements vscode.Disposable {
                 this.set({ state: event.proxy === 'conflict' ? 'conflict' : 'on', proxy: event.proxy });
             }
         } else if (event.kind === 'directFailed') {
-            await this.reportBlocked(event.host, event.port);
+            this.noteBlocked(event.host, event.port);
         } else {
             await this.reportRelayFailure(event.host, event.port, event.reason);
         }
     }
 
-    /** 허용 목록 밖이라 원격에서 직접 연결했는데 실패한 도메인을 한 번 알린다. */
-    private async reportBlocked(host: string, port: number): Promise<void> {
-        if (!(await adapter.claimNotification(this.context, notificationKey(host)))) {
+    /** 허용 목록 밖이라 원격에서 직접 연결했는데 닿지 못한 도메인을 목록에 넣고, 잠시 모았다가 알린다. */
+    private noteBlocked(host: string, port: number): void {
+        // 목록에 더한 뒤 늦게 도착한 일이다.
+        if (isRelayAllowed(host, port, this.rules)) {
             return;
         }
-        const where = this.current.host ?? 'the remote host';
-        const choice = await adapter.showBlockedDomain(`${host} could not be reached from ${where}. It is not on the relay list, so the remote host tried to connect to it directly.`, [RELAY_DOMAIN_ACTION, QUIET_ACTION]);
-        if (choice === RELAY_DOMAIN_ACTION) {
-            await adapter.addAllowedDomain(DEFAULT_RELAY_PORTS.includes(port) ? host : `${host}:${port}`);
-            this.log.info(`relay: added ${host} to the relay list`);
+        const blocked = withBlocked(this.current.blocked, blockedTarget(host, port), MAX_BLOCKED);
+        if (blocked !== this.current.blocked) {
+            this.log.info(`relay: ${host}:${port} is not on the relay list and could not be reached directly`);
+            this.set({ blocked });
+        }
+        if (this.blockedNoticeTimer === undefined) {
+            this.blockedNoticeTimer = setTimeout(() => {
+                this.blockedNoticeTimer = undefined;
+                void this.showBlockedNotice();
+            }, BLOCKED_NOTICE_DELAY_MS);
+        }
+    }
+
+    /** 닿지 못한 도메인 중 아직 알리지 않은 것을 알림 하나로 알린다. 한 번 알린 도메인은 다시 알리지 않는다. */
+    private async showBlockedNotice(): Promise<void> {
+        if (this.disposed) {
+            return;
+        }
+        const fresh = await adapter.claimNotifications(this.context, this.current.blocked.map((item) => notificationKey(item.domain)));
+        if (fresh.length === 0) {
+            return;
+        }
+        const choice = await adapter.showBlockedDomains(blockedNotice(fresh, this.current.host ?? 'the remote host'), [SHOW_ACTION, QUIET_ACTION]);
+        if (choice === SHOW_ACTION) {
+            this.askedForSetup.fire();
         } else if (choice === QUIET_ACTION) {
             await adapter.silenceNotifications(this.context);
         }
@@ -388,9 +438,19 @@ export class RelayController implements vscode.Disposable {
         await this.refresh();
     }
 
-    /** 허용 목록 설정을 연다. */
+    /** 사용자가 더하는 허용 목록 설정을 연다. */
     async editDomains(): Promise<void> {
-        await adapter.openAllowedDomainsSetting();
+        await adapter.openAdditionalDomainsSetting();
+    }
+
+    /** 닿지 못한 도메인 하나를 사용자 허용 목록에 더한다. 목록에 있는 것만 받는다. 설정이 바뀌면 규칙과 원격에 반영된다. */
+    async relayDomain(domain: string): Promise<void> {
+        const item = this.current.blocked.find((entry) => entry.domain === domain);
+        if (!item?.relayable) {
+            return;
+        }
+        await adapter.addAdditionalDomain(item.domain);
+        this.log.info(`relay: added ${item.domain} to ${adapter.ADDITIONAL_DOMAINS_SETTING}`);
     }
 
     /** 이 창이 중계 때문에 원격 서버를 다시 시작한 직후면 true(한 번만). 마법사가 다시 열어 결과를 보여 준다. */

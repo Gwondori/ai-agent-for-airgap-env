@@ -40,25 +40,15 @@
                     "ignoreSync": true,
                     "markdownDescription": "Folder on this computer for the backup copies, as a full path (`~` means your home folder). Leave it empty to choose a folder the first time chats are moved. Copies are kept under `<host>/<remote folder>/claude` and `<host>/<remote folder>/codex`."
                 },
-                "airgapAgent.relay.allowedDomains": {
+                "airgapAgent.relay.additionalDomains": {
                     "type": "array",
                     "items": {
                         "type": "string"
                     },
-                    "default": [
-                        "api.anthropic.com",
-                        "claude.ai",
-                        "platform.claude.com",
-                        "console.anthropic.com",
-                        "downloads.claude.ai",
-                        "chatgpt.com",
-                        "ab.chatgpt.com",
-                        "auth.openai.com",
-                        "api.openai.com",
-                        "chat.openai.com"
-                    ],
+                    "uniqueItems": true,
+                    "default": [],
                     "scope": "application",
-                    "markdownDescription": "Domains that the remote host reaches through this computer when the internet relay is on. Write a host name (`api.example.com`), `*.example.com` for every host under it, and add `:port` for a port other than 443 and 80. Other domains are tried directly from the remote host. This computer checks the list again before it connects."
+                    "markdownDescription": "More domains for the remote host to reach through this computer when the internet relay is on. The domains Claude Code and Codex need are always relayed and need not be listed here; the setup page shows the whole relay list. Write a host name (`api.example.com`), `*.example.com` for every host under it, and add `:port` for a port other than 443 and 80. Other domains are tried directly from the remote host. This computer checks the list again before it connects."
                 }
             }
         }

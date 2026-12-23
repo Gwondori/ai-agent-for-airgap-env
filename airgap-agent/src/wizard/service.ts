@@ -11,6 +11,7 @@ import { hostLabel, sameRemoteFolder, sameRemoteHost } from '../core/remote';
 import type { RemoteFolder } from '../core/remote';
 import { legacyShadowDirName } from '../legacy/service';
 import type { RelayState, RelayStatus } from '../relay/model';
+import { BUILT_IN_RELAY_DOMAINS } from '../relay/service';
 
 import type { AgentConversationsView, AgentKind, ConversationAction, ConversationInput, ConversationStatus, ConversationView, ConversationsStepView, LegacyStepView, PendingMove, RelayAction, RelayStepView, ReloadStepView, RemoteLegacyStepView, SettingsStepView, StatusSummary, StepState, WizardInput, WizardRequest, WizardView } from './model';
 
@@ -51,6 +52,8 @@ const RELAY_STEP_STATES: Record<RelayState, StepState> = {
 const RELAY_ACTION_NAMES: readonly RelayAction[] = ['turnOn', 'turnOff', 'restart', 'newPort', 'editDomains', 'decline'];
 /** 폐쇄망 호스트에서 중계를 권할 때의 버튼. */
 const RELAY_REQUIRED_ACTIONS: RelayAction[] = ['turnOn', 'decline'];
+/** 웹뷰가 보내는 도메인 글의 최대 길이(DNS 이름 253자에 대괄호와 `:포트`). */
+const MAX_DOMAIN_TEXT = 262;
 const UNKNOWN_ORIGIN_MESSAGE = 'The remote folder these chats came from is unknown. Open that folder in a window and they are recognized there.';
 
 /** 사람이 읽는 크기. */
@@ -262,7 +265,8 @@ export function relayStep(status: RelayStatus): RelayStepView | undefined {
     const pending = required || status.state === 'restart' || status.state === 'conflict';
     const state = required ? 'action' : RELAY_STEP_STATES[status.state];
     const actions = status.busy ? [] : required ? RELAY_REQUIRED_ACTIONS : RELAY_ACTIONS[status.state];
-    return { state, relay: status.state, host: status.host, port: status.port, standby: status.proxy === 'standby', internet: status.internet, message: status.message, busy: status.busy, pending, actions };
+    const blocked = status.state === 'on' ? status.blocked.map((item) => ({ domain: item.domain, relayable: item.relayable })) : [];
+    return { state, relay: status.state, host: status.host, port: status.port, standby: status.proxy === 'standby', internet: status.internet, message: status.message, busy: status.busy, pending, actions, builtInDomains: [...BUILT_IN_RELAY_DOMAINS], addedDomains: status.addedDomains, blocked };
 }
 
 /** 마법사 화면 상태를 만든다. */
@@ -343,7 +347,7 @@ function relaySummary(relay: RelayStepView | undefined): StatusSummary | undefin
 
 /** 웹뷰 요청을 검증한다. 형식이 다르면 undefined. */
 export function parseWizardRequest(raw: unknown): WizardRequest | undefined {
-    const message = raw as { type?: unknown; id?: unknown; action?: unknown } | null;
+    const message = raw as { type?: unknown; id?: unknown; action?: unknown; domain?: unknown } | null;
     switch (message?.type) {
         case 'ready':
         case 'removeLegacy':
@@ -356,6 +360,8 @@ export function parseWizardRequest(raw: unknown): WizardRequest | undefined {
             return typeof message.id === 'string' && ACTIONS.includes(message.action as ConversationAction) ? { type: 'move', id: message.id, action: message.action as ConversationAction } : undefined;
         case 'relay':
             return RELAY_ACTION_NAMES.includes(message.action as RelayAction) ? { type: 'relay', action: message.action as RelayAction } : undefined;
+        case 'relayDomain':
+            return typeof message.domain === 'string' && message.domain !== '' && message.domain.length <= MAX_DOMAIN_TEXT ? { type: 'relayDomain', domain: message.domain } : undefined;
         default:
             return undefined;
     }

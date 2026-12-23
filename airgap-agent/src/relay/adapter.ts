@@ -13,10 +13,10 @@ import { isSetupReopenRequest, parseEvents, parsePrepareResult, parseRelayHosts,
 const SSH_SECTION = 'remote.SSH';
 const HTTP_PROXY_KEY = 'httpProxy';
 const HTTPS_PROXY_KEY = 'httpsProxy';
-/** 허용 목록 설정. package.json 의 contributes.configuration 과 맞춘다. */
+/** 사용자가 더하는 허용 목록 설정. package.json 의 contributes.configuration 과 맞춘다. */
 export const RELAY_SECTION = 'airgapAgent.relay';
-const ALLOWED_DOMAINS_KEY = 'allowedDomains';
-export const ALLOWED_DOMAINS_SETTING = `${RELAY_SECTION}.${ALLOWED_DOMAINS_KEY}`;
+const ADDITIONAL_DOMAINS_KEY = 'additionalDomains';
+export const ADDITIONAL_DOMAINS_SETTING = `${RELAY_SECTION}.${ADDITIONAL_DOMAINS_KEY}`;
 export const SSH_HTTP_PROXY_SETTING = `${SSH_SECTION}.${HTTP_PROXY_KEY}`;
 export const SSH_HTTPS_PROXY_SETTING = `${SSH_SECTION}.${HTTPS_PROXY_KEY}`;
 /** 켠 호스트 기록, 중계를 쓰지 않기로 한 호스트(둘 다 설정 동기화), 알린 도메인, 알림 끄기. */
@@ -74,16 +74,17 @@ export async function writeUserSshProxySettings(http: unknown, https: unknown): 
     await config.update(HTTPS_PROXY_KEY, https, vscode.ConfigurationTarget.Global);
 }
 
-export function allowedDomains(): string[] {
-    const value = vscode.workspace.getConfiguration(RELAY_SECTION).get<unknown>(ALLOWED_DOMAINS_KEY);
-    return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+/** 사용자가 더한 도메인 설정 값. 배열이 아니면 빈 목록이다. 항목 검사는 부르는 쪽이 한다. */
+export function additionalDomains(): unknown[] {
+    const value = vscode.workspace.getConfiguration(RELAY_SECTION).get<unknown>(ADDITIONAL_DOMAINS_KEY);
+    return Array.isArray(value) ? value : [];
 }
 
-/** 허용 목록에 도메인을 더한다(사용자 설정). */
-export async function addAllowedDomain(domain: string): Promise<void> {
-    const current = allowedDomains();
+/** 사용자가 더한 도메인 설정에 하나를 붙인다(사용자 설정). 이미 있으면 그대로 둔다. */
+export async function addAdditionalDomain(domain: string): Promise<void> {
+    const current = additionalDomains();
     if (!current.includes(domain)) {
-        await vscode.workspace.getConfiguration(RELAY_SECTION).update(ALLOWED_DOMAINS_KEY, [...current, domain], vscode.ConfigurationTarget.Global);
+        await vscode.workspace.getConfiguration(RELAY_SECTION).update(ADDITIONAL_DOMAINS_KEY, [...current, domain], vscode.ConfigurationTarget.Global);
     }
 }
 
@@ -114,17 +115,17 @@ export async function setDeclined(context: vscode.ExtensionContext, host: string
     }
 }
 
-/** 그 도메인을 처음 알리면 true 를 돌려주고 기록한다. 알림을 껐으면 false. */
-export async function claimNotification(context: vscode.ExtensionContext, key: string): Promise<boolean> {
+/** keys 중 아직 알리지 않은 것을 기록하고 돌려준다. 알림을 껐으면 빈 목록이다. */
+export async function claimNotifications(context: vscode.ExtensionContext, keys: readonly string[]): Promise<string[]> {
     if (context.globalState.get<boolean>(QUIET_STATE) === true) {
-        return false;
+        return [];
     }
     const notified = stringList(context, NOTIFIED_STATE);
-    if (notified.includes(key)) {
-        return false;
+    const fresh = keys.filter((key, index) => !notified.includes(key) && keys.indexOf(key) === index);
+    if (fresh.length > 0) {
+        await context.globalState.update(NOTIFIED_STATE, [...notified, ...fresh].slice(-MAX_NOTIFIED));
     }
-    await context.globalState.update(NOTIFIED_STATE, [...notified, key].slice(-MAX_NOTIFIED));
-    return true;
+    return fresh;
 }
 
 export async function silenceNotifications(context: vscode.ExtensionContext): Promise<void> {
@@ -186,9 +187,9 @@ export async function restartRemoteServer(): Promise<void> {
     await vscode.commands.executeCommand(RELOAD_WINDOW_COMMAND);
 }
 
-/** 설정 화면에서 허용 목록 설정을 연다. */
-export async function openAllowedDomainsSetting(): Promise<void> {
-    await vscode.commands.executeCommand(OPEN_SETTINGS_COMMAND, ALLOWED_DOMAINS_SETTING);
+/** 설정 화면에서 사용자가 더하는 허용 목록 설정을 연다. */
+export async function openAdditionalDomainsSetting(): Promise<void> {
+    await vscode.commands.executeCommand(OPEN_SETTINGS_COMMAND, ADDITIONAL_DOMAINS_SETTING);
 }
 
 export async function confirm(message: string, detail: string, action: string): Promise<boolean> {
@@ -196,7 +197,7 @@ export async function confirm(message: string, detail: string, action: string): 
 }
 
 /** 원격에서 직접 연결하지 못한 도메인을 알린다. 고른 동작을 돌려준다. */
-export function showBlockedDomain(message: string, actions: string[]): Thenable<string | undefined> {
+export function showBlockedDomains(message: string, actions: string[]): Thenable<string | undefined> {
     return vscode.window.showWarningMessage(message, ...actions);
 }
 

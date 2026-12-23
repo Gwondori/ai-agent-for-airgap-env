@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { effectiveHostProxy, isSetupReopenRequest, parseEndpoint, parseEvents, parsePrepareResult, parseRelayHosts, parseRemoteStatus, parseStartResult, relayConfigState, relayProxyUrl, sshProxyKey, withHostProxy, withoutHostProxy } from './service';
+import { blockedNotice, blockedTarget, BUILT_IN_RELAY_DOMAINS, effectiveHostProxy, isSetupReopenRequest, mergeRelayDomains, parseEndpoint, parseEvents, parsePrepareResult, parseRelayHosts, parseRemoteStatus, parseStartResult, relayConfigState, relayProxyUrl, sshProxyKey, withBlocked, withHostProxy, withoutHostProxy } from './service';
 
 const hex = (text: string) => Buffer.from(text).toString('hex');
 
@@ -80,5 +80,39 @@ describe('stored records and remote replies', () => {
         expect(isSetupReopenRequest(request, 'cm3588-local', 61_000, 60_000)).toBe(false);
         expect(isSetupReopenRequest(request, 'cm3588-local', 500, 60_000)).toBe(false);
         expect(isSetupReopenRequest(undefined, 'cm3588-local', 5_000, 60_000)).toBe(false);
+    });
+});
+
+describe('relay list', () => {
+    it('puts the user domains after the built-in ones without duplicates', () => {
+        expect(mergeRelayDomains(['api.anthropic.com', '*.oaiusercontent.com'], [' git.example.com ', 'API.anthropic.com', 3, '', 'git.example.com'])).toEqual(['api.anthropic.com', '*.oaiusercontent.com', 'git.example.com']);
+    });
+
+    it('relays what Claude Code and Codex use and leaves usage reports out', () => {
+        expect(BUILT_IN_RELAY_DOMAINS).toEqual(expect.arrayContaining(['api.anthropic.com', 'platform.claude.com', 'mcp-proxy.anthropic.com', 'chatgpt.com', 'auth.openai.com', '*.oaiusercontent.com']));
+        expect(BUILT_IN_RELAY_DOMAINS.some((domain) => domain.includes('datadoghq'))).toBe(false);
+    });
+});
+
+describe('unreachable domains', () => {
+    it('names them so that the name can go on the relay list', () => {
+        expect(blockedTarget('MCP.Example.com', 443)).toEqual({ host: 'MCP.Example.com', port: 443, domain: 'mcp.example.com', relayable: true });
+        expect(blockedTarget('git.example.com', 8443)).toMatchObject({ domain: 'git.example.com:8443', relayable: true });
+        expect(blockedTarget('2001:db8::1', 443)).toMatchObject({ domain: '[2001:db8::1]', relayable: true });
+        expect(blockedTarget('2001:db8::1', 8080)).toMatchObject({ domain: '[2001:db8::1]:8080', relayable: true });
+        expect(blockedTarget('bad_host!', 443)).toMatchObject({ relayable: false });
+    });
+
+    it('keeps one entry per domain and drops the oldest past the limit', () => {
+        const a = blockedTarget('a.com', 443);
+        const list = withBlocked([], a, 2);
+        expect(withBlocked(list, blockedTarget('A.com', 443), 2)).toBe(list);
+        expect(withBlocked(withBlocked(list, blockedTarget('b.com', 443), 2), blockedTarget('c.com', 443), 2).map((item) => item.domain)).toEqual(['b.com', 'c.com']);
+    });
+
+    it('tells about them in one notice', () => {
+        expect(blockedNotice(['a.com'], 'cm3588')).toBe('a.com could not be reached from cm3588. It is not on the relay list, so the remote host tried to connect to it directly.');
+        expect(blockedNotice(['a.com', 'b.com'], 'cm3588')).toBe('2 domains could not be reached from cm3588: a.com, b.com. They are not on the relay list, so the remote host tried to connect to them directly.');
+        expect(blockedNotice(['a.com', 'b.com', 'c.com', 'd.com', 'e.com'], 'cm3588')).toContain(': a.com, b.com, c.com and 2 more.');
     });
 });

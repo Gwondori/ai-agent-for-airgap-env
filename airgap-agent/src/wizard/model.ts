@@ -138,6 +138,12 @@ export interface RelayStepView {
     /** 할 일로 본다(원격 서버를 다시 시작해야 함, 포트 충돌, 꺼져 있는데 원격이 인터넷에 닿지 않음). */
     pending: boolean;
     actions: RelayAction[];
+    /** 늘 중계하는 도메인. */
+    builtInDomains: string[];
+    /** 사용자가 더한 도메인. */
+    addedDomains: string[];
+    /** 중계하는 동안 목록 밖이라 닿지 못한 도메인. relayable 이면 [Relay] 로 사용자 목록에 더할 수 있다. */
+    blocked: { domain: string; relayable: boolean }[];
 }
 
 /** 웹뷰가 그리는 전체 화면. */
@@ -162,6 +168,7 @@ export type WizardRequest =
     | { type: 'move'; id: string; action: ConversationAction }
     | { type: 'cleanRemote' }
     | { type: 'relay'; action: RelayAction }
+    | { type: 'relayDomain'; domain: string }
     | { type: 'showLog' }
     | { type: 'close' };
 

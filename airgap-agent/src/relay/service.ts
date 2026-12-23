@@ -3,8 +3,9 @@
  */
 
 import type { RelayEvent, RelayEvents, RelayInternet, RelayPrepareResult, RelayProxyState, RelayRemoteStatus, RelayStartResult } from 'airgap-agent-common/relay';
+import { DEFAULT_RELAY_PORTS, isRelayAllowed, normalizeHost, parseRelayRules } from 'airgap-agent-common/relay-service';
 
-import type { RelayConfigState, RelayEndpoint, RelayHostRecord, RelayHosts } from './model';
+import type { RelayBlocked, RelayConfigState, RelayEndpoint, RelayHostRecord, RelayHosts } from './model';
 
 const AUTHORITY_SEPARATOR = '+';
 const SSH_REMOTE_KIND = 'ssh-remote';
@@ -17,6 +18,28 @@ const LOCALHOST = 'localhost';
 const MAX_PORT = 65535;
 const PROXY_STATES: readonly RelayProxyState[] = ['serving', 'standby', 'conflict', 'stopped'];
 const INTERNET_STATES: readonly RelayInternet[] = ['direct', 'blocked', 'proxy', 'unknown'];
+/** 닿지 못한 도메인을 알릴 때 이름을 늘어놓는 수. 나머지는 수만 적는다. */
+const NOTICE_NAMES = 3;
+
+/**
+ * 늘 중계하는 도메인. Claude Code·Codex 가 로그인, 대화, 커넥터(MCP), 기본 플러그인 내려받기에 쓰는 곳이다(2026-12-21·23 원격 시험에서 확인).
+ * 사용 기록 전송(Claude CLI 의 datadoghq.com 등)과 VS Code 자체 통신은 넣지 않는다. 사용자는 설정 airgapAgent.relay.additionalDomains 로 더한다.
+ * 설정의 기본값으로 두지 않는 이유: 사용자가 항목 하나를 더하면 VS Code 가 기본값 전체를 사용자 설정으로 복사해, 이 목록이 바뀌어도 반영되지 않는다.
+ */
+export const BUILT_IN_RELAY_DOMAINS: readonly string[] = [
+    'api.anthropic.com',
+    'claude.ai',
+    'platform.claude.com',
+    'console.anthropic.com',
+    'downloads.claude.ai',
+    'mcp-proxy.anthropic.com',
+    'chatgpt.com',
+    'ab.chatgpt.com',
+    'auth.openai.com',
+    'api.openai.com',
+    'chat.openai.com',
+    '*.oaiusercontent.com',
+];
 
 /**
  * 원격 authority 에 대한 Remote-SSH 프록시 설정의 키. Remote-SSH 는 연결 대상의 hostName 으로 찾는다.
@@ -196,4 +219,51 @@ export function isSetupReopenRequest(value: unknown, host: string, now: number, 
 /** 같은 일을 다시 알리지 않으려고 쓰는 키(호스트, 소문자). */
 export function notificationKey(host: string): string {
     return host.trim().toLowerCase();
+}
+
+/** 기본 목록 뒤에 사용자가 더한 도메인을 붙인다. 문자열이 아닌 항목은 빼고, 대소문자·앞뒤 공백만 다른 항목은 처음 것만 둔다. */
+export function mergeRelayDomains(builtIn: readonly string[], added: readonly unknown[]): string[] {
+    const seen = new Set<string>();
+    const merged: string[] = [];
+    for (const item of [...builtIn, ...added]) {
+        if (typeof item !== 'string') {
+            continue;
+        }
+        const key = notificationKey(item);
+        if (key !== '' && !seen.has(key)) {
+            seen.add(key);
+            merged.push(item.trim());
+        }
+    }
+    return merged;
+}
+
+/**
+ * 닿지 못한 목적지. 이름은 기본 포트면 호스트만, 아니면 `호스트:포트` 로 허용 목록에 그대로 쓸 수 있는 꼴이다. IPv6 주소는 대괄호로 묶는다.
+ * 그 이름을 규칙으로 읽어 목적지와 맞을 때만 relayable 이다.
+ */
+export function blockedTarget(host: string, port: number): RelayBlocked {
+    const name = normalizeHost(host);
+    const shown = name.includes(':') ? `[${name}]` : name;
+    const domain = DEFAULT_RELAY_PORTS.includes(port) ? shown : `${shown}:${port}`;
+    const { rules } = parseRelayRules([domain]);
+    return { host, port, domain, relayable: isRelayAllowed(host, port, rules) };
+}
+
+/** 닿지 못한 목적지 목록에 하나를 더한다. 이미 있으면 같은 목록을 돌려준다. max 를 넘으면 오래된 것부터 버린다. */
+export function withBlocked(list: RelayBlocked[], item: RelayBlocked, max: number): RelayBlocked[] {
+    if (list.some((entry) => entry.domain === item.domain)) {
+        return list;
+    }
+    return [...list, item].slice(-max);
+}
+
+/** 원격에서 직접 연결하지 못한 도메인을 한 번에 알리는 문구. */
+export function blockedNotice(domains: readonly string[], where: string): string {
+    if (domains.length === 1) {
+        return `${domains[0]} could not be reached from ${where}. It is not on the relay list, so the remote host tried to connect to it directly.`;
+    }
+    const names = domains.slice(0, NOTICE_NAMES).join(', ');
+    const more = domains.length > NOTICE_NAMES ? ` and ${domains.length - NOTICE_NAMES} more` : '';
+    return `${domains.length} domains could not be reached from ${where}: ${names}${more}. They are not on the relay list, so the remote host tried to connect to them directly.`;
 }

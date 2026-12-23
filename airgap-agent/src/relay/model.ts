@@ -48,6 +48,20 @@ export interface RelayStatus {
     internet: RelayInternet;
     /** 사용자가 이 호스트에서 중계를 쓰지 않기로 했다(끄거나 [Don't Use Relay]). blocked 여도 꼭 할 일로 보지 않는다. */
     declined: boolean;
+    /** 사용자가 기본 목록에 더한 도메인(설정 그대로). */
+    addedDomains: string[];
+    /** 이 창에서 중계하는 동안 허용 목록 밖이라 원격에서 직접 연결했는데 닿지 못한 목적지. 먼저 생긴 것부터. */
+    blocked: RelayBlocked[];
+}
+
+/** 허용 목록 밖이라 원격에서 직접 연결했는데 닿지 못한 목적지 하나. */
+export interface RelayBlocked {
+    host: string;
+    port: number;
+    /** 보여 줄 이름이자 허용 목록에 더할 항목(`호스트` 또는 `호스트:포트`). */
+    domain: string;
+    /** 허용 목록 항목으로 쓸 수 있는 이름이다(IPv6 주소 등은 아니다). */
+    relayable: boolean;
 }
 
 /** 터널 입구 주소. */

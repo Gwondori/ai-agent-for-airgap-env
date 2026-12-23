@@ -35,7 +35,7 @@ function codexChats(overrides: Partial<ConversationInput> = {}): ConversationInp
     return conversation({ id: `codex:${FOLDER}:/Users/u/.codex`, agent: 'codex', chats: 2, bytes: 4096, lastModifiedMs: Date.UTC(2026, 10, 2), ...overrides });
 }
 
-const NO_RELAY: RelayStatus = { state: 'unsupported', host: undefined, port: undefined, proxy: undefined, message: undefined, busy: false, internet: 'unknown', declined: false };
+const NO_RELAY: RelayStatus = { state: 'unsupported', host: undefined, port: undefined, proxy: undefined, message: undefined, busy: false, internet: 'unknown', declined: false, addedDomains: [], blocked: [] };
 
 function relayStatus(overrides: Partial<RelayStatus> = {}): RelayStatus {
     return { ...NO_RELAY, host: 'cm3588-local', ...overrides };
@@ -386,5 +386,21 @@ describe('internet relay step', () => {
         expect(parseWizardRequest({ type: 'relay', action: 'turnOn' })).toEqual({ type: 'relay', action: 'turnOn' });
         expect(parseWizardRequest({ type: 'relay', action: 'decline' })).toEqual({ type: 'relay', action: 'decline' });
         expect(parseWizardRequest({ type: 'relay', action: 'format' })).toBeUndefined();
+        expect(parseWizardRequest({ type: 'relayDomain', domain: 'mcp.example.com' })).toEqual({ type: 'relayDomain', domain: 'mcp.example.com' });
+        expect(parseWizardRequest({ type: 'relayDomain', domain: '' })).toBeUndefined();
+        expect(parseWizardRequest({ type: 'relayDomain', domain: 7 })).toBeUndefined();
+        expect(parseWizardRequest({ type: 'relayDomain', domain: 'a'.repeat(300) })).toBeUndefined();
+    });
+
+    it('shows the relay list and the unreachable domains while the relay is on', () => {
+        const blocked = [{ host: 'mcp.example.com', port: 443, domain: 'mcp.example.com', relayable: true }];
+        const on = buildWizardView(input({ relay: relayStatus({ state: 'on', addedDomains: ['git.example.com'], blocked }) }));
+        expect(on.relay?.builtInDomains).toContain('api.anthropic.com');
+        expect(on.relay?.addedDomains).toEqual(['git.example.com']);
+        expect(on.relay?.blocked).toEqual([{ domain: 'mcp.example.com', relayable: true }]);
+        expect(on.relay?.state).toBe('done');
+        expect(needsAttention(on)).toBe(false);
+        const off = buildWizardView(input({ relay: relayStatus({ state: 'off', blocked }) }));
+        expect(off.relay?.blocked).toEqual([]);
     });
 });

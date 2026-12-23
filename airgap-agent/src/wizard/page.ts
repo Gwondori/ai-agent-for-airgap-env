@@ -41,6 +41,12 @@ button:disabled { opacity: 0.5; cursor: default; }
 .progress { height: 4px; background: var(--vscode-editorWidget-background); border-radius: 2px; margin: 8px 0; overflow: hidden; }
 .progress > div { height: 100%; background: var(--vscode-progressBar-background); }
 .done-text { color: var(--vscode-testing-iconPassed, var(--vscode-foreground)); }
+details { margin: 6px 0; }
+summary { cursor: pointer; }
+.blocked { margin: 4px 0 8px; }
+.blocked-row { display: flex; align-items: center; gap: 12px; padding: 2px 0; }
+.blocked-row .path { flex: 1; }
+.blocked-row button { padding: 2px 10px; }
 footer { margin-top: 24px; }
 `;
 
@@ -238,6 +244,32 @@ const SCRIPT = `
         add(body, 'p', 'muted', 'Turning it on sets the Remote-SSH proxy for ' + view.host + ' and restarts the remote VS Code Server once.');
     }
 
+    function renderRelayList(body, view) {
+        var details = add(body, 'details');
+        var total = view.builtInDomains.length + view.addedDomains.length;
+        add(details, 'summary', 'muted', 'Relay list (' + total + ' domains)');
+        add(details, 'p', 'muted', 'Always relayed for Claude Code and Codex:');
+        list(details, view.builtInDomains, 'path');
+        if (view.addedDomains.length > 0) {
+            add(details, 'p', 'muted', 'Added by you:');
+            list(details, view.addedDomains, 'path');
+        } else {
+            add(details, 'p', 'muted', 'Add more domains with Edit Relay List.');
+        }
+    }
+
+    function renderBlocked(body, view) {
+        if (view.blocked.length === 0) { return; }
+        add(body, 'p', 'warning-text', 'These domains are not on the relay list and could not be reached from ' + view.host + ':');
+        var box = add(body, 'div', 'blocked');
+        view.blocked.forEach(function (item) {
+            var row = add(box, 'div', 'blocked-row');
+            add(row, 'span', 'path', item.domain);
+            if (item.relayable) { button(row, 'Relay', { type: 'relayDomain', domain: item.domain }, true); }
+        });
+        add(body, 'p', 'muted', 'VS Code and other programs also try services they work without, such as usage reports. Relay only the domains you need.');
+    }
+
     function renderRelay(view, number) {
         var body = step(number, 'Internet relay for ' + view.host, view.state);
         add(body, 'p', '', 'When the remote host has no internet, Claude Code, Codex and other programs there can reach the domains on the relay list through this computer. Everything else is still tried directly from the remote host.');
@@ -255,6 +287,8 @@ const SCRIPT = `
         if (view.message) {
             add(body, 'p', view.relay === 'overridden' ? 'muted' : 'warning-text', view.message);
         }
+        renderBlocked(body, view);
+        renderRelayList(body, view);
         if (view.busy) {
             add(body, 'p', 'muted', 'Working\u2026');
         }

@@ -25,11 +25,25 @@ export function installedVersion(installed: readonly RemoteExtensionInfo[], id: 
     return installed.find((info) => info.id.toLowerCase() === wanted)?.version;
 }
 
-/** 원격 상태와 이 창의 설치 시도로 공식 확장별 상태를 만든다. 지금 설치되어 있으면 지난 실패는 보이지 않는다. */
-export function officialItems(installed: readonly RemoteExtensionInfo[], runs: ReadonlyMap<OfficialAgent, InstallRun>): OfficialItem[] {
+/**
+ * 원격 상태, 이 창의 설치 시도, 쓰지 않기로 한 확장 ID 로 공식 확장별 상태를 만든다.
+ * 지금 설치되어 있으면 지난 실패는 보이지 않는다. 확장 ID 는 대소문자를 구분하지 않는다.
+ */
+export function officialItems(installed: readonly RemoteExtensionInfo[], runs: ReadonlyMap<OfficialAgent, InstallRun>, notUsed: readonly string[]): OfficialItem[] {
+    const skipped = notUsed.map((id) => id.toLowerCase());
     return OFFICIAL_EXTENSIONS.map((extension) => {
         const run = runs.get(extension.agent);
         const version = installedVersion(installed, extension.id);
-        return { ...extension, version, installing: run?.installing ?? false, error: version === undefined ? run?.error : undefined };
+        return { ...extension, version, installing: run?.installing ?? false, error: version === undefined ? run?.error : undefined, notUsed: skipped.includes(extension.id.toLowerCase()) };
     });
+}
+
+/** 쓰지 않기로 한 확장 ID 목록에 더하거나(notUsed) 뺀다. 소문자로 남기고, 바뀌지 않으면 같은 목록을 돌려준다. */
+export function withNotUsed(list: readonly string[], id: string, notUsed: boolean): readonly string[] {
+    const key = id.toLowerCase();
+    const has = list.some((item) => item.toLowerCase() === key);
+    if (notUsed) {
+        return has ? list : [...list, key];
+    }
+    return has ? list.filter((item) => item.toLowerCase() !== key) : list;
 }

@@ -1,12 +1,31 @@
 /**
- * 공식 에이전트 확장 원격 설치의 vscode 어댑터.
+ * 공식 에이전트 확장 원격 설치의 vscode 어댑터. 설치 명령과, 쓰지 않기로 한 확장 기록을 다룬다.
  */
 
 import * as vscode from 'vscode';
 
+import { syncGlobalState } from '../core/sync';
+
 const INSTALL_EXTENSION_COMMAND = 'workbench.extensions.installExtension';
 /** VS Code 가 사용자 취소를 알릴 때 쓰는 오류 이름. */
 const CANCELED_ERROR_NAME = 'Canceled';
+/** 쓰지 않기로 한 공식 확장 ID(소문자). 다른 PC 에서도 같게 보도록 설정 동기화에 넣는다. */
+const NOT_USED_STATE = 'airgapAgent.official.notUsed';
+
+/** 쓰지 않기로 한 확장 기록을 설정 동기화에 넣는다. */
+export function syncOfficialState(context: vscode.ExtensionContext): void {
+    syncGlobalState(context, [NOT_USED_STATE]);
+}
+
+/** 쓰지 않기로 한 공식 확장 ID 목록. */
+export function notUsedExtensions(context: vscode.ExtensionContext): string[] {
+    const value = context.globalState.get<unknown>(NOT_USED_STATE);
+    return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+export async function saveNotUsedExtensions(context: vscode.ExtensionContext, ids: readonly string[]): Promise<void> {
+    await context.globalState.update(NOT_USED_STATE, ids);
+}
 
 /**
  * Marketplace 에서 확장을 설치한다. 확장 보기의 설치 버튼과 같은 설치 경로를 쓴다.

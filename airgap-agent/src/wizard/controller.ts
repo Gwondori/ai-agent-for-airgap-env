@@ -97,7 +97,11 @@ export class SetupWizard implements vscode.Disposable {
                 void this.maybeAutoOpen();
             }),
             this.relay.onDidAskForSetup(() => this.open()),
-            this.official.onDidChange(() => this.render()),
+            // 원격 상태는 원격 확장이 준비된 뒤에 알 수 있으므로, 바뀔 때 자동으로 띄울지 다시 본다.
+            this.official.onDidChange(() => {
+                this.render();
+                void this.maybeAutoOpen();
+            }),
             vscode.window.onDidChangeWindowState((state) => (state.focused ? void this.onFocus() : undefined)),
             vscode.workspace.onDidChangeWorkspaceFolders(() => void this.rescan()),
         );
@@ -326,6 +330,9 @@ export class SetupWizard implements vscode.Disposable {
                 break;
             case 'installOfficial':
                 await this.official.install(request.agent);
+                break;
+            case 'declineOfficial':
+                await this.official.decline(request.agent);
                 break;
             case 'move':
                 await this.handleMove(request.id, request.action);

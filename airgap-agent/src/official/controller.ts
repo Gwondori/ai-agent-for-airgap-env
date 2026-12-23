@@ -3,6 +3,7 @@
  *
  * 원격 확장이 알려 준 목록으로 원격에 무엇이 설치되어 있는지 알고, 마법사에서 사용자가 누르면 설치한다.
  * 설치는 사용자 확인이 필요한 일이므로 묻지 않고 하지 않는다. 업데이트는 VS Code 자동 업데이트에 맡긴다.
+ * 원격에 없는 확장은 마법사의 할 일이다. 사용자가 쓰지 않는다고 하면([Don't Use]) 모든 호스트에서 할 일로 보지 않는다.
  * 원격 상태는 원격 확장이 준비된 뒤 처음 받고, 창이 포커스를 받거나 마법사를 열 때와 설치한 뒤에 다시 묻는다.
  * 사용자가 확장 보기에서 직접 설치하거나 지워도 그때 반영된다.
  */
@@ -14,7 +15,7 @@ import * as vscode from 'vscode';
 import { currentInventory } from '../setup/controller';
 import * as adapter from './adapter';
 import type { InstallRun, OfficialAgent, OfficialStatus } from './model';
-import { installedVersion, officialExtension, officialItems } from './service';
+import { installedVersion, officialExtension, officialItems, withNotUsed } from './service';
 
 /** 설치가 끝난 뒤 원격 확장 호스트가 새 확장을 켤 때까지 다시 확인하는 횟수와 간격. */
 const APPEAR_ATTEMPTS = 10;
@@ -35,10 +36,22 @@ export class OfficialExtensions implements vscode.Disposable {
     private known = false;
     private host: string | undefined;
 
-    constructor(private readonly context: vscode.ExtensionContext) {}
+    constructor(private readonly context: vscode.ExtensionContext) {
+        adapter.syncOfficialState(context);
+    }
 
     status(): OfficialStatus {
-        return { known: this.known, host: this.host, items: officialItems(this.installed, this.runs) };
+        return { known: this.known, host: this.host, items: officialItems(this.installed, this.runs, adapter.notUsedExtensions(this.context)) };
+    }
+
+    /** 그 확장을 쓰지 않는다고 기록한다. 모든 호스트에서 할 일로 보지 않는다. [Install] 을 누르면 기록에서 뺀다. */
+    async decline(agent: OfficialAgent): Promise<void> {
+        const extension = officialExtension(agent);
+        if (extension) {
+            await this.setNotUsed(extension.id, true);
+            this.log.info(`${extension.id} is marked as not used; the setup no longer asks to install it`);
+        }
+        this.changed.fire();
     }
 
     /** 원격 확장이 준비된 뒤 받은 목록으로 상태를 정한다. */
@@ -73,6 +86,7 @@ export class OfficialExtensions implements vscode.Disposable {
             return;
         }
         const host = this.host ?? THE_REMOTE_HOST;
+        await this.setNotUsed(extension.id, false);
         this.runs.set(agent, { installing: true, error: undefined });
         this.changed.fire();
         this.log.info(`installing ${extension.id} on ${host}`);
@@ -115,6 +129,14 @@ export class OfficialExtensions implements vscode.Disposable {
             }
         }
         return false;
+    }
+
+    private async setNotUsed(id: string, notUsed: boolean): Promise<void> {
+        const list = adapter.notUsedExtensions(this.context);
+        const next = withNotUsed(list, id, notUsed);
+        if (next !== list) {
+            await adapter.saveNotUsedExtensions(this.context, next);
+        }
     }
 
     private set(installed: RemoteExtensionInfo[]): void {

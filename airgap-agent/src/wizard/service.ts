@@ -236,8 +236,8 @@ function missingOnThisHost(status: OfficialStatus): AgentKind[] {
 
 /**
  * ④ 원격에 Claude Code·Codex 설치. 원격 상태를 모르면 undefined.
- * 평소에는 선택이고, 이 창에서 이 원격 호스트로 옮길 대화가 그 확장을 기다릴 때만 할 일로 본다.
- * 그 대화가 있으면 마법사는 이미 자동으로 뜨므로, 설치만으로는 마법사를 띄우지 않는다.
+ * 원격에 없는 확장은 할 일이다(마법사를 자동으로 띄운다). 사용자가 쓰지 않는다고 한 확장은 선택으로 둔다.
+ * 다만 이 창에서 이 원격 호스트로 옮길 대화가 그 확장을 기다리면 쓰지 않는다고 했어도 할 일이다.
  */
 export function officialStep(status: OfficialStatus, blocked: boolean, conversations: ConversationsStepView): OfficialStepView | undefined {
     if (!status.known) {
@@ -246,7 +246,20 @@ export function officialStep(status: OfficialStatus, blocked: boolean, conversat
     const waiting = new Set(conversations.items.flatMap((item) => item.sources.filter((source) => source.missingExtension).map((source) => source.agent)));
     const items: OfficialRowView[] = status.items.map((item) => {
         const missing = item.version === undefined;
-        return { agent: item.agent, name: item.name, version: item.version, installing: item.installing, error: item.error, needed: missing && waiting.has(item.agent), canInstall: missing && !blocked && !item.installing };
+        const chatsWaiting = missing && waiting.has(item.agent);
+        const open = missing && !blocked && !item.installing;
+        return {
+            agent: item.agent,
+            name: item.name,
+            version: item.version,
+            installing: item.installing,
+            error: item.error,
+            notUsed: item.notUsed,
+            chatsWaiting,
+            needed: missing && !blocked && (!item.notUsed || chatsWaiting),
+            canInstall: open,
+            canDecline: open && !item.notUsed && !chatsWaiting,
+        };
     });
     const missing = items.filter((item) => item.version === undefined);
     let state: StepState = 'done';
@@ -334,16 +347,22 @@ export function pendingChats(view: WizardView): number {
 
 /** 사용자에게 알려야 할 일이 있는지. 마법사를 자동으로 띄울 때 쓴다. */
 export function needsAttention(view: WizardView): boolean {
-    return view.legacy.state === 'action' || allSources(view).some((source) => OPEN_STATUSES.includes(source.status)) || view.remoteLegacy?.state === 'action' || view.relay?.pending === true;
+    return view.legacy.state === 'action' || allSources(view).some((source) => OPEN_STATUSES.includes(source.status)) || officialNeeded(view).length > 0 || view.remoteLegacy?.state === 'action' || view.relay?.pending === true;
+}
+
+/** 원격에 설치해야 하는 공식 확장 이름. */
+function officialNeeded(view: WizardView): string[] {
+    return view.official?.items.filter((item) => item.needed).map((item) => item.name) ?? [];
 }
 
 /**
- * 이 창에서 바로 할 수 있는 일이 있는지. 창의 폴더를 바꾸지 않고 이 원격 호스트로 옮길 대화나 이 원격 호스트의 옛 Airlock 정리가 그렇다.
+ * 이 창에서 바로 할 수 있는 일이 있는지. 창의 폴더를 바꾸지 않고 이 원격 호스트로 옮길 대화, 이 원격 호스트에 없는 공식 확장,
+ * 이 원격 호스트의 옛 Airlock 정리가 그렇다.
  * 이번 VS Code 실행에서 다른 창이 마법사를 이미 띄웠어도 이 창에서 한 번 더 띄우는 데 쓴다.
  */
 export function hasWorkOnlyHere(view: WizardView): boolean {
     const movableHere = view.conversations.items.some((item) => item.actions.some((action) => action !== 'openAndMove'));
-    return movableHere || view.remoteLegacy?.state === 'action' || view.relay?.pending === true;
+    return movableHere || officialNeeded(view).length > 0 || view.remoteLegacy?.state === 'action' || view.relay?.pending === true;
 }
 
 /** 상태 표시줄 항목. 알릴 것이 없으면 undefined. */
@@ -371,6 +390,11 @@ export function statusSummary(view: WizardView): StatusSummary | undefined {
     }
     if (view.legacy.state === 'warning') {
         return { text: '$(warning) Old Airlock elsewhere', tooltip: 'The old Airlock is still running in another VS Code window or profile. Click to open the setup.', warning: true };
+    }
+    const needed = officialNeeded(view);
+    if (needed.length > 0 && view.relay?.pending !== true) {
+        const names = needed.join(' and ');
+        return { text: `$(extensions) Install ${names}`, tooltip: `${names} ${needed.length === 1 ? 'is' : 'are'} not installed on ${view.official?.host ?? 'the remote host'}. Click to open the setup.`, warning: true };
     }
     return relaySummary(view.relay);
 }
@@ -407,7 +431,8 @@ export function parseWizardRequest(raw: unknown): WizardRequest | undefined {
         case 'close':
             return { type: message.type };
         case 'installOfficial':
-            return AGENT_NAMES.includes(message.agent as AgentKind) ? { type: 'installOfficial', agent: message.agent as AgentKind } : undefined;
+        case 'declineOfficial':
+            return AGENT_NAMES.includes(message.agent as AgentKind) ? { type: message.type, agent: message.agent as AgentKind } : undefined;
         case 'move':
             return typeof message.id === 'string' && ACTIONS.includes(message.action as ConversationAction) ? { type: 'move', id: message.id, action: message.action as ConversationAction } : undefined;
         case 'relay':

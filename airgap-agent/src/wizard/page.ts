@@ -165,13 +165,18 @@ const SCRIPT = `
                 add(row, 'span', 'official-info done-text', '\u2713 Installed' + (item.version ? ' (' + item.version + ')' : ''));
             } else if (item.installing) {
                 add(row, 'span', 'official-info muted', 'Installing\u2026');
-            } else if (item.needed) {
+            } else if (item.chatsWaiting) {
                 add(row, 'span', 'official-info warning-text', 'Not installed. The chats below need it.');
+            } else if (item.notUsed) {
+                add(row, 'span', 'official-info muted', 'Not installed. You chose not to use it.');
             } else {
-                add(row, 'span', 'official-info muted', 'Not installed.');
+                add(row, 'span', 'official-info' + (item.needed ? ' warning-text' : ' muted'), 'Not installed.');
             }
             if (item.canInstall) {
-                button(row, item.error ? 'Try Again' : 'Install', { type: 'installOfficial', agent: item.agent }, !item.needed && view.state !== 'warning');
+                button(row, item.error ? 'Try Again' : 'Install', { type: 'installOfficial', agent: item.agent }, item.notUsed);
+            }
+            if (item.canDecline) {
+                button(row, "Don't Use", { type: 'declineOfficial', agent: item.agent }, true);
             }
             if (item.error) {
                 add(body, 'p', 'warning-text', item.error);
@@ -179,6 +184,9 @@ const SCRIPT = `
         });
         if (view.items.some(function (item) { return item.installing; })) {
             add(body, 'p', 'muted', 'This can take a few minutes. Codex is large.');
+        }
+        if (view.items.some(function (item) { return item.canDecline; })) {
+            add(body, 'p', 'muted', "If you do not use one of them, choose Don't Use and this page stops asking for it on every host.");
         }
     }
 

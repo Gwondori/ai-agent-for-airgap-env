@@ -55,13 +55,22 @@ export interface OfficialRowView {
     version: string | undefined;
     installing: boolean;
     error: string | undefined;
+    /** 사용자가 쓰지 않는다고 했다. */
+    notUsed: boolean;
     /** 이 창에서 이 원격 호스트로 옮길 대화가 이 확장을 기다린다. */
+    chatsWaiting: boolean;
+    /** 할 일이다. 원격에 없고, 쓰지 않는다고 하지 않았거나 옮길 대화가 기다린다. */
     needed: boolean;
     /** [Install] 을 둔다. */
     canInstall: boolean;
+    /** [Don't Use] 를 둔다. */
+    canDecline: boolean;
 }
 
-/** ④ 원격에 Claude Code·Codex 설치. 원격 확장이 원격 상태를 알려 준 원격 창에서만 보인다. */
+/**
+ * ④ 원격에 Claude Code·Codex 설치. 원격 확장이 원격 상태를 알려 준 원격 창에서만 보인다.
+ * 원격에 없는 확장은 할 일이다. 쓰지 않는다고 한 확장은 옮길 대화가 기다리지 않는 한 할 일로 보지 않는다.
+ */
 export interface OfficialStepView {
     state: StepState;
     /** 원격 호스트 이름. 모르면 undefined. */
@@ -196,6 +205,7 @@ export type WizardRequest =
     | { type: 'removeLegacy' }
     | { type: 'reload' }
     | { type: 'installOfficial'; agent: AgentKind }
+    | { type: 'declineOfficial'; agent: AgentKind }
     | { type: 'move'; id: string; action: ConversationAction }
     | { type: 'cleanRemote' }
     | { type: 'relay'; action: RelayAction }

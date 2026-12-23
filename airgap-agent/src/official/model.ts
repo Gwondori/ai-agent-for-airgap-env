@@ -31,6 +31,8 @@ export interface OfficialItem extends OfficialExtension {
     installing: boolean;
     /** 마지막 설치 시도가 실패한 이유. 지금 설치되어 있으면 undefined. */
     error: string | undefined;
+    /** 사용자가 쓰지 않는다고 했다([Don't Use]). 모든 호스트에 적용한다. */
+    notUsed: boolean;
 }
 
 /** 공식 확장 원격 설치 상태. 원격 확장이 아직 응답하지 않아 모르면 known 이 false 다. */

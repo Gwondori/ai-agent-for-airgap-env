@@ -7,6 +7,7 @@ import type { RelayEvents, RelayPrepareResult, RelayRemoteStatus, RelayStartResu
 import * as vscode from 'vscode';
 
 import { REMOTE_SCHEME } from '../core/remote';
+import { syncGlobalState } from '../core/sync';
 import type { RelayHosts } from './model';
 import { isSetupReopenRequest, parseEvents, parsePrepareResult, parseRelayHosts, parseRemoteStatus, parseStartResult } from './service';
 
@@ -53,7 +54,7 @@ export function onDidChangeSettings(listener: (event: vscode.ConfigurationChange
 
 /** 다른 PC 에서도 같은 호스트를 같게 보도록 켠 호스트와 쓰지 않기로 한 호스트 기록을 설정 동기화에 넣는다. */
 export function syncRelayState(context: vscode.ExtensionContext): void {
-    context.globalState.setKeysForSync([HOSTS_STATE, DECLINED_STATE]);
+    syncGlobalState(context, [HOSTS_STATE, DECLINED_STATE]);
 }
 
 /** Remote-SSH 가 실제로 쓰는 프록시 설정 값(모든 범위를 합친 값). */

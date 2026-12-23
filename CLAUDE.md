@@ -9,7 +9,8 @@
 - 전환 작업은 `remote-cli` 브랜치에서 한다. `main`은 아직 Airlock 0.1.x다.
 - 지금 있는 것: 새 이름의 확장 뼈대, 옛 Airlock 강제 확인과 설정 정리, 원격 확장 자동 설치, 처음 실행 마법사, Claude·Codex 대화 기록 이전, 원격 호스트의 옛 Airlock 흔적 정리. 마법사는 사용자가 실제 창에서 눌러 확인했다(2026-12-20). Codex 이전은 격리 인스턴스에서 자동으로 확인했다(2026-12-20).
 - 0.1.6(2026-12-21): 원격 창에서만 동작, 옮기기 전 Claude 보관 기간 경고, 로컬 백업 옵션. 아직 클릭 시험 전이다.
-- 0.1.7(2026-12-22): 인터넷 중계(폐쇄망 감지, 켜기·끄기, 원격 서버 다시 시작). 사용자가 격리 인스턴스에서 켜기 → 끄기 → 창 다시 로드 → 다시 켜기를 눌러 확인했다. 실제 Claude·Codex 로그인은 아직 중계로 시험하지 않았다.
+- 0.1.7(2026-12-22): 인터넷 중계(폐쇄망 감지, 켜기·끄기, 원격 서버 다시 시작). 사용자가 격리 인스턴스에서 켜기 → 끄기 → 창 다시 로드 → 다시 켜기를 눌러 확인했다.
+- 0.1.8(2026-12-23): 중계 터널 규약 2(로그인 시간 초과 수정), 기본 중계 목록을 확장에 두고 사용자 추가 설정(`airgapAgent.relay.additionalDomains`), 닿지 못한 도메인 묶음 알림과 마법사 목록. 중계를 거쳐 Claude·Codex 로그인과 대화를 사용자가 확인했다.
 - 아직 없는 것: 공식 확장 원격 설치. "다음 단계" 참고.
 - 주석과 문서는 지금은 한국어로 쓴다. Marketplace에 올리기 전에 한꺼번에 영어로 바꾼다(사용자 결정, 2026-12-20).
 
@@ -115,7 +116,7 @@
 - 확인 순서: 확장 ID별 명령 `<ID>.inventory`(자기 버전, 같은 이름의 다른 ID 확장 목록, 옛 `airlock-remote` 목록, 등록하지 못한 공용 명령) → 없으면 `airgapAgentRemote.ping`. 원격 확장 호스트가 늦게 뜰 수 있어 여러 번 시도한다.
 - 같은 이름의 다른 ID 확장(중복 설치)은 제거하고 다시 로드를 안내한다. 공용 명령은 먼저 등록한 확장이 응답하므로 오래된 쪽이 응답하는 문제가 있었다(옛 Airlock에서 확인).
 - 옛 `airlock-remote`는 로그만 남긴다.
-- 원격 명령 계약 버전 `REMOTE_PROTOCOL_VERSION`은 6이다(2: 대화 기록 이전, 3: 옛 Airlock 흔적 조사·정리, 4: Codex 대화 기록 이전, 5: Claude 대화 보관 기간, 6: 인터넷 중계). 원격 기능을 쓰기 전에 `waitForRemoteExtension`으로 원격 확장이 이 버전 이상이 될 때까지 최대 150초 기다린다.
+- 원격 명령 계약 버전 `REMOTE_PROTOCOL_VERSION`은 7이다(2: 대화 기록 이전, 3: 옛 Airlock 흔적 조사·정리, 4: Codex 대화 기록 이전, 5: Claude 대화 보관 기간, 6: 인터넷 중계, 7: 중계 터널 규약 2). 원격 기능을 쓰기 전에 `waitForRemoteExtension`으로 원격 확장이 이 버전 이상이 될 때까지 최대 150초 기다린다.
 - 실행 중인 원격 확장의 계약 버전이 낮으면 확장 버전이 같아도 다시 설치한다(버전을 올리지 않은 개발 빌드). 실행 중인 원격 확장은 창을 다시 열어야 바뀐다.
 
 ## Claude 대화 기록 이전 규칙 (`airgap-agent/src/claude-code/migration/`)
@@ -210,20 +211,31 @@
 
 ## 인터넷 중계 (`airgap-agent/src/relay/`, `airgap-agent-remote/src/relay/`, 계약 `airgap-agent-common/relay`)
 
-- 구성: 원격 서버는 Remote-SSH 호스트별 프록시 설정으로 `http_proxy`·`https_proxy=http://127.0.0.1:<포트>`를 받고 시작한다. 원격 확장이 그 포트에서 HTTP 프록시(CONNECT, 일반 HTTP)를 연다. 허용 목록(`airgapAgent.relay.allowedDomains`, 기본은 Claude·Codex 도메인, `*.도메인`·`:포트` 가능)의 요청은 포트 전달 터널로 PC에 넘기고, 나머지는 원격에서 직접 연결한다. 직접 연결이 실패하면 도메인당 한 번 알린다([Relay This Domain]·[Don't Show Again]).
+- 구성: 원격 서버는 Remote-SSH 호스트별 프록시 설정으로 `http_proxy`·`https_proxy=http://127.0.0.1:<포트>`를 받고 시작한다. 원격 확장이 그 포트에서 HTTP 프록시(CONNECT, 일반 HTTP)를 연다. 허용 목록의 요청은 포트 전달 터널로 PC에 넘기고, 나머지는 원격에서 직접 연결한다.
+- 허용 목록 = 확장 코드의 기본 목록(`BUILT_IN_RELAY_DOMAINS`) + 사용자 설정 `airgapAgent.relay.additionalDomains`(기본 빈 목록, `*.도메인`·`:포트` 가능). 기본 목록을 설정 기본값으로 두지 않는 이유: 사용자가 항목 하나를 더하면 VS Code가 기본값 전체를 사용자 설정으로 복사해 기본 목록 업데이트가 반영되지 않는다(사용자 요청: 설정에서 추가할 수 있게, 2026-12-23).
+  - 기본 목록: `api.anthropic.com`, `claude.ai`, `platform.claude.com`, `console.anthropic.com`, `downloads.claude.ai`, `mcp-proxy.anthropic.com`(claude.ai 커넥터), `chatgpt.com`, `ab.chatgpt.com`, `auth.openai.com`, `api.openai.com`, `chat.openai.com`, `*.oaiusercontent.com`(Codex 기본 플러그인, 지역별 `sdmntpr<지역>` 이름).
+  - 넣지 않는 것(사용자 승인): Claude CLI 사용 기록 전송 `http-intake.logs.us5.datadoghq.com`, 원격 VS Code Server 자체 통신(`default.exp-tas.com`, `exp.individual.githubcopilot.com`, `mobile.events.data.microsoft.com`, `github.com`). 없어도 동작한다.
+- 닿지 못한 도메인: 목록 밖이라 원격에서 직접 연결했는데 실패하면 로컬이 이 창의 목록(최대 50)에 모으고, 처음 받은 뒤 5초 동안 더 모아 아직 알리지 않은 것만 알림 하나로 알린다([Show in Setup]·[Don't Show Again]). 알린 도메인은 globalState에 남겨 다시 알리지 않는다. 폐쇄망에서는 창을 열자마자 VS Code 자체 통신 등이 여럿 실패하므로 도메인마다 알리지 않는다. 마법사 ⑥은 중계하는 동안 그 목록과 도메인별 [Relay](사용자 설정에 더함), 접어 둔 "Relay list"(기본·사용자 목록)를 보여 준다.
 - 터널: 원격 확장이 127.0.0.1의 임의 포트를 `asExternalUri`로 연다. PC는 그리로 연결 4개를 미리 열어 두고(토큰 확인) 요청마다 하나씩 쓴다. PC가 허용 목록을 다시 확인하고 목적지에 연결한다.
+  - 규약 2(`RELAY_WIRE_VERSION`, 0.1.8): VS Code 터널은 PC 쪽 닫힘을 원격에 전하지 않는다("VS Code·공식 확장 동작 기록"). 그래서 원격이 `open`을 보내면 PC는 바로 `accepted`로 답하고, 원격은 3초 안에 답이 없거나 `bye`를 받으면 그 연결을 버리고 다른 연결로 다시 해 본다(최대 4번). 연결된 뒤 데이터는 틀(종류 1바이트 data·end·reset + 길이 4바이트)로 주고받는다. 터널 연결은 원격만 닫는다. PC는 놀던 연결을 10분마다 정리할 때 `bye`를 쓰고 원격이 닫기를 기다린다(10초 뒤 강제로 닫음).
+  - 규약 1에서는 서버가 응답하고 먼저 닫으면(로그인 토큰 교환의 400 응답 등) 원격이 응답을 받지 못해 Claude 로그인이 30초 시간 초과됐고, PC가 정리한 대기 연결을 원격이 모르고 써서 `auth.openai.com`이 20초 시간 초과됐다.
 - 포트: 사용자마다 다른 고정 포트(20000~29999에서 uid % 10000부터, 임시 포트 구간 제외)를 쓰고, 원격 확장 저장소의 `relay.json`(`port`, `off`)에 기록한다. 같은 서버의 창마다 확장 호스트가 있으므로 먼저 연 창이 받고(serving) 나머지는 기다린다(standby). 다른 프로그램이 쓰면 conflict → [Use Another Port]. Linux에서는 `/proc/net/tcp`로 연결한 쪽 uid를 확인해 다른 사용자를 막는다.
 - 폐쇄망 감지: 꺼져 있으면 원격이 허용 목록에서 와일드카드가 아닌 도메인(최대 4개)에 직접 TCP 연결해 본다(3초, 결과는 60초 동안 다시 씀). 모두 실패(blocked)하면 마법사 ⑥을 꼭 할 일로 두고([Turn On]·[Don't Use Relay]) 상태 표시줄에 "Turn on relay"를 띄운다. 인터넷이 되거나(direct), 원격 서버가 이 중계가 아닌 프록시를 받았거나(proxy), 모르면 선택으로 둔다. 끄거나 [Don't Use Relay]를 누른 호스트는 `airgapAgent.relay.declined`(설정 동기화)에 남겨 다시 권하지 않는다.
 - 켜기: 원격이 포트를 정한다. 원격 서버가 이미 그 포트로 시작했으면 바로 켠다. 아니면 확인 창을 한 번 띄우고, 동의하면 사용자 설정의 `remote.SSH.httpProxy`·`httpsProxy`(객체형, 호스트 키)에 쓴 뒤 원격 서버를 다시 시작한다. 취소하면 설정을 건드리지 않는다. 다시 시작하면 창이 다시 로드되며 마법사가 닫히므로, 다시 연결된 뒤 마법사를 다시 열어 결과를 보여 준다(`airgapAgent.relay.reopenSetup`, 10분).
 - 끄기: 이 확장이 쓴 값만 지운다. 원격은 그 포트를 `relay.json`의 `off`로 남기고, 원격 서버를 다시 시작할 때까지(창만 다시 로드해도) 그 포트를 열어 모두 직접 연결한다. 열지 않으면 원격 프로그램이 닫힌 포트로 연결하다 실패한다. 그사이 다시 켜면 같은 포트를 써서 재시작 없이 켠다.
 - 사용자가 Remote-SSH 프록시 설정을 다른 값으로 바꿨으면 overridden으로 보고 건드리지 않는다. 모든 호스트에 쓰던 문자열 값은 `*` 키로 옮겨 다른 호스트가 그대로 쓰게 한다.
 - 원격 서버 다시 시작(`airgapAgentRemote.relayRestartServer`, `planServerStop`): 확장 호스트의 부모가 `server-main.js`일 때만 한다. 서버, 같은 설치의 CLI(`command-shell`: 서버의 조상 CLI와 실행 파일이 같거나 `--cli-data-dir`가 서버 실행 파일을 품음), CLI를 띄운 SSH 세션의 프로세스 그룹을 SIGTERM으로 끈다(이 확장 호스트가 든 그룹은 마지막). pid·그룹 0과 1은 절대 끄지 않고(`kill(-1)`은 보낼 수 있는 모든 프로세스에 간다), 그룹이 0·1인 시스템 프로세스(WSL의 `/init` 등)는 설치 스크립트 셸로 보지 않는다. 로컬은 2초 뒤 창을 다시 로드하고, Remote-SSH가 새 설정으로 설치 스크립트를 다시 돌린다. 이유는 "VS Code·공식 확장 동작 기록"의 Remote-SSH 서버 다시 시작 항목.
-- E2E(2026-12-22, 격리 인스턴스 → `cm3588-local`의 따로 설치한 서버, 사용자가 누름). cm3588은 인터넷이 되므로 허용 목록의 와일드카드가 아닌 항목을 `airgap-probe.invalid` 하나로 두어 폐쇄망을 흉내 냈다.
+- E2E(2026-12-22, 격리 인스턴스 → `cm3588-local`의 따로 설치한 서버, 사용자가 누름). cm3588은 인터넷이 되므로 허용 목록의 와일드카드가 아닌 항목을 `airgap-probe.invalid` 하나로 두어 폐쇄망을 흉내 냈다. 0.1.8부터는 기본 목록이 늘 들어가므로 이 방법으로는 흉내 낼 수 없다.
   - 창을 다시 로드하자 ⑥이 꼭 할 일로 자동 표시 → [Turn On] → 확인 창 한 번 → 약 5초 뒤 on. 원격 서버 환경에 `https_proxy=http://127.0.0.1:21000/`가 들어갔고, 옛 서버·CLI·SSH 세션은 꺼졌다.
   - 원격에서 `api.anthropic.com` CONNECT는 PC의 격리 인스턴스 확장 호스트가 연결했다(lsof). 목록 밖 `example.com`은 원격에서 직접 200, 이름이 없는 목록 밖 도메인은 502와 알림.
   - [Turn Off] → 창만 다시 로드(원격이 21000을 직접 연결로 다시 엶) → [Turn On]은 확인 창 없이 같은 포트로 켜졌다. 새 포트(21001)가 필요한 켜기는 다시 시작한 뒤 마법사가 다시 열렸다.
   - 실제 `~/.vscode-server`의 서버와 공유 agent host는 그대로였다.
-- 남은 일: 실제 Claude·Codex 로그인과 대화를 중계로 시험, 원격 확장 제거 때 정리(`vscode:uninstall`), PC 쪽 상위 프록시(`http.proxy`·PAC) 따르기, 같은 원격 계정을 다른 PC가 중계 없이 쓸 때의 처리(먼저 다시 연결한 쪽 환경으로 서버가 뜬다).
+- E2E(2026-12-23, 0.1.8, 같은 환경, 사용자가 누름)
+  - 원격 재현(계정 없이): 격리한 `HOME`·`CLAUDE_CONFIG_DIR`로 `claude auth login --console`을 띄우고 가짜 코드로 콜백을 부르면, 직접 연결·원격 단순 프록시·SSH `-R`은 0.3~0.4초에 "HTTP 400", 규약 1 중계는 30초 시간 초과였다. 규약 2에서는 0.37초 "HTTP 400". curl `--http1.1 -H "Connection: close"`도 0.38초에 400(규약 1은 멈춤). 동시 12개 요청 모두 0.5초 안.
+  - 실제 Claude Code 로그인(구독)과 대화, Codex 로그인(Sign in with ChatGPT)과 대화가 됐다. 원격 로그의 경로: 맥을 거침 `api.anthropic.com`·`platform.claude.com`·`chatgpt.com`·`auth.openai.com`·`ab.chatgpt.com`·`chat.openai.com`, 원격에서 직접 `mcp-proxy.anthropic.com`(이후 기본 목록에 넣음)·datadog·`sdmntpr*.oaiusercontent.com`(이후 기본 목록에 넣음)·VS Code 자체 통신.
+  - 없는 도메인 3개로 실패를 만들자 알림 하나에 묶여 나왔고, [Show in Setup] → ⑥에 3개와 [Relay] → 누른 도메인이 "Added by you"로 옮겨 갔다.
+  - 창을 다시 로드하지 않고 13분 뒤(대기 연결 정리 10분이 지난 뒤) 요청 6개를 차례로 보내자 모두 0.3~0.4초에 응답했다(죽은 연결을 써서 3초를 기다린 요청이 없었다).
+- 남은 일: 원격 확장 제거 때 정리(`vscode:uninstall`), PC 쪽 상위 프록시(`http.proxy`·PAC) 따르기, 같은 원격 계정을 다른 PC가 중계 없이 쓸 때의 처리(먼저 다시 연결한 쪽 환경으로 서버가 뜬다).
 
 ## 인터넷 중계 관문 시험 (2026-12-21)
 
@@ -276,15 +288,27 @@
   - 로컬 연결 서버 기록은 사용자 데이터 폴더별(`vscode-ssh-host-<호스트>-<commit>-...-es/data.json`)이라 격리 인스턴스와 기본 VS Code가 섞이지 않는다.
 - VS Code 1.151의 원격 공유 agent host(`code-<commit> --cli-data-dir ~/.vscode-server/cli agent host`)는 `remote.SSH.serverInstallPath`와 관계없이 실제 `~/.vscode-server`에서 돈다. 그것이 띄운 서버에는 중계 프록시 환경이 없다(2026-12-22).
 - 웹뷰 패널은 직렬화기를 등록하지 않으면 창을 다시 로드할 때 닫힌다.
+- 포트 전달 터널(`asExternalUri`)은 PC 쪽에서 닫은 것(FIN)을 원격에 전하지 않는다. 원격 쪽 닫힘은 PC에 전해진다(2026-12-23, 기록용 서버로 시험).
+
+  | PC 쪽 동작 | 원격에 도착한 것 |
+  |---|---|
+  | 쓰기만 | 데이터 |
+  | 쓰고 3초 뒤 닫기 | 데이터(닫힘은 안 옴) |
+  | 1초 뒤 쓰면서 바로 닫기 | 데이터(닫힘은 안 옴) |
+  | 연결 직후 쓰면서 닫기 | 아무것도 안 옴 |
+
+  - 목적지 서버가 응답하고 먼저 닫는 경우 규약 1 중계에서는 응답 데이터도 원격에 닿지 않았다. 그래서 중계는 끝을 데이터 틀로 알리고 터널 연결은 원격만 닫는다.
+- 공식 Claude 로그인(원격 창): CLI가 원격 `localhost:<포트>/callback`을 열고 VS Code가 그 포트를 PC로 자동 전달한다. 브라우저 승인 뒤 코드가 그 포트로 들어오고, CLI가 `https://platform.claude.com/v1/oauth/token`으로 바꾼다. 로그인 주소는 `https://platform.claude.com/oauth/authorize?T-<state>` 같은 짧은 꼴이고 열면 307로 전체 주소가 나온다.
+- 공식 Codex 확장은 로그인 뒤 기본 플러그인(`visualize`, `plugin-management`)을 `sdmntpr<지역>.oaiusercontent.com`에서 받아 `~/.codex/plugins/cache/openai-curated-remote/`에 둔다(2026-12-23).
 - `vscode.workspace.fs`로는 파일 수정 시각을 지정할 수 없다. 원격 파일은 그 원격에 연결된 창에서만 `vscode-remote://` URI로 읽고 쓸 수 있다.
 - `vscode.env.remoteAuthority`는 제안 API라 쓸 수 없다. 원격 창인지는 `vscode.env.remoteName`(예: `ssh-remote`)으로 알고, authority는 원격 폴더 URI에서 얻는다.
 
 ## 다음 단계
 
 1. 0.1.6 클릭 시험: 보관 기간 경고(오래된 대화가 있는 사본으로), 백업 켜기와 폴더 고르기, 원격 창에서 옛 wrapper 설정 정리, 로컬 창의 안내.
-2. 인터넷 중계 남은 일("인터넷 중계" 절의 남은 일).
-3. 공식 확장 원격 설치·업데이트(폐쇄망 원격은 Marketplace에 닿지 않음). Codex 이전에는 원격 공식 Codex 확장이 필요하다.
-4. 원격 로그인 시험과 옮긴 대화 이어 가기 시험(Claude·Codex, 계정이 필요해 사용자와 함께).
+2. 인터넷 중계 남은 일("인터넷 중계" 절의 남은 일). 회사 PC가 상위 프록시를 써야 하면 지금은 PC 쪽 연결이 실패한다.
+3. 공식 확장 원격 설치·업데이트(폐쇄망 원격은 Marketplace에 닿지 않음). Codex 이전에는 원격 공식 Codex 확장이 필요하다. `remote.downloadExtensionsLocally`(PC에서 받아 원격에 올림)로 되는지 먼저 확인한다(미확인).
+4. 옮긴 대화 이어 가기 시험(Claude·Codex, 계정이 필요해 사용자와 함께). 원격 로그인은 2026-12-23에 확인했다.
 5. 회사 Windows PC의 실제 옛 Codex 대화로 경로 바꾸기와 로컬 목록 정리 확인(Windows에서 inode 비교가 되는지 포함).
 6. 회사 Ubuntu 14.04(glibc 2.19)에서 공식 CLI 실행 여부.
 7. Marketplace publisher ID, 주석·문서 영문화.

@@ -3,8 +3,8 @@
  * vscode 와 node 입출력에 의존하지 않는다.
  */
 
-import type { RelayHello, RelayOpen, RelayOpened, RelayReady, RelayTarget } from './model';
-import { RELAY_MAX_LINE_BYTES } from './model';
+import type { RelayAccepted, RelayBye, RelayFrame, RelayFrameKind, RelayHello, RelayOpen, RelayOpened, RelayReady, RelayTarget } from './model';
+import { RELAY_FRAME_HEADER_BYTES, RELAY_MAX_FRAME_BYTES, RELAY_MAX_LINE_BYTES } from './model';
 
 /** 포트를 적지 않은 규칙이 허용하는 포트(HTTPS, HTTP). */
 export const DEFAULT_RELAY_PORTS: readonly number[] = [443, 80];
@@ -124,7 +124,7 @@ export function relayProbeTargets(rules: readonly RelayRule[], max: number): Rel
 }
 
 /** 제어 메시지 한 줄을 만든다. */
-export function encodeRelayMessage(message: RelayHello | RelayReady | RelayOpen | RelayOpened): string {
+export function encodeRelayMessage(message: RelayHello | RelayReady | RelayOpen | RelayAccepted | RelayOpened | RelayBye): string {
     return `${JSON.stringify(message)}\n`;
 }
 
@@ -176,4 +176,68 @@ export function parseRelayOpened(line: string): RelayOpened | undefined {
         return undefined;
     }
     return typeof value.error === 'string' ? { opened: value.opened, error: value.error } : { opened: value.opened };
+}
+
+export function parseRelayAccepted(line: string): boolean {
+    return parseObject(line)?.accepted === true;
+}
+
+export function parseRelayBye(line: string): boolean {
+    return parseObject(line)?.bye === true;
+}
+
+const FRAME_CODES: Record<RelayFrameKind, number> = { data: 0, end: 1, reset: 2 };
+const FRAME_KINDS: readonly RelayFrameKind[] = ['data', 'end', 'reset'];
+
+/** 틀 머리(종류 1바이트, 길이 4바이트 big-endian)를 만든다. data 가 아니면 length 는 0 이어야 한다. */
+export function encodeRelayFrameHeader(kind: RelayFrameKind, length: number): Uint8Array {
+    const header = new Uint8Array(RELAY_FRAME_HEADER_BYTES);
+    const view = new DataView(header.buffer);
+    view.setUint8(0, FRAME_CODES[kind]);
+    view.setUint32(1, kind === 'data' ? length : 0);
+    return header;
+}
+
+/**
+ * 받은 바이트를 데이터 틀로 나눈다. 틀이 여러 조각으로 나뉘어 와도 되고, 한 조각에 여러 틀이 와도 된다.
+ * 모르는 종류, 너무 긴 길이, 내용이 붙은 end·reset 을 받으면 invalid 를 돌려주고 그 뒤로는 쓰지 않는다.
+ */
+export class RelayFrameDecoder {
+    private buffer: Uint8Array = new Uint8Array(0);
+    private broken = false;
+
+    push(chunk: Uint8Array): RelayFrame[] | 'invalid' {
+        if (this.broken) {
+            return 'invalid';
+        }
+        this.buffer = this.buffer.length === 0 ? chunk : concatBytes(this.buffer, chunk);
+        const frames: RelayFrame[] = [];
+        let offset = 0;
+        while (this.buffer.length - offset >= RELAY_FRAME_HEADER_BYTES) {
+            const view = new DataView(this.buffer.buffer, this.buffer.byteOffset + offset, RELAY_FRAME_HEADER_BYTES);
+            const kind = FRAME_KINDS[view.getUint8(0)];
+            const length = view.getUint32(1);
+            if (kind === undefined || length > RELAY_MAX_FRAME_BYTES || (kind !== 'data' && length !== 0)) {
+                this.broken = true;
+                this.buffer = new Uint8Array(0);
+                return 'invalid';
+            }
+            const end = offset + RELAY_FRAME_HEADER_BYTES + length;
+            if (this.buffer.length < end) {
+                break;
+            }
+            frames.push(kind === 'data' ? { kind, payload: this.buffer.subarray(offset + RELAY_FRAME_HEADER_BYTES, end) } : { kind });
+            offset = end;
+        }
+        // 남은 조각은 복사해 둔다. 돌려준 payload 가 가리키는 바이트를 다음 조각이 덮지 않게 한다.
+        this.buffer = offset === 0 ? this.buffer : this.buffer.slice(offset);
+        return frames;
+    }
+}
+
+function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
+    const joined = new Uint8Array(a.length + b.length);
+    joined.set(a, 0);
+    joined.set(b, a.length);
+    return joined;
 }

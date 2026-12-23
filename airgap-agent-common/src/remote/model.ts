@@ -16,8 +16,9 @@ export const PING_COMMAND = 'airgapAgentRemote.ping';
  * 4: Codex 대화 기록 이전 명령(airgap-agent-common/codex) 추가.
  * 5: Claude Code 위치 응답에 대화 보관 기간(ClaudeLocation.retention) 추가.
  * 6: 인터넷 중계 명령(airgap-agent-common/relay) 추가.
+ * 7: 인터넷 중계 터널 규약 2(accepted·bye·데이터 틀). 터널은 로컬 쪽 닫힘을 원격에 전하지 않는다.
  */
-export const REMOTE_PROTOCOL_VERSION = 6;
+export const REMOTE_PROTOCOL_VERSION = 7;
 
 /** 상태 확인 응답. */
 export interface RemotePing {

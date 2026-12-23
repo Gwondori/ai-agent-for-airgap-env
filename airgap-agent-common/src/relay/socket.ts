@@ -4,9 +4,14 @@
 
 import * as net from 'node:net';
 
-import { takeRelayLine } from './service';
+import type { RelayFrameKind } from './model';
+import { encodeRelayFrameHeader, RelayFrameDecoder, takeRelayLine } from './service';
 
 const HEAD_END = Buffer.from('\r\n\r\n');
+/** 세션이 끝난 뒤 터널 연결이 닫히기를 기다리는 시간. 넘으면 이쪽에서 닫는다. */
+const LINK_CLOSE_WAIT_MS = 10_000;
+/** 이쪽 소켓이 닫힌 뒤 상대의 end 를 기다리는 시간. 넘으면 reset 을 보내고 끝낸다. */
+const LINGER_MS = 30_000;
 
 type Take<T> = (buffer: Buffer) => { value: T; rest: Buffer } | 'tooLong' | undefined;
 
@@ -114,4 +119,176 @@ export function connectDirect(host: string, port: number, timeoutMs: number): Pr
         };
         socket.once('error', onError);
     });
+}
+
+/**
+ * 상대가 소켓을 닫기를 기다린다. 받는 바이트는 버린다. waitMs 안에 닫히지 않으면 이쪽에서 닫는다.
+ * 터널은 로컬 쪽 닫힘을 원격에 전하지 않으므로, 로컬 확장은 마지막 메시지를 쓴 뒤 이것으로 원격이 닫게 한다.
+ */
+export function awaitPeerClose(socket: net.Socket, waitMs: number = LINK_CLOSE_WAIT_MS): void {
+    if (socket.destroyed) {
+        return;
+    }
+    const timer = setTimeout(() => socket.destroy(), waitMs);
+    socket.once('close', () => clearTimeout(timer));
+    socket.resume();
+}
+
+export interface FramedBridgeOptions {
+    /** 세션이 끝나면 이쪽이 터널 연결을 닫는다. 원격 쪽만 true 다(터널은 원격 쪽 닫힘만 상대에게 전한다). */
+    closesLink: boolean;
+    /** 규약 위반처럼 디버그 로그에 남길 일. */
+    onProblem: (message: string) => void;
+}
+
+/**
+ * 이쪽 소켓(local: 원격은 클라이언트, 로컬은 목적지)과 터널 연결(link)을 데이터 틀로 잇는다.
+ * toLink 는 local 에서 미리 받아 둔 바이트, fromLink 는 link 에서 미리 받아 둔 바이트다.
+ * - local 의 데이터는 data 틀로, 끝남은 end 로, 오류로 닫힘은 reset 으로 보낸다.
+ * - 받은 data 는 local 에 쓰고, end 는 local 을 끝내고(end), reset 은 local 을 바로 닫는다.
+ * - 양쪽이 end 를 주고받거나 reset 이 오가면 끝난다. 원격은 이때 link 를 닫고, 로컬은 원격이 닫기를 기다린다.
+ * - 끝나기 전에 link 가 닫히면 local 을 바로 닫는다. 쓰는 쪽이 밀리면 읽는 쪽을 멈춘다.
+ */
+export function bridgeFramed(local: net.Socket, link: net.Socket, toLink: Uint8Array, fromLink: Uint8Array, options: FramedBridgeOptions): void {
+    const decoder = new RelayFrameDecoder();
+    let sent = false;
+    let received = false;
+    let finished = false;
+    let lingerTimer: NodeJS.Timeout | undefined;
+    let waitingLinkDrain = false;
+    let waitingLocalDrain = false;
+
+    const write = (kind: RelayFrameKind, payload?: Uint8Array): boolean => {
+        if (link.destroyed || !link.writable) {
+            return true;
+        }
+        const header = encodeRelayFrameHeader(kind, payload?.length ?? 0);
+        if (!payload) {
+            return link.write(header);
+        }
+        link.cork();
+        link.write(header);
+        const flushed = link.write(payload);
+        link.uncork();
+        return flushed;
+    };
+    const finish = (): void => {
+        if (finished) {
+            return;
+        }
+        finished = true;
+        clearTimeout(lingerTimer);
+        if (options.closesLink && !link.destroyed) {
+            link.end();
+        }
+        awaitPeerClose(link);
+    };
+    const abort = (sendReset: boolean): void => {
+        if (sendReset && !sent) {
+            write('reset');
+        }
+        sent = true;
+        received = true;
+        local.destroy();
+        finish();
+    };
+    const sendEnd = (): void => {
+        if (sent) {
+            return;
+        }
+        sent = true;
+        write('end');
+        if (received) {
+            finish();
+        }
+    };
+    const onLocalData = (chunk: Uint8Array): void => {
+        if (sent || write('data', chunk) || waitingLinkDrain) {
+            return;
+        }
+        waitingLinkDrain = true;
+        local.pause();
+        link.once('drain', () => {
+            waitingLinkDrain = false;
+            local.resume();
+        });
+    };
+    const onLinkData = (chunk: Uint8Array): void => {
+        if (finished) {
+            return;
+        }
+        const frames = decoder.push(chunk);
+        if (frames === 'invalid') {
+            options.onProblem('received an invalid frame');
+            abort(true);
+            return;
+        }
+        for (const frame of frames) {
+            if (received) {
+                return;
+            }
+            if (frame.kind === 'reset') {
+                abort(false);
+                return;
+            }
+            if (frame.kind === 'end') {
+                received = true;
+                local.end();
+                if (sent) {
+                    finish();
+                }
+                continue;
+            }
+            if (local.destroyed || !local.writable || local.write(frame.payload) || waitingLocalDrain) {
+                continue;
+            }
+            waitingLocalDrain = true;
+            link.pause();
+            local.once('drain', () => {
+                waitingLocalDrain = false;
+                link.resume();
+            });
+        }
+    };
+
+    local.on('data', onLocalData);
+    local.on('end', sendEnd);
+    local.on('close', (hadError) => {
+        if (hadError) {
+            abort(true);
+            return;
+        }
+        sendEnd();
+        if (!received && !finished) {
+            // 이쪽 소켓이 닫혀 더 받을 수 없다. 받는 틀은 버리면서 end 를 기다리고, 오지 않으면 reset 으로 끝낸다.
+            if (waitingLocalDrain) {
+                waitingLocalDrain = false;
+                link.resume();
+            }
+            lingerTimer = setTimeout(() => abort(true), LINGER_MS);
+        }
+    });
+    link.on('data', onLinkData);
+    link.on('close', () => {
+        if (!finished) {
+            abort(false);
+        }
+    });
+
+    if (link.destroyed || local.destroyed) {
+        abort(!link.destroyed);
+        return;
+    }
+    if (toLink.length > 0) {
+        onLocalData(toLink);
+    }
+    if (fromLink.length > 0) {
+        onLinkData(fromLink);
+    }
+    if (!waitingLinkDrain) {
+        local.resume();
+    }
+    if (!waitingLocalDrain) {
+        link.resume();
+    }
 }

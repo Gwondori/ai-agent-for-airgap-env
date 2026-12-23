@@ -9,6 +9,8 @@
  *
  * 터널: 127.0.0.1 의 임의 포트를 asExternalUri 로 PC 에 연다. 로컬 확장이 그리로 연결을 미리 열어 두고(토큰 확인),
  * 프록시가 터널로 넘길 요청을 받으면 그중 하나를 그 요청에만 쓴다. PC 가 허용 목록을 다시 확인하고 목적지에 연결한다.
+ * 터널은 PC 쪽 닫힘을 이쪽에 전하지 않으므로 PC 가 제때 답하지 않는 연결은 버리고 다른 연결을 쓰며, 데이터는 틀로 주고받고
+ * 터널 연결은 이쪽이 닫는다(airgap-agent-common/relay 의 RelayFrame).
  *
  * 직접 연결 확인: 로컬 확장이 상태를 물을 때 허용 목록의 목적지 몇 곳에 원격에서 직접 연결해 본다. 모두 닿지 않으면 폐쇄망으로 보고,
  * 로컬 확장은 중계 켜기를 꼭 할 일로 보여 준다.
@@ -21,7 +23,7 @@ import { createServer } from 'node:net';
 import { logger } from 'airgap-agent-common/logger';
 import { RELAY_EVENTS_WAIT_MS, RELAY_PROBE_MAX_TARGETS, RELAY_WIRE_VERSION } from 'airgap-agent-common/relay';
 import type { RelayEvent, RelayEvents, RelayInternet, RelayPrepareResult, RelayProxyState, RelayRemoteStatus, RelayRestartResult, RelayStartResult, RelayTarget } from 'airgap-agent-common/relay';
-import { encodeRelayMessage, isRelayAllowed, parseRelayHello, parseRelayOpened, parseRelayRules } from 'airgap-agent-common/relay-service';
+import { encodeRelayMessage, isRelayAllowed, parseRelayAccepted, parseRelayHello, parseRelayOpened, parseRelayRules } from 'airgap-agent-common/relay-service';
 import type { RelayRule } from 'airgap-agent-common/relay-service';
 import type * as vscode from 'vscode';
 
@@ -32,6 +34,10 @@ import { CONNECT_ESTABLISHED, localProxyPort, MIN_STOP_TARGET, parseProbeTargets
 const ATTACH_WAIT_MS = 15_000;
 /** 터널 연결이 생기기를 기다리는 시간. */
 const LINK_WAIT_MS = 15_000;
+/** open 을 보낸 뒤 PC 가 accepted 로 답하기를 기다리는 시간. 넘으면 그 터널 연결은 끊긴 것으로 보고 다른 연결을 쓴다. */
+const ACCEPT_WAIT_MS = 3_000;
+/** 요청 하나에 써 볼 터널 연결 수. */
+const MAX_LINK_ATTEMPTS = 4;
 /** PC 가 목적지에 연결했다고 답하기를 기다리는 시간. PC 쪽 연결 제한 시간보다 길다. */
 const OPEN_WAIT_MS = 20_000;
 const DIRECT_CONNECT_MS = 10_000;
@@ -51,6 +57,8 @@ const MAX_IDLE_LINKS = 32;
 const PORT_CANDIDATES = 50;
 /** 남겨 둘 일의 수와, 같은 일을 다시 알리지 않는 시간. */
 const MAX_EVENTS = 100;
+/** 경로(터널·직접)를 info 로그로 남긴 목적지 수의 상한. 넘으면 처음부터 다시 센다. */
+const MAX_LOGGED_ROUTES = 1000;
 const EVENT_REPEAT_MS = 60_000;
 const TOKEN_BYTES = 32;
 const TOKEN_ENCODING = 'hex';
@@ -137,6 +145,8 @@ export class RelayServer implements vscode.Disposable {
     private readonly linkWaiters: ((link: net.Socket) => void)[] = [];
     private uidWarned = false;
     private disposed = false;
+    /** 경로를 info 로그로 남긴 목적지. 어떤 도메인이 쓰이는지 알 수 있게 목적지마다 처음 한 번만 info 로, 그 뒤는 debug 로 남긴다. */
+    private readonly loggedRoutes = new Set<string>();
     /** 마지막 직접 연결 확인. 목적지가 같고 INTERNET_REUSE_MS 안이면 다시 확인하지 않는다. */
     private internetProbe: { key: string; at: number; result: Promise<RelayInternet> } | undefined;
 
@@ -530,27 +540,62 @@ export class RelayServer implements vscode.Disposable {
         }
     }
 
-    /** 터널로 PC 에 넘긴다. */
+    /** 터널로 PC 에 넘긴다. 답하지 않는 터널 연결(PC 쪽에서 끊긴 것)은 버리고 다른 연결로 다시 해 본다. */
     private async relay(client: net.Socket, host: string, port: number, toUpstream: Buffer, reply: Buffer): Promise<void> {
-        const link = await this.takeLink();
-        if (!link) {
-            this.fail(client, 'relayFailed', host, port, 'No connection from this computer is available. Check that the window on this computer is still connected.');
-            return;
-        }
-        try {
-            link.write(encodeRelayMessage({ open: { host, port } }));
-            const { value, rest } = await adapter.readLine(link, OPEN_WAIT_MS);
-            const opened = parseRelayOpened(value);
-            if (!opened?.opened) {
-                link.destroy();
-                this.fail(client, 'relayFailed', host, port, opened?.error ?? 'The computer sent an invalid reply.');
+        for (let attempt = 1; attempt <= MAX_LINK_ATTEMPTS; attempt += 1) {
+            const link = await this.takeLink();
+            if (!link) {
+                this.fail(client, 'relayFailed', host, port, 'No connection from this computer is available. Check that the window on this computer is still connected.');
                 return;
             }
-            this.log.debug(`relay: ${host}:${port} via this computer`);
-            adapter.bridge(client, link, toUpstream, Buffer.concat([reply, rest]));
+            const result = await this.openOnLink(link, host, port);
+            if (result.kind === 'dead') {
+                link.destroy();
+                this.log.debug(`relay: a tunnel connection did not answer (${attempt}/${MAX_LINK_ATTEMPTS}); trying another`);
+                continue;
+            }
+            if (result.kind === 'failed') {
+                link.destroy();
+                this.fail(client, 'relayFailed', host, port, result.reason);
+                return;
+            }
+            if (client.destroyed) {
+                link.destroy();
+                return;
+            }
+            this.logRoute(`${host}:${port} via this computer`);
+            if (reply.length > 0) {
+                client.write(reply);
+            }
+            adapter.bridgeFramed(client, link, toUpstream, result.rest, { closesLink: true, onProblem: (message) => this.log.debug(`relay: ${host}:${port}: ${message}`) });
+            return;
+        }
+        this.fail(client, 'relayFailed', host, port, 'The connections from this computer did not answer. Check that the window on this computer is still connected.');
+    }
+
+    /** 터널 연결 하나로 목적지를 열어 달라고 한다. accepted 가 제때 오지 않으면 dead 다. */
+    private async openOnLink(link: net.Socket, host: string, port: number): Promise<{ kind: 'opened'; rest: Buffer } | { kind: 'dead' } | { kind: 'failed'; reason: string }> {
+        link.write(encodeRelayMessage({ open: { host, port } }));
+        let first: { value: string; rest: Buffer };
+        try {
+            first = await adapter.readLine(link, ACCEPT_WAIT_MS);
+        } catch {
+            return { kind: 'dead' };
+        }
+        const refused = parseRelayOpened(first.value);
+        if (refused) {
+            return { kind: 'failed', reason: refused.opened ? 'The computer sent an invalid reply.' : (refused.error ?? 'The computer refused the connection.') };
+        }
+        if (!parseRelayAccepted(first.value)) {
+            // bye 등: PC 가 이 연결을 정리하는 중이었다.
+            return { kind: 'dead' };
+        }
+        try {
+            const second = await adapter.readLine(link, OPEN_WAIT_MS, first.rest);
+            const opened = parseRelayOpened(second.value);
+            return opened?.opened ? { kind: 'opened', rest: second.rest } : { kind: 'failed', reason: opened?.error ?? 'The computer sent an invalid reply.' };
         } catch (err) {
-            link.destroy();
-            this.fail(client, 'relayFailed', host, port, err instanceof Error ? err.message : String(err));
+            return { kind: 'failed', reason: err instanceof Error ? err.message : String(err) };
         }
     }
 
@@ -565,8 +610,21 @@ export class RelayServer implements vscode.Disposable {
         }
         upstream.on('error', (err) => this.log.debug(`relay: direct connection error: ${err}`));
         upstream.setNoDelay(true);
-        this.log.debug(`relay: ${host}:${port} directly`);
+        this.logRoute(`${host}:${port} directly`);
         adapter.bridge(client, upstream, toUpstream, reply);
+    }
+
+    /** 요청 경로를 남긴다. 같은 목적지와 경로는 처음 한 번만 info 로 남긴다. */
+    private logRoute(route: string): void {
+        if (this.loggedRoutes.has(route)) {
+            this.log.debug(`relay: ${route}`);
+            return;
+        }
+        if (this.loggedRoutes.size >= MAX_LOGGED_ROUTES) {
+            this.loggedRoutes.clear();
+        }
+        this.loggedRoutes.add(route);
+        this.log.info(`relay: ${route}`);
     }
 
     private fail(client: net.Socket, kind: 'relayFailed' | 'directFailed', host: string, port: number, reason: string): void {

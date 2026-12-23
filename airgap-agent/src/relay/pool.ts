@@ -2,13 +2,14 @@
  * 터널 연결 묶음(로컬 쪽 입출력). 원격 터널 입구(포트 전달된 로컬 주소)로 연결을 몇 개 미리 열어 둔다.
  * 원격 프록시가 연결 하나에 목적지를 보내면, 허용 목록을 이 PC 에서 다시 확인하고 목적지에 연결해 잇는다.
  * 쓰인 연결은 바로 새로 채운다. 원격이 보내는 목적지는 믿지 않는다. 허용 목록 밖이면 연결하지 않는다.
+ * 터널은 이쪽에서 닫은 것을 원격에 전하지 않으므로 터널 연결은 먼저 닫지 않는다. 마지막 메시지(bye, opened false)를 쓰고 원격이 닫기를 기다린다.
  */
 
 import type * as net from 'node:net';
 
 import { encodeRelayMessage, parseRelayOpen, parseRelayReady } from 'airgap-agent-common/relay-service';
 import { RELAY_WIRE_VERSION } from 'airgap-agent-common/relay';
-import { bridge, connectDirect, readLine } from 'airgap-agent-common/relay-socket';
+import { awaitPeerClose, bridgeFramed, connectDirect, readLine } from 'airgap-agent-common/relay-socket';
 import type * as vscode from 'vscode';
 
 import type { RelayEndpoint } from './model';
@@ -60,12 +61,12 @@ export class RelayPool {
         return this.active;
     }
 
-    /** 대기 연결을 닫고 더 열지 않는다. 잇고 있는 연결은 끝날 때까지 둔다. */
+    /** 대기 연결을 정리하고 더 열지 않는다. 잇고 있는 연결은 끝날 때까지 둔다. */
     stop(): void {
         this.stopped = true;
         clearTimeout(this.retryTimer);
         for (const socket of this.idle) {
-            socket.destroy();
+            retire(socket);
         }
         this.idle.clear();
     }
@@ -141,7 +142,7 @@ export class RelayPool {
         } catch {
             // 오래 놀았거나 원격이 닫았다. 새로 채운다(원격이 사라졌으면 새로 여는 것이 실패해 알게 된다).
             this.idle.delete(socket);
-            socket.destroy();
+            retire(socket);
             this.fill();
             return;
         }
@@ -149,15 +150,17 @@ export class RelayPool {
         this.fill();
         const open = parseRelayOpen(request.value);
         if (!open) {
-            socket.destroy();
+            retire(socket);
             return;
         }
         const { host, port } = open.open;
         if (!isAllowed(host, port)) {
             log.warn(`relay: refused ${host}:${port}, which is not on the relay list on this computer`);
-            socket.end(encodeRelayMessage({ opened: false, error: `${host}:${port} is not on the relay list on this computer.` }));
+            socket.write(encodeRelayMessage({ opened: false, error: `${host}:${port} is not on the relay list on this computer.` }));
+            awaitPeerClose(socket);
             return;
         }
+        socket.write(encodeRelayMessage({ accepted: true }));
         let target: net.Socket;
         try {
             target = await connectDirect(host, port, TARGET_CONNECT_MS);
@@ -165,7 +168,8 @@ export class RelayPool {
             const reason = err instanceof Error ? err.message : String(err);
             log.warn(`relay: this computer could not connect to ${host}:${port}: ${reason}`);
             onTargetFailed(host, port, reason);
-            socket.end(encodeRelayMessage({ opened: false, error: `This computer could not connect to ${host}:${port}: ${reason}` }));
+            socket.write(encodeRelayMessage({ opened: false, error: `This computer could not connect to ${host}:${port}: ${reason}` }));
+            awaitPeerClose(socket);
             return;
         }
         target.on('error', (err) => log.debug(`relay: target connection error: ${err}`));
@@ -176,6 +180,14 @@ export class RelayPool {
         target.once('close', () => {
             this.active -= 1;
         });
-        bridge(socket, target, request.rest, Buffer.alloc(0));
+        bridgeFramed(target, socket, Buffer.alloc(0), request.rest, { closesLink: false, onProblem: (message) => log.debug(`relay: ${host}:${port}: ${message}`) });
     }
+}
+
+/** 놀던 터널 연결을 정리한다. bye 를 보내고 원격이 닫기를 기다린다(이쪽에서 닫으면 원격이 알지 못한다). */
+function retire(socket: net.Socket): void {
+    if (!socket.destroyed && socket.writable) {
+        socket.write(encodeRelayMessage({ bye: true }));
+    }
+    awaitPeerClose(socket);
 }

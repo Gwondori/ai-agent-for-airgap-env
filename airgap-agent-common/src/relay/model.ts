@@ -137,8 +137,13 @@ export interface RelayEvents {
 /**
  * 터널 연결 위의 제어 메시지. 한 줄에 JSON 하나(끝은 `\n`)다. 연결을 여는 쪽은 로컬 확장이다.
  * 1. 로컬 → 원격: RelayHello. 원격은 토큰이 맞으면 RelayReady 로 답하고, 아니면 연결을 끊는다.
- * 2. 원격 → 로컬: RelayOpen(요청이 생겼을 때). 로컬은 허용 목록을 다시 확인하고 목적지에 연결한 뒤 RelayOpened 로 답한다.
- * 3. opened 가 true 면 그 뒤로는 양쪽 모두 목적지와 주고받는 바이트를 그대로 흘린다. false 면 연결을 끊는다.
+ * 2. 원격 → 로컬: RelayOpen(요청이 생겼을 때). 로컬은 바로 RelayAccepted 로 받았음을 알리고(허용 목록 밖이면 opened false),
+ *    목적지에 연결한 뒤 RelayOpened 로 답한다. 원격은 RelayAccepted 가 오지 않으면 그 연결이 끊긴 것으로 보고 다른 연결을 쓴다.
+ * 3. opened 가 true 면 그 뒤로는 양쪽 모두 데이터 틀(RelayFrame)로 주고받는다. false 면 원격이 연결을 닫는다.
+ * 4. 놀던 연결을 정리할 때 로컬은 RelayBye 를 보내고 원격이 닫기를 기다린다.
+ *
+ * VS Code 포트 전달 터널은 로컬 쪽에서 닫은 것을 원격에 전하지 않고, 닫기 직전에 보낸 바이트도 잃을 수 있다
+ * (2026-12-23, Remote-SSH, 원격 쪽 닫힘은 로컬에 전해짐). 그래서 끝남은 틀로 알리고, 터널 연결은 원격만 닫는다.
  */
 export interface RelayHello {
     hello: number;
@@ -153,14 +158,38 @@ export interface RelayOpen {
     open: { host: string; port: number };
 }
 
+export interface RelayAccepted {
+    accepted: true;
+}
+
 export interface RelayOpened {
     opened: boolean;
     /** opened 가 false 일 때 이유. */
     error?: string;
 }
 
-/** RelayHello.hello 값. 메시지 꼴이 바뀌면 올린다. */
-export const RELAY_WIRE_VERSION = 1;
+export interface RelayBye {
+    bye: true;
+}
+
+/**
+ * 연결이 열린 뒤 주고받는 데이터 틀. 머리는 종류 1바이트와 길이 4바이트(big-endian)이고, data 만 그 길이의 내용이 뒤따른다.
+ * - data: 목적지(또는 클라이언트)에서 받은 바이트.
+ * - end: 보내는 쪽에서 더 보낼 데이터가 없다. 양쪽이 모두 end 를 보내면 끝난다.
+ * - reset: 보내는 쪽 소켓이 오류로 닫혔다. 받은 쪽은 자기 소켓을 바로 닫는다.
+ */
+export type RelayFrame = { kind: 'data'; payload: Uint8Array } | { kind: 'end' } | { kind: 'reset' };
+
+export type RelayFrameKind = RelayFrame['kind'];
+
+/** 틀 머리 길이(바이트). */
+export const RELAY_FRAME_HEADER_BYTES = 5;
+
+/** 틀 하나의 최대 내용 길이(바이트). 넘는 길이를 받으면 규약 위반으로 본다. */
+export const RELAY_MAX_FRAME_BYTES = 4 * 1024 * 1024;
+
+/** RelayHello.hello 값. 메시지 꼴이 바뀌면 올린다(2: accepted·bye·데이터 틀). */
+export const RELAY_WIRE_VERSION = 2;
 
 /** 제어 메시지 한 줄의 최대 길이(바이트). 넘으면 연결을 끊는다. */
 export const RELAY_MAX_LINE_BYTES = 4096;

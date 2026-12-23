@@ -13,7 +13,7 @@ import { connectDirect } from 'airgap-agent-common/relay-socket';
 import type { RelayRecord } from './service';
 import { findSocketUid, parseRelayRecord, STATUS_AGENT, STATUS_PATH } from './service';
 
-export { bridge, connectDirect, readHead, readLine } from 'airgap-agent-common/relay-socket';
+export { bridge, bridgeFramed, connectDirect, readHead, readLine } from 'airgap-agent-common/relay-socket';
 export { listProcesses } from '../core/process/adapter';
 
 const LOOPBACK = '127.0.0.1';

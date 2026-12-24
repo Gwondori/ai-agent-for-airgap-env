@@ -12,6 +12,7 @@
 - 0.1.7(2026-12-22): 인터넷 중계(폐쇄망 감지, 켜기·끄기, 원격 서버 다시 시작). 사용자가 격리 인스턴스에서 켜기 → 끄기 → 창 다시 로드 → 다시 켜기를 눌러 확인했다.
 - 0.1.8(2026-12-23): 중계 터널 규약 2(로그인 시간 초과 수정), 기본 중계 목록을 확장에 두고 사용자 추가 설정(`airgapAgent.relay.additionalDomains`), 닿지 못한 도메인 묶음 알림과 마법사 목록. 중계를 거쳐 Claude·Codex 로그인과 대화를 사용자가 확인했다.
 - 0.1.9(2026-12-24): 마법사에 원격 Claude Code·Codex 설치 단계(확장별 [Install]·[Don't Use]). 폐쇄망을 흉내 낸 원격에서 설치·업데이트와 마법사의 설치, [Don't Use], 자동 띄우기를 사용자가 눌러 확인했다.
+- 0.1.10(2026-12-24): 확장을 지울 때 이 확장이 쓴 Remote-SSH 프록시 설정을 지우는 제거 훅(`vscode:uninstall`). 격리 인스턴스에서 지우기 → 다시 시작(설정 정리) → 다시 설치 → [Turn On](재시작 없이)을 사용자가 눌러 확인했다.
 - 남은 일은 "다음 단계" 참고.
 - 주석과 문서는 지금은 한국어로 쓴다. Marketplace에 올리기 전에 한꺼번에 영어로 바꾼다(사용자 결정, 2026-12-20).
 
@@ -253,6 +254,13 @@
 - 켜기: 원격이 포트를 정한다. 원격 서버가 이미 그 포트로 시작했으면 바로 켠다. 아니면 확인 창을 한 번 띄우고, 동의하면 사용자 설정의 `remote.SSH.httpProxy`·`httpsProxy`(객체형, 호스트 키)에 쓴 뒤 원격 서버를 다시 시작한다. 취소하면 설정을 건드리지 않는다. 다시 시작하면 창이 다시 로드되며 마법사가 닫히므로, 다시 연결된 뒤 마법사를 다시 열어 결과를 보여 준다(`airgapAgent.relay.reopenSetup`, 10분).
 - 끄기: 이 확장이 쓴 값만 지운다. 원격은 그 포트를 `relay.json`의 `off`로 남기고, 원격 서버를 다시 시작할 때까지(창만 다시 로드해도) 그 포트를 열어 모두 직접 연결한다. 열지 않으면 원격 프로그램이 닫힌 포트로 연결하다 실패한다. 그사이 다시 켜면 같은 포트를 써서 재시작 없이 켠다.
 - 사용자가 Remote-SSH 프록시 설정을 다른 값으로 바꿨으면 overridden으로 보고 건드리지 않는다. 모든 호스트에 쓰던 문자열 값은 `*` 키로 옮겨 다른 호스트가 그대로 쓰게 한다.
+- 켠 기록(globalState `airgapAgent.relay.hosts`)이 있어도 그 호스트의 프록시 설정이 http·https 모두 없으면 꺼진 것으로 본다. 확장을 지우면 제거 훅이 설정을 지우지만 VS Code는 globalState를 지우지 않으므로, 다시 설치했을 때 이렇게 보인다. 원격 서버가 이미 그 포트로 떠 있으면 [Turn On]은 확인 창과 재시작 없이 켠다.
+- 제거 정리(`airgap-agent/src/uninstall.ts` → `dist/uninstall.js`, `src/relay/uninstall.ts`)
+  - 확장을 지우면 이 확장이 쓴 `remote.SSH.httpProxy`·`httpsProxy` 값이 남아, 원격 서버가 다음에 시작할 때도 아무도 받지 않는 포트를 프록시로 받는다. 원격 확장이 남아 있으면 15초 뒤 직접 연결로 넘어가지만(`ATTACH_WAIT_MS`), 원격 확장까지 없으면 원격 프로그램의 인터넷 연결이 모두 실패한다.
+  - 실행 중인 확장이 확장 설치 폴더의 `relay-cleanup.json`(`{entries:[{userDir, host, url}]}`)에 켠 호스트를 남긴다. 활성화될 때(로컬 창 포함)와 켠 기록이 바뀔 때 합치기만 한다. 제거 훅은 사용자 데이터 폴더 위치를 받지 못하므로 `globalStorageUri`의 두 단계 위(`<userData>/User`)를 적어 둔다.
+  - 훅은 자기 폴더와 같은 ID의 다른 버전 폴더(`<id>-<숫자...>`, 원격 확장 `<id>-remote-*` 제외)의 기록을 합치고, 그 폴더의 `settings.json`과 `profiles/*/settings.json`에서 값이 정확히 같은 (호스트, URL) 항목만 지운다. 호스트가 남지 않으면 설정 자체를 지운다. 사용자가 바꾼 값, 다른 호스트, 주석·서식은 그대로 둔다(`jsonc-parser`의 `modify`). 파일은 제자리에 써서 심볼릭 링크를 지킨다. 읽지 못하거나 JSON이 깨진 파일은 건드리지 않는다.
+  - 원격의 `relay.json`과 원격 확장은 지우지 않는다. 원격 확장은 PC 확장이 없으면 직접 연결로 동작한다.
+  - E2E(2026-12-24, 격리 인스턴스 → `cm3588-local`, 사용자가 누름): 중계를 켠 상태에서 Extensions 보기로 제거 → 인스턴스 종료 → 다시 띄움. 공유 프로세스 로그에 "Running post uninstall script"와 "post-uninstall removed remote.SSH.httpProxy (cm3588-local), remote.SSH.httpsProxy (cm3588-local) from .../settings.json"이 남았고(0.18초), 설정 파일에서는 그 두 항목만 빠졌다. 확장 폴더 4개(0.1.7~0.1.10)와 globalStorage는 지워지고 globalState는 남았다. 원격 확장은 15초 뒤 직접 연결로 넘어갔다. vsix를 다시 설치하자 처음 판단이 이 상태를 켜짐으로 보고 원격에 붙은 문제가 있어 고쳤고, 고친 뒤에는 Off로 보이고 [Turn On]이 재시작 없이 켜졌다.
 - 원격 서버 다시 시작(`airgapAgentRemote.relayRestartServer`, `planServerStop`): 확장 호스트의 부모가 `server-main.js`일 때만 한다. 서버, 같은 설치의 CLI(`command-shell`: 서버의 조상 CLI와 실행 파일이 같거나 `--cli-data-dir`가 서버 실행 파일을 품음), CLI를 띄운 SSH 세션의 프로세스 그룹을 SIGTERM으로 끈다(이 확장 호스트가 든 그룹은 마지막). pid·그룹 0과 1은 절대 끄지 않고(`kill(-1)`은 보낼 수 있는 모든 프로세스에 간다), 그룹이 0·1인 시스템 프로세스(WSL의 `/init` 등)는 설치 스크립트 셸로 보지 않는다. 로컬은 2초 뒤 창을 다시 로드하고, Remote-SSH가 새 설정으로 설치 스크립트를 다시 돌린다. 이유는 "VS Code·공식 확장 동작 기록"의 Remote-SSH 서버 다시 시작 항목.
 - E2E(2026-12-22, 격리 인스턴스 → `cm3588-local`의 따로 설치한 서버, 사용자가 누름). cm3588은 인터넷이 되므로 허용 목록의 와일드카드가 아닌 항목을 `airgap-probe.invalid` 하나로 두어 폐쇄망을 흉내 냈다. 0.1.8부터는 기본 목록이 늘 들어가므로 이 방법으로는 흉내 낼 수 없다.
   - 창을 다시 로드하자 ⑥이 꼭 할 일로 자동 표시 → [Turn On] → 확인 창 한 번 → 약 5초 뒤 on. 원격 서버 환경에 `https_proxy=http://127.0.0.1:21000/`가 들어갔고, 옛 서버·CLI·SSH 세션은 꺼졌다.
@@ -264,7 +272,7 @@
   - 실제 Claude Code 로그인(구독)과 대화, Codex 로그인(Sign in with ChatGPT)과 대화가 됐다. 원격 로그의 경로: 맥을 거침 `api.anthropic.com`·`platform.claude.com`·`chatgpt.com`·`auth.openai.com`·`ab.chatgpt.com`·`chat.openai.com`, 원격에서 직접 `mcp-proxy.anthropic.com`(이후 기본 목록에 넣음)·datadog·`sdmntpr*.oaiusercontent.com`(이후 기본 목록에 넣음)·VS Code 자체 통신.
   - 없는 도메인 3개로 실패를 만들자 알림 하나에 묶여 나왔고, [Show in Setup] → ⑥에 3개와 [Relay] → 누른 도메인이 "Added by you"로 옮겨 갔다.
   - 창을 다시 로드하지 않고 13분 뒤(대기 연결 정리 10분이 지난 뒤) 요청 6개를 차례로 보내자 모두 0.3~0.4초에 응답했다(죽은 연결을 써서 3초를 기다린 요청이 없었다).
-- 남은 일: 원격 확장 제거 때 정리(`vscode:uninstall`), PC 쪽 상위 프록시(`http.proxy`·PAC) 따르기, 같은 원격 계정을 다른 PC가 중계 없이 쓸 때의 처리(먼저 다시 연결한 쪽 환경으로 서버가 뜬다).
+- 남은 일: PC 쪽 상위 프록시(`http.proxy`·PAC) 따르기, 같은 원격 계정을 다른 PC가 중계 없이 쓸 때의 처리(먼저 다시 연결한 쪽 환경으로 서버가 뜬다).
 
 ## 인터넷 중계 관문 시험 (2026-12-21)
 
@@ -321,6 +329,13 @@
   - 로컬 연결 서버 기록은 사용자 데이터 폴더별(`vscode-ssh-host-<호스트>-<commit>-...-es/data.json`)이라 격리 인스턴스와 기본 VS Code가 섞이지 않는다.
 - VS Code 1.151의 원격 공유 agent host(`code-<commit> --cli-data-dir ~/.vscode-server/cli agent host`)는 `remote.SSH.serverInstallPath`와 관계없이 실제 `~/.vscode-server`에서 돈다. 그것이 띄운 서버에는 중계 프록시 환경이 없다(2026-12-22).
 - 웹뷰 패널은 직렬화기를 등록하지 않으면 창을 다시 로드할 때 닫힌다.
+- 확장 제거 훅 `vscode:uninstall`(VS Code 1.151 공유 프로세스 코드와 2026-12-24 시험으로 확인)
+  - manifest `scripts["vscode:uninstall"]`은 `node <스크립트>` 꼴만 받는다. 스크립트 경로는 확장 설치 폴더 기준이다. `child_process.fork(script, ["--type=extension-post-uninstall"])`로 띄우고 5초가 지나면 끈다. 표준 출력은 info, 표준 오류는 error로 공유 프로세스 로그(`sharedprocess.log`)에 확장 ID·버전과 함께 남는다. `vscode` 모듈은 쓸 수 없다.
+  - 제거한 뒤 바로 돌지 않는다. VS Code(GUI)가 다음에 시작할 때 공유 프로세스가 제거 표시(`.obsolete`)된 폴더를 지우기 직전에 돈다. 같은 ID의 표시된 폴더 중 가장 높은 버전의 것만 돌고, 그 ID가 설치 목록에 없을 때만 돈다(업데이트로 지운 옛 버전에서는 돌지 않는다). CLI(`code --uninstall-extension`)는 훅을 부르지 않으므로 다음 GUI 실행 때 돈다.
+  - 훅이 끝나면 기본 프로필의 `globalStorage/<소문자 ID>`를 지운다. globalState(`state.vscdb`의 확장 ID 항목)는 지우지 않는다.
+  - 훅은 사용자 데이터 폴더 위치를 받지 못한다. 로컬 확장 호스트의 `globalStorageUri`는 프로필과 관계없이 `<userData>/User/globalStorage/<id>`이고, 프로필 설정은 `<userData>/User/profiles/<id>/settings.json`이다.
+  - Remote-SSH 0.128의 `remote.SSH.httpProxy`·`httpsProxy`는 범위가 없어(window) 프로필마다 따로 저장된다.
+  - CLI(`code --install-extension`)로 같은 버전을 다시 넣으면, 열린 창이 다시 로드 없이 새 확장을 켰다(지운 뒤 다시 설치한 경우).
 - 포트 전달 터널(`asExternalUri`)은 PC 쪽에서 닫은 것(FIN)을 원격에 전하지 않는다. 원격 쪽 닫힘은 PC에 전해진다(2026-12-23, 기록용 서버로 시험).
 
   | PC 쪽 동작 | 원격에 도착한 것 |

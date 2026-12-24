@@ -2,10 +2,24 @@
     "name": "ai-agent-for-airgap-env",
     "displayName": "AI Agent for Airgap Env",
     "description": "Runs the official Claude Code and Codex extensions on an air-gapped remote host and relays their internet access through your local machine.",
-    "publisher": "local",
+    "publisher": "gwondori",
     "version": "0.1.10",
     "license": "MIT",
     "icon": "media/icon.png",
+    "preview": true,
+    "categories": [
+        "AI",
+        "Other"
+    ],
+    "keywords": [
+        "air-gapped",
+        "airgap",
+        "offline",
+        "remote-ssh",
+        "proxy",
+        "claude code",
+        "codex"
+    ],
     "engines": {
         "vscode": "^1.94.0"
     },

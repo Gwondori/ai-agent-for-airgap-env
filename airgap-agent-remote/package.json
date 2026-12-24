@@ -2,7 +2,7 @@
     "name": "ai-agent-for-airgap-env-remote",
     "displayName": "AI Agent for Airgap Env (Remote)",
     "description": "Remote side of AI Agent for Airgap Env. The local extension installs it on the remote host.",
-    "publisher": "local",
+    "publisher": "gwondori",
     "version": "0.1.10",
     "license": "MIT",
     "icon": "media/icon.png",
@@ -24,7 +24,7 @@
                 "category": "Airgap Agent"
             },
             {
-                "command": "local.ai-agent-for-airgap-env-remote.inventory",
+                "command": "gwondori.ai-agent-for-airgap-env-remote.inventory",
                 "title": "Remote Inventory (internal)",
                 "category": "Airgap Agent"
             },
@@ -96,7 +96,7 @@
                     "when": "false"
                 },
                 {
-                    "command": "local.ai-agent-for-airgap-env-remote.inventory",
+                    "command": "gwondori.ai-agent-for-airgap-env-remote.inventory",
                     "when": "false"
                 },
                 {

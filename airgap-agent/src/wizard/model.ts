@@ -90,11 +90,15 @@ export interface OfficialStepView {
  * - moveOnThisHost: the remote folder is on a host with the same connection name as this window. Move from this window without opening the folder.
  * - moveToThisHost: this window opened the same path under a different connection name. Ask for confirmation, then move to this window's host.
  * - openAndMove: open that remote folder in this window (the window's folder changes) and continue the move. For a different host.
+ * - keepLocal: the folder is missing on this window's host and the user keeps the chats on this computer. They are no longer a pending task.
  */
-export type ConversationAction = 'moveHere' | 'moveOnThisHost' | 'moveToThisHost' | 'openAndMove';
+export type ConversationAction = 'moveHere' | 'moveOnThisHost' | 'moveToThisHost' | 'openAndMove' | 'keepLocal';
 
-/** State of a conversation history group. kept: finished, but files that differ from the remote host were left on the local machine. */
-export type ConversationStatus = 'pending' | 'opening' | 'moving' | 'moved' | 'kept' | 'failed';
+/**
+ * State of a conversation history group. kept: finished, but files that differ from the remote host were left on the local machine.
+ * left: not moved because the user chose to keep the folder's chats on this computer. Not a pending task, but can still be moved.
+ */
+export type ConversationStatus = 'pending' | 'opening' | 'moving' | 'moved' | 'kept' | 'left' | 'failed';
 
 /** (5) Conversation history group of one agent in one remote folder. */
 export interface AgentConversationsView {
@@ -132,6 +136,10 @@ export interface ConversationView {
     actions: ConversationAction[];
     /** Host name of this window to move to with moveToThisHost. */
     thisHost: string | undefined;
+    /** Host name on which the folder to move to was not found (deleted, renamed or moved). undefined if it exists or was not checked. */
+    missingOn: string | undefined;
+    /** The user chose to keep these chats on this computer. */
+    kept: boolean;
 }
 
 /** (5) Move conversation history. */
@@ -251,6 +259,10 @@ export interface WizardInput {
     conversations: ConversationInput[];
     official: OfficialStatus;
     relay: RelayStatus;
+    /** Remote folders (old shadow names) whose folder to move to on this window's host was not found. */
+    missingFolders: readonly string[];
+    /** Remote folders (old shadow names) whose chats the user keeps on this computer. */
+    keptLocal: readonly string[];
 }
 
 /** Request left when opening a remote folder to move from another window. The window that opens that folder continues moving its conversations. */

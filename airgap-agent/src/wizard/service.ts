@@ -22,7 +22,7 @@ import type { AgentConversationsView, AgentKind, ConversationAction, Conversatio
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 const BYTE_STEP = 1024;
 const DATE_LENGTH = 'YYYY-MM-DD'.length;
-const ACTIONS: readonly ConversationAction[] = ['moveHere', 'moveOnThisHost', 'moveToThisHost', 'openAndMove'];
+const ACTIONS: readonly ConversationAction[] = ['moveHere', 'moveOnThisHost', 'moveToThisHost', 'openAndMove', 'keepLocal'];
 /** Conversation history states counted as pending tasks. */
 const OPEN_STATUSES: readonly ConversationStatus[] = ['pending', 'failed'];
 /** Conversation history states in progress. The folder's buttons are hidden meanwhile. */
@@ -146,6 +146,22 @@ export function sameFolderOtherHost<T extends RemoteFolder>(item: ConversationOr
     return origin ? folders.find((folder) => folder.path === origin.path && !sameRemoteFolder(folder, origin)) : undefined;
 }
 
+/**
+ * Folder on this window's host that a remote folder's chats move to without changing the window's folder: the folder itself, the same path on a host with
+ * the same connection name, or the same path opened under another connection name. undefined if they can be moved only by opening the folder on another host.
+ */
+export function moveTargetHere(item: ConversationOrigin, folders: RemoteFolder[]): RemoteFolder | undefined {
+    const here = folderHere(item, folders);
+    if (here) {
+        return here;
+    }
+    const host = folderOnThisHost(item.origin, folders);
+    if (host && item.origin) {
+        return { authority: host.authority, path: item.origin.path };
+    }
+    return sameFolderOtherHost(item, folders);
+}
+
 function inputStatus(item: ConversationInput): ConversationStatus {
     return item.run?.status ?? (item.settled ? 'kept' : 'pending');
 }
@@ -157,13 +173,16 @@ export function isOpenInput(item: ConversationInput): boolean {
 
 /**
  * reachable means the group can be moved to this window's remote host; missingHere is an agent whose official extension is missing on that host.
+ * kept means the user keeps the folder's chats on this computer, so a group not moved yet is shown as left.
  * A group that waits for its extension shows only the install hint, not the message of an earlier attempt that stopped for the same reason.
  */
-function sourceView(item: ConversationInput, reachable: boolean, missingHere: readonly AgentKind[]): AgentConversationsView {
-    const status = inputStatus(item);
+function sourceView(item: ConversationInput, reachable: boolean, missingHere: readonly AgentKind[], kept: boolean): AgentConversationsView {
+    const base = inputStatus(item);
+    const left = kept && OPEN_STATUSES.includes(base);
+    const status: ConversationStatus = left ? 'left' : base;
     const missingExtension = reachable && OPEN_STATUSES.includes(status) && missingHere.includes(item.agent);
     const waitsForExtension = missingExtension && MOVE_NEEDS_EXTENSION.includes(item.agent);
-    const message = waitsForExtension ? undefined : (item.run?.message ?? (status === 'kept' ? KEPT_MESSAGE : undefined));
+    const message = waitsForExtension || left ? undefined : (item.run?.message ?? (status === 'kept' ? KEPT_MESSAGE : undefined));
     return { id: item.id, agent: item.agent, chats: item.chats, size: formatBytes(item.bytes), lastUsed: formatDate(item.lastModifiedMs), status, percent: item.run?.percent, message, missingExtension, waitsForExtension };
 }
 
@@ -176,21 +195,26 @@ export function agentsWaitingForExtension(installed: readonly RemoteExtensionInf
  * Builds one screen item from the groups that came from the same remote folder (shadow name). Buttons appear only when groups remain and none is in progress.
  * If windowBusy, a move is running in this window, so the button that changes the window's folder (openAndMove) is not shown.
  * missingHere is an agent whose official extension is missing on this window's remote host. Marked on groups that will move to this host.
+ * missing means the folder to move to on this window's host was not found. Then the card explains it and also offers to keep the chats on this computer.
+ * kept means the user chose that. The card is no longer a pending task, but its button still moves the chats.
  */
-function conversationView(shadowKey: string, items: ConversationInput[], folders: RemoteFolder[], blocked: boolean, windowBusy: boolean, missingHere: readonly AgentKind[]): ConversationView {
+function conversationView(shadowKey: string, items: ConversationInput[], folders: RemoteFolder[], blocked: boolean, windowBusy: boolean, missingHere: readonly AgentKind[], missing: boolean, kept: boolean): ConversationView {
     const target: ConversationOrigin = { shadowKey, origin: items.find((item) => item.origin)?.origin };
     const here = folderHere(target, folders);
     const onThisHost = here ? undefined : folderOnThisHost(target.origin, folders);
     const other = here || onThisHost ? undefined : sameFolderOtherHost(target, folders);
     const reachable = !blocked && (here !== undefined || onThisHost !== undefined || other !== undefined);
-    const sources = [...items].sort((a, b) => AGENT_ORDER.indexOf(a.agent) - AGENT_ORDER.indexOf(b.agent)).map((item) => sourceView(item, reachable, missingHere));
+    const sources = [...items].sort((a, b) => AGENT_ORDER.indexOf(a.agent) - AGENT_ORDER.indexOf(b.agent)).map((item) => sourceView(item, reachable, missingHere, kept));
     const known = target.origin ?? here;
     const actions: ConversationAction[] = [];
     const open = sources.some((source) => OPEN_STATUSES.includes(source.status));
+    const left = sources.some((source) => source.status === 'left');
     const busy = sources.some((source) => BUSY_STATUSES.includes(source.status));
     // If every remaining group waits for its official extension on this host, a move from here would do nothing, so the button appears once it is installed.
-    const movable = sources.some((source) => OPEN_STATUSES.includes(source.status) && !source.waitsForExtension);
-    if (!blocked && open && !busy) {
+    const movable = sources.some((source) => (OPEN_STATUSES.includes(source.status) || source.status === 'left') && !source.waitsForExtension);
+    const moveTarget = here ?? onThisHost ?? other;
+    const missingOn = reachable && missing && moveTarget && (open || left) ? hostLabel(moveTarget.authority) : undefined;
+    if (!blocked && (open || left) && !busy) {
         if (here) {
             if (movable) {
                 actions.push('moveHere');
@@ -207,6 +231,9 @@ function conversationView(shadowKey: string, items: ConversationInput[], folders
                 actions.push('openAndMove');
             }
         }
+        if (missingOn && open) {
+            actions.push('keepLocal');
+        }
     }
     return {
         id: shadowKey,
@@ -216,6 +243,8 @@ function conversationView(shadowKey: string, items: ConversationInput[], folders
         message: known ? undefined : UNKNOWN_ORIGIN_MESSAGE,
         actions,
         thisHost: other ? hostLabel(other.authority) : undefined,
+        missingOn,
+        kept: left,
     };
 }
 
@@ -234,7 +263,7 @@ function conversationsStep(input: WizardInput, blocked: boolean, missingHere: re
     // If this window is about to open another folder, the window will change soon, so no buttons are shown.
     const leaving = statuses.includes('opening');
     const windowBusy = statuses.some((status) => BUSY_STATUSES.includes(status));
-    const items = [...groupByFolder(visible)].map(([shadowKey, group]) => conversationView(shadowKey, group, input.remoteFolders, blocked || leaving, windowBusy, missingHere));
+    const items = [...groupByFolder(visible)].map(([shadowKey, group]) => conversationView(shadowKey, group, input.remoteFolders, blocked || leaving, windowBusy, missingHere, input.missingFolders.includes(shadowKey), input.keptLocal.includes(shadowKey)));
     const shown = items.flatMap((item) => item.sources.map((source) => source.status));
     let state: StepState = 'done';
     if (blocked && items.length > 0) {
@@ -390,7 +419,7 @@ function officialNeeded(view: WizardView): string[] {
  * Used to show the page once more in this window even if another window already showed it in this VS Code session.
  */
 export function hasWorkOnlyHere(view: WizardView): boolean {
-    const movableHere = view.conversations.items.some((item) => item.actions.some((action) => action !== 'openAndMove'));
+    const movableHere = view.conversations.items.some((item) => !item.kept && item.actions.some((action) => action !== 'openAndMove' && action !== 'keepLocal'));
     return movableHere || officialNeeded(view).length > 0 || view.remoteLegacy?.state === 'action' || view.relay?.pending === true;
 }
 

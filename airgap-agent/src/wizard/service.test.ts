@@ -7,7 +7,7 @@ import { officialItems } from '../official/service';
 import type { RelayStatus } from '../relay/model';
 
 import type { ConversationInput, WizardInput } from './model';
-import { agentsWaitingForExtension, buildWizardView, folderLabel, formatBytes, formatDate, groupByFolder, hasWorkOnlyHere, isNewRun, isOpenInput, matchPendingMove, needsAttention, parsePendingMove, parseWizardRequest, pendingChats, retentionWarning, shouldResetShownMarker, statusSummary } from './service';
+import { agentsWaitingForExtension, buildWizardView, folderLabel, moveTargetHere, formatBytes, formatDate, groupByFolder, hasWorkOnlyHere, isNewRun, isOpenInput, matchPendingMove, needsAttention, parsePendingMove, parseWizardRequest, pendingChats, retentionWarning, shouldResetShownMarker, statusSummary } from './service';
 
 const CLEAN: LegacyStatus = {
     installed: [],
@@ -54,7 +54,7 @@ function officialStatus(installed: Record<string, string>, runs: [OfficialAgent,
 const BOTH_INSTALLED = officialStatus({ 'anthropic.claude-code': '2.1.357', 'openai.chatgpt': '26.1218.51550' });
 
 function input(overrides: Partial<WizardInput> = {}): WizardInput {
-    return { legacy: CLEAN, legacyWorkspace: undefined, remoteFolders: [], conversations: [], official: UNKNOWN_OFFICIAL, relay: NO_RELAY, ...overrides };
+    return { legacy: CLEAN, legacyWorkspace: undefined, remoteFolders: [], conversations: [], official: UNKNOWN_OFFICIAL, relay: NO_RELAY, missingFolders: [], keptLocal: [], ...overrides };
 }
 
 describe('buildWizardView', () => {
@@ -143,6 +143,47 @@ describe('buildWizardView', () => {
         const moved = buildWizardView(input({ conversations: [conversation({ run: { status: 'moved', percent: 100 } })], official: BOTH_INSTALLED }));
         expect(moved.conversations.state).toBe('done');
         expect(moved.complete).toBe(true);
+    });
+});
+
+describe('a folder that is missing on this host', () => {
+    it('finds the folder the chats move to without changing the window', () => {
+        const item = { shadowKey: FOLDER, origin: ORIGIN };
+        expect(moveTargetHere(item, [ORIGIN])).toEqual(ORIGIN);
+        expect(moveTargetHere(item, [{ authority: ORIGIN.authority, path: '/home/u/other' }])).toEqual(ORIGIN);
+        const alias = { authority: 'ssh-remote+cm3588-ext', path: ORIGIN.path };
+        expect(moveTargetHere(item, [alias])).toEqual(alias);
+        expect(moveTargetHere(item, [{ authority: 'ssh-remote+far', path: '/x' }])).toBeUndefined();
+    });
+
+    it('explains it on the card and offers to move anyway or keep the chats here', () => {
+        const here = buildWizardView(input({ remoteFolders: [ORIGIN], conversations: [conversation(), codexChats()], missingFolders: [FOLDER], official: BOTH_INSTALLED }));
+        expect(here.conversations.items[0]).toMatchObject({ missingOn: 'cm3588-local', kept: false, actions: ['moveHere', 'keepLocal'] });
+        expect(here.conversations.state).toBe('action');
+        expect(needsAttention(here)).toBe(true);
+        expect(hasWorkOnlyHere(here)).toBe(true);
+        const onThisHost = buildWizardView(input({ remoteFolders: [{ authority: ORIGIN.authority, path: '/home/u/other' }], conversations: [conversation()], missingFolders: [FOLDER] }));
+        expect(onThisHost.conversations.items[0]).toMatchObject({ missingOn: 'cm3588-local', actions: ['moveOnThisHost', 'keepLocal'] });
+    });
+
+    it('leaves a folder on another host to the window that opens it', () => {
+        const view = buildWizardView(input({ remoteFolders: [{ authority: 'ssh-remote+far', path: '/x' }], conversations: [conversation()], missingFolders: [FOLDER] }));
+        expect(view.conversations.items[0]).toMatchObject({ missingOn: undefined, actions: ['openAndMove'] });
+    });
+
+    it('stops asking once the chats are kept on this computer, but can still move them', () => {
+        const kept = buildWizardView(input({ remoteFolders: [ORIGIN], conversations: [conversation(), codexChats({ run: { status: 'failed', message: 'boom' } })], missingFolders: [FOLDER], keptLocal: [FOLDER], official: BOTH_INSTALLED }));
+        const item = kept.conversations.items[0];
+        expect(item).toMatchObject({ kept: true, missingOn: 'cm3588-local', actions: ['moveHere'] });
+        expect(item.sources.map((source) => [source.status, source.message])).toEqual([['left', undefined], ['left', undefined]]);
+        expect(kept.conversations.state).toBe('done');
+        expect(kept.complete).toBe(true);
+        expect(needsAttention(kept)).toBe(false);
+        expect(hasWorkOnlyHere(kept)).toBe(false);
+        expect(statusSummary(kept)).toBeUndefined();
+        const moving = buildWizardView(input({ remoteFolders: [ORIGIN], conversations: [conversation({ run: { status: 'moving', percent: 10 } })], keptLocal: [FOLDER] }));
+        expect(moving.conversations.items[0]).toMatchObject({ kept: false, actions: [] });
+        expect(moving.conversations.items[0].sources[0].status).toBe('moving');
     });
 });
 
@@ -396,6 +437,7 @@ describe('parseWizardRequest', () => {
         expect(parseWizardRequest({ type: 'cleanRemote', path: '/etc' })).toEqual({ type: 'cleanRemote' });
         expect(parseWizardRequest({ type: 'move', id: '/l/a', action: 'openAndMove' })).toEqual({ type: 'move', id: '/l/a', action: 'openAndMove' });
         expect(parseWizardRequest({ type: 'move', id: '/l/a', action: 'moveOnThisHost' })).toEqual({ type: 'move', id: '/l/a', action: 'moveOnThisHost' });
+        expect(parseWizardRequest({ type: 'move', id: '/l/a', action: 'keepLocal' })).toEqual({ type: 'move', id: '/l/a', action: 'keepLocal' });
         expect(parseWizardRequest({ type: 'move', id: '/l/a', action: 'deleteAll' })).toBeUndefined();
         expect(parseWizardRequest({ type: 'move', action: 'moveHere' })).toBeUndefined();
         expect(parseWizardRequest({ type: 'eval' })).toBeUndefined();

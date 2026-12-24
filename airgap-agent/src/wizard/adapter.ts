@@ -37,6 +37,20 @@ const BACKUP_FOLDER_KEY = 'folder';
 const UNTITLED_SCHEME = 'untitled';
 /** Full name of the backup folder setting. Used in messages. */
 export const BACKUP_FOLDER_SETTING = `${BACKUP_SECTION}.${BACKUP_FOLDER_KEY}`;
+/**
+ * Remote folders (old shadow names) whose chats the user keeps on this computer. The chats are on this computer only, so it is not put in settings sync.
+ */
+const KEPT_LOCAL_STATE = 'airgapAgent.migration.keptLocal';
+
+/** Remote folders (old shadow names) whose chats the user keeps on this computer. */
+export function keptLocalFolders(context: vscode.ExtensionContext): string[] {
+    const value = context.globalState.get<unknown>(KEPT_LOCAL_STATE);
+    return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+export async function saveKeptLocalFolders(context: vscode.ExtensionContext, ids: readonly string[]): Promise<void> {
+    await context.globalState.update(KEPT_LOCAL_STATE, ids);
+}
 
 /** Remote workspace folder of this window. */
 export interface WindowRemoteFolder extends RemoteFolder {

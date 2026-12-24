@@ -29,7 +29,7 @@ import * as adapter from './adapter';
 import type { WindowRemoteFolder } from './adapter';
 import type { AgentKind, ConversationInput, ConversationRun, ConversationStatus, RelayAction, WizardInput, WizardView } from './model';
 import { renderWizardPage } from './page';
-import { agentsWaitingForExtension, buildWizardView, folderHere, folderOnThisHost, hasWorkOnlyHere, isNewRun, isOpenInput, matchPendingMove, needsAttention, parseWizardRequest, retentionWarning, sameFolderOtherHost, shouldResetShownMarker, statusSummary } from './service';
+import { agentsWaitingForExtension, buildWizardView, folderHere, groupByFolder, moveTargetHere, folderOnThisHost, hasWorkOnlyHere, isNewRun, isOpenInput, matchPendingMove, needsAttention, parseWizardRequest, retentionWarning, sameFolderOtherHost, shouldResetShownMarker, statusSummary } from './service';
 
 /** Command that opens the setup page. Also declared in package.json. */
 export const OPEN_SETUP_COMMAND = 'airgapAgent.openSetup';
@@ -70,6 +70,10 @@ export class SetupWizard implements vscode.Disposable {
     private readonly statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, STATUS_PRIORITY);
     /** Move state progressed in this window (per group ID). */
     private readonly runs = new Map<string, ConversationRun>();
+    /** Remote folders (old shadow names) whose folder to move to on this window's host was not found at the last check. */
+    private readonly missingFolders = new Set<string>();
+    /** Remote folders whose move the user started from a card that already said the folder is missing. Used once by the next move of that folder. */
+    private readonly acknowledgedMissing = new Set<string>();
     /** Groups whose move has started. Keeps showing the result even if they disappear from the local machine after moving. */
     private readonly started = new Map<string, ConversationInput>();
     private readonly storageDir: string;
@@ -271,6 +275,28 @@ export class SetupWizard implements vscode.Disposable {
             logger().warn(`could not look for old Codex conversations: ${err}`);
         }
         this.render();
+        await this.checkFolders();
+    }
+
+    /**
+     * Checks whether the folder each card moves to on this window's host still exists, so that a missing folder is explained on the card before the user clicks.
+     * Only FileNotFound counts as missing (see isMissingFolder). Cards that can be moved only by opening a folder on another host are checked in that window.
+     */
+    private async checkFolders(): Promise<void> {
+        const folders = adapter.remoteFolders();
+        const missing = new Set<string>();
+        for (const [shadowKey, group] of groupByFolder(this.conversationInputs().filter(isOpenInput))) {
+            const target = moveTargetHere({ shadowKey, origin: group.find((input) => input.origin)?.origin }, folders);
+            if (target && (await adapter.isMissingFolder(adapter.remoteFolderUri(target)))) {
+                missing.add(shadowKey);
+            }
+        }
+        if (missing.size === this.missingFolders.size && [...missing].every((id) => this.missingFolders.has(id))) {
+            return;
+        }
+        this.missingFolders.clear();
+        missing.forEach((id) => this.missingFolders.add(id));
+        this.render();
     }
 
     private conversationInputs(): ConversationInput[] {
@@ -292,7 +318,7 @@ export class SetupWizard implements vscode.Disposable {
     }
 
     private input(): WizardInput {
-        return { legacy: this.legacy.status(), legacyWorkspace: legacyWorkspaceRemote(adapter.workspaceFolderInfos()), remoteFolders: adapter.remoteFolders(), conversations: this.conversationInputs(), official: this.official.status(), relay: this.relay.status() };
+        return { legacy: this.legacy.status(), legacyWorkspace: legacyWorkspaceRemote(adapter.workspaceFolderInfos()), remoteFolders: adapter.remoteFolders(), conversations: this.conversationInputs(), official: this.official.status(), relay: this.relay.status(), missingFolders: [...this.missingFolders], keptLocal: adapter.keptLocalFolders(this.context) };
     }
 
     private view(): WizardView {
@@ -407,6 +433,14 @@ export class SetupWizard implements vscode.Disposable {
             this.render();
             return;
         }
+        if (action === 'keepLocal') {
+            await this.keepLocal(id);
+            return;
+        }
+        if (this.missingFolders.has(id)) {
+            // The card said the folder is missing, so the move goes on without asking again.
+            this.acknowledgedMissing.add(id);
+        }
         const origin = inputs.find((input) => input.origin)?.origin;
         const folders = adapter.remoteFolders();
         if (action === 'moveHere') {
@@ -481,7 +515,7 @@ export class SetupWizard implements vscode.Disposable {
         this.render();
         let prepared: Preparation;
         try {
-            prepared = await this.prepareMove(inputs, folder);
+            prepared = await this.prepareMove(folderId, inputs, folder);
         } catch (err) {
             logger().error(`preparing to move chats for ${folder.authority}:${folder.path} failed: ${err}`);
             prepared = { move: false, message: err instanceof Error ? err.message : String(err) };
@@ -497,6 +531,7 @@ export class SetupWizard implements vscode.Disposable {
             this.render();
             return;
         }
+        await this.setKeptLocal(folderId, false);
         // Groups that wait for their official extension on this host go back to their previous state; the setup page asks to install it first.
         const waiting = inputs.filter((input) => prepared.waiting.includes(input.agent));
         if (waiting.length > 0) {
@@ -512,9 +547,9 @@ export class SetupWizard implements vscode.Disposable {
      * Before moving, checks in turn the remote folder, remote extension, official extensions the move needs, Claude Code retention period, and backup folder.
      * waiting in the result lists agents whose groups are not moved because their official extension is missing on this host.
      */
-    private async prepareMove(inputs: ConversationInput[], folder: WindowRemoteFolder): Promise<Preparation> {
-        if (!(await this.confirmMissingFolder(folder))) {
-            return { move: false, message: `${folder.path} was not found on ${hostLabel(folder.authority)}. The chats stay on this computer until you move them.` };
+    private async prepareMove(folderId: string, inputs: ConversationInput[], folder: WindowRemoteFolder): Promise<Preparation> {
+        if (!(await this.folderReadyForMove(folderId, folder))) {
+            return { move: false };
         }
         const readiness = await waitForRemoteExtension(this.context);
         if (!readiness.ready) {
@@ -534,19 +569,40 @@ export class SetupWizard implements vscode.Disposable {
     }
 
     /**
-     * true if the folder exists on the remote host. If not (deleted or renamed), asks whether to move anyway.
+     * true if the move can go on: the folder exists, or the user started the move from a card that already said the folder is missing.
+     * Otherwise the move stops without a dialog, and the card explains that the folder is missing and offers Move Anyway and Keep on This Computer.
+     * This happens when the folder was opened from another window ([Open Here and Move]) or was deleted after the last check.
      * Conversation history is found by folder path, so it can be moved even if the folder is missing, and shows up if the folder is created again at that path.
      */
-    private async confirmMissingFolder(folder: WindowRemoteFolder): Promise<boolean> {
+    private async folderReadyForMove(folderId: string, folder: WindowRemoteFolder): Promise<boolean> {
+        const acknowledged = this.acknowledgedMissing.delete(folderId);
         if (!(await adapter.isMissingFolder(folder.uri))) {
+            this.missingFolders.delete(folderId);
             return true;
         }
-        const host = hostLabel(folder.authority);
-        const confirmed = await adapter.confirm(`${folder.path} was not found on ${host}.`, `Move its chats there anyway? Claude Code and Codex show them when a folder at this path is opened on ${host}. The copies on this computer are deleted once the move is checked.`, MOVE_ANYWAY_ACTION);
-        if (confirmed) {
+        this.missingFolders.add(folderId);
+        if (acknowledged) {
             logger().info(`moving chats for ${folder.authority}:${folder.path}, which does not exist on the remote host`);
+            return true;
         }
-        return confirmed;
+        logger().info(`${folder.authority}:${folder.path} does not exist on the remote host; the setup page asks what to do`);
+        return false;
+    }
+
+    /** Keeps the chats of a remote folder on this computer. They are no longer a pending task, and the card can still move them. */
+    private async keepLocal(folderId: string): Promise<void> {
+        await this.setKeptLocal(folderId, true);
+        this.render();
+    }
+
+    /** Records or clears the choice to keep a remote folder's chats on this computer. */
+    private async setKeptLocal(folderId: string, kept: boolean): Promise<void> {
+        const list = adapter.keptLocalFolders(this.context);
+        if (list.includes(folderId) === kept) {
+            return;
+        }
+        await adapter.saveKeptLocalFolders(this.context, kept ? [...list, folderId] : list.filter((id) => id !== folderId));
+        logger().info(kept ? `keeping the chats of ${folderId} on this computer` : `moving the chats of ${folderId} that were kept on this computer`);
     }
 
     /**

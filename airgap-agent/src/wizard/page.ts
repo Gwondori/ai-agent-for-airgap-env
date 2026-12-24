@@ -196,7 +196,7 @@ const SCRIPT = `
         }
     }
 
-    var ACTION_LABELS = { moveHere: 'Move Now', moveOnThisHost: 'Move Now', openAndMove: 'Open Here and Move' };
+    var ACTION_LABELS = { moveHere: 'Move Now', moveOnThisHost: 'Move Now', openAndMove: 'Open Here and Move', keepLocal: 'Keep on This Computer' };
     var AGENT_LABELS = { claude: 'Claude Code', codex: 'Codex' };
     var MISSING_LABELS = {
         claude: 'Claude Code is not installed on this remote host. The chats can be moved now, but install it above to continue them there.',
@@ -233,10 +233,16 @@ const SCRIPT = `
         if (item.message) {
             add(node, 'p', 'muted', item.message);
         }
+        if (item.kept) {
+            add(node, 'p', 'muted', 'Kept on this computer, so this page no longer asks about them. The button below still moves them.');
+        } else if (item.missingOn) {
+            add(node, 'p', 'warning-text', 'This folder is no longer on ' + item.missingOn + '. It may have been deleted, renamed or moved. You can still move the chats there: Claude Code and Codex show them again when a folder is created at this path. Or keep them on this computer.');
+        }
         if (item.actions.length > 0) {
             var row = actions(node);
             item.actions.forEach(function (action, index) {
-                var label = action === 'moveToThisHost' ? 'Move to ' + item.thisHost : ACTION_LABELS[action];
+                var moveNow = action === 'moveHere' || action === 'moveOnThisHost';
+                var label = action === 'moveToThisHost' ? 'Move to ' + item.thisHost : (moveNow && item.missingOn ? 'Move Anyway' : ACTION_LABELS[action]);
                 button(row, label, { type: 'move', id: item.id, action: action }, index > 0);
             });
         }

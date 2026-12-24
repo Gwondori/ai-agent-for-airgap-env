@@ -1,9 +1,9 @@
 /**
- * 처음 실행 마법사 로직. 순수 함수로만 구성하여 vscode 없이 테스트한다.
+ * Setup page logic. Built only from pure functions so it can be tested without vscode.
  *
- * 화면 상태 계산, 웹뷰 요청 검증, 상태 표시줄 문구, 자동으로 띄울지 판단을 맡는다.
- * 자동으로 띄우는 것은 VS Code 실행마다 한 번이다. "실행"은 이 확장이 켜진 창이 하나도 없다가 처음 켜진 때부터로 본다.
- * 다만 그 창에서만 할 수 있는 일(그 원격 폴더로 옮길 대화, 그 원격 호스트의 옛 Airlock 정리)이 있으면 그 창에서 한 번 더 띄운다.
+ * Handles view state computation, webview request validation, status bar text, and deciding whether to show the page automatically.
+ * The page is shown automatically once per VS Code session. A session starts when the first window with this extension enabled appears while no other such window exists.
+ * If there is something only that window can do (conversations to move to that remote folder, old Airlock cleanup on that remote host), the page is shown once more in that window.
  */
 
 import type { RetentionCheck } from '../claude-code/migration/model';
@@ -20,18 +20,18 @@ const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 const BYTE_STEP = 1024;
 const DATE_LENGTH = 'YYYY-MM-DD'.length;
 const ACTIONS: readonly ConversationAction[] = ['moveHere', 'moveOnThisHost', 'moveToThisHost', 'openAndMove'];
-/** 할 일로 보는 대화 기록 상태. */
+/** Conversation history states counted as pending tasks. */
 const OPEN_STATUSES: readonly ConversationStatus[] = ['pending', 'failed'];
-/** 진행 중인 대화 기록 상태. 그동안 그 폴더의 버튼은 감춘다. */
+/** Conversation history states in progress. The folder's buttons are hidden meanwhile. */
 const BUSY_STATUSES: readonly ConversationStatus[] = ['opening', 'moving'];
-/** 한 폴더 안에서 보여 주는 에이전트 순서. */
+/** Order in which agents are shown within a folder. */
 const AGENT_ORDER: readonly AgentKind[] = ['claude', 'codex'];
-/** 웹뷰 요청에서 받는 에이전트 이름. */
+/** Agent names accepted from webview requests. */
 const AGENT_NAMES: readonly AgentKind[] = ['claude', 'codex'];
 const KEPT_MESSAGE = 'Some files stayed on this computer because the remote host already has different files with the same names.';
-/** 보관 기간을 늘리라고 안내할 때 드는 예. CLI 가 오래 보관하려면 넣으라고 안내하는 값과 같다(약 10년). */
+/** Example value suggested when telling the user to extend the retention period. Same as the value that tells the CLI to keep conversations long (about 10 years). */
 const SUGGESTED_RETENTION_DAYS = 3650;
-/** 중계 상태별로 보여 줄 버튼. 첫 번째가 주 동작이다. */
+/** Buttons shown per relay state. The first is the primary action. */
 const RELAY_ACTIONS: Record<RelayState, RelayAction[]> = {
     unsupported: [],
     off: ['turnOn'],
@@ -53,13 +53,13 @@ const RELAY_STEP_STATES: Record<RelayState, StepState> = {
     error: 'warning',
 };
 const RELAY_ACTION_NAMES: readonly RelayAction[] = ['turnOn', 'turnOff', 'restart', 'newPort', 'editDomains', 'decline'];
-/** 폐쇄망 호스트에서 중계를 권할 때의 버튼. */
+/** Buttons when recommending the relay for an air-gapped host. */
 const RELAY_REQUIRED_ACTIONS: RelayAction[] = ['turnOn', 'decline'];
-/** 웹뷰가 보내는 도메인 글의 최대 길이(DNS 이름 253자에 대괄호와 `:포트`). */
+/** Maximum length of the domain text sent by the webview (253 chars for a DNS name plus brackets and `:port`). */
 const MAX_DOMAIN_TEXT = 262;
 const UNKNOWN_ORIGIN_MESSAGE = 'The remote folder these chats came from is unknown. Open that folder in a window and they are recognized there.';
 
-/** 사람이 읽는 크기. */
+/** Human-readable size. */
 export function formatBytes(bytes: number): string {
     let value = bytes;
     let unit = 0;
@@ -70,12 +70,12 @@ export function formatBytes(bytes: number): string {
     return unit === 0 ? `${value} ${BYTE_UNITS[unit]}` : `${value.toFixed(1)} ${BYTE_UNITS[unit]}`;
 }
 
-/** 날짜(YYYY-MM-DD, UTC). 시각이 없으면 빈 문자열. */
+/** Date (YYYY-MM-DD, UTC). Empty string if there is no time. */
 export function formatDate(ms: number): string {
     return ms > 0 ? new Date(ms).toISOString().slice(0, DATE_LENGTH) : '';
 }
 
-/** `호스트:경로` 형태의 원격 폴더 이름. */
+/** Remote folder name in the form `host:path`. */
 export function folderLabel(folder: RemoteFolder): string {
     return `${hostLabel(folder.authority)}:${folder.path}`;
 }
@@ -95,7 +95,7 @@ function settingsStep(input: WizardInput): SettingsStepView {
     const { blocked, settings } = input.legacy;
     let state: StepState = 'done';
     if (blocked) {
-        // 옛 확장이 실행 중인 창에서는 지워도 되돌리므로, 창을 다시 연 뒤에 정리한다.
+        // In a window where the old extension is running, it reverts the change even if removed, so cleanup happens after the window is reopened.
         state = 'waiting';
     } else if (settings.failed.length > 0) {
         state = 'warning';
@@ -115,10 +115,10 @@ function reloadStep(input: WizardInput): ReloadStepView {
     return { state: needed ? 'action' : 'done', reopenFolder: undefined };
 }
 
-/** 대화 기록을 옮길 원격 폴더. 원래 위치를 모르면 origin 이 없다. */
+/** Remote folder to move conversation history to. origin is absent if the original location is unknown. */
 type ConversationOrigin = Pick<ConversationInput, 'shadowKey' | 'origin'>;
 
-/** 대화 기록이 이 창의 원격 폴더와 같은 곳에서 왔으면 그 폴더. 원래 위치를 모르면 shadow 이름(해시)으로 찾는다. */
+/** The folder if the history came from the same place as one of this window's remote folders. If the original location is unknown, looks it up by shadow name (hash). */
 export function folderHere<T extends RemoteFolder>(item: ConversationOrigin, folders: T[]): T | undefined {
     const origin = item.origin;
     if (origin) {
@@ -127,12 +127,12 @@ export function folderHere<T extends RemoteFolder>(item: ConversationOrigin, fol
     return folders.find((folder) => legacyShadowDirName(folder.authority, folder.path) === item.shadowKey);
 }
 
-/** 원래 원격 폴더와 같은 연결 이름으로 연 이 창의 폴더. 있으면 원래 폴더를 열지 않고 이 창에서 옮길 수 있다. */
+/** Folder of this window opened with the same connection name as the original remote folder. If present, the move can run from this window without opening the original folder. */
 export function folderOnThisHost<T extends RemoteFolder>(origin: RemoteFolder | undefined, folders: T[]): T | undefined {
     return origin ? folders.find((folder) => sameRemoteHost(folder, origin)) : undefined;
 }
 
-/** 같은 경로를 다른 연결 이름으로 연 이 창의 폴더. 같은 서버를 여러 별칭으로 쓰는 경우다. */
+/** Folder of this window that opens the same path under a different connection name. Happens when the same server is used through several aliases. */
 export function sameFolderOtherHost<T extends RemoteFolder>(item: ConversationOrigin, folders: T[]): T | undefined {
     const origin = item.origin;
     return origin ? folders.find((folder) => folder.path === origin.path && !sameRemoteFolder(folder, origin)) : undefined;
@@ -142,12 +142,12 @@ function inputStatus(item: ConversationInput): ConversationStatus {
     return item.run?.status ?? (item.settled ? 'kept' : 'pending');
 }
 
-/** 아직 옮기지 않았거나 실패한 묶음인지. 폴더의 버튼이 옮기는 대상이다. */
+/** Whether the group has not been moved yet or failed. These are what the folder's button moves. */
 export function isOpenInput(item: ConversationInput): boolean {
     return OPEN_STATUSES.includes(inputStatus(item));
 }
 
-/** reachable 은 이 묶음을 이 창의 원격 호스트로 옮길 수 있다는 뜻이고, missingHere 는 그 호스트에 공식 확장이 없는 에이전트다. */
+/** reachable means the group can be moved to this window's remote host; missingHere is an agent whose official extension is missing on that host. */
 function sourceView(item: ConversationInput, reachable: boolean, missingHere: readonly AgentKind[]): AgentConversationsView {
     const status = inputStatus(item);
     const message = item.run?.message ?? (status === 'kept' ? KEPT_MESSAGE : undefined);
@@ -156,9 +156,9 @@ function sourceView(item: ConversationInput, reachable: boolean, missingHere: re
 }
 
 /**
- * 같은 원격 폴더(shadow 이름)에서 온 묶음들을 한 화면 항목으로 만든다. 남은 묶음이 있고 진행 중인 것이 없을 때만 버튼을 둔다.
- * windowBusy 면 이 창에서 옮기는 중이므로 창의 폴더를 바꾸는 버튼(openAndMove)은 두지 않는다.
- * missingHere 는 이 창의 원격 호스트에 공식 확장이 없는 에이전트다. 이 호스트로 옮길 묶음에 표시한다.
+ * Builds one screen item from the groups that came from the same remote folder (shadow name). Buttons appear only when groups remain and none is in progress.
+ * If windowBusy, a move is running in this window, so the button that changes the window's folder (openAndMove) is not shown.
+ * missingHere is an agent whose official extension is missing on this window's remote host. Marked on groups that will move to this host.
  */
 function conversationView(shadowKey: string, items: ConversationInput[], folders: RemoteFolder[], blocked: boolean, windowBusy: boolean, missingHere: readonly AgentKind[]): ConversationView {
     const target: ConversationOrigin = { shadowKey, origin: items.find((item) => item.origin)?.origin };
@@ -196,7 +196,7 @@ function conversationView(shadowKey: string, items: ConversationInput[], folders
     };
 }
 
-/** 묶음을 원격 폴더(shadow 이름)별로 모은다. 처음 나온 순서를 지킨다. */
+/** Collects groups by remote folder (shadow name), keeping first-seen order. */
 export function groupByFolder(items: ConversationInput[]): Map<string, ConversationInput[]> {
     const groups = new Map<string, ConversationInput[]>();
     for (const item of items) {
@@ -208,7 +208,7 @@ export function groupByFolder(items: ConversationInput[]): Map<string, Conversat
 function conversationsStep(input: WizardInput, blocked: boolean, missingHere: readonly AgentKind[]): ConversationsStepView {
     const visible = input.conversations.filter((item) => !item.settled || item.run);
     const statuses = input.conversations.map(inputStatus);
-    // 이 창이 다른 폴더를 열러 가는 중이면 창이 곧 바뀌므로 어떤 버튼도 두지 않는다.
+    // If this window is about to open another folder, the window will change soon, so no buttons are shown.
     const leaving = statuses.includes('opening');
     const windowBusy = statuses.some((status) => BUSY_STATUSES.includes(status));
     const items = [...groupByFolder(visible)].map(([shadowKey, group]) => conversationView(shadowKey, group, input.remoteFolders, blocked || leaving, windowBusy, missingHere));
@@ -224,20 +224,20 @@ function conversationsStep(input: WizardInput, blocked: boolean, missingHere: re
     return { state, blocked, items };
 }
 
-/** 화면의 모든 에이전트별 묶음. */
+/** All per-agent groups on the screen. */
 function allSources(view: WizardView): AgentConversationsView[] {
     return view.conversations.items.flatMap((item) => item.sources);
 }
 
-/** 원격 상태를 알면 이 창의 원격 호스트에 공식 확장이 없는 에이전트. 모르면 빈 목록이다. */
+/** If the remote state is known, agents whose official extension is missing on this window's remote host. Empty list if unknown. */
 function missingOnThisHost(status: OfficialStatus): AgentKind[] {
     return status.known ? status.items.filter((item) => item.version === undefined).map((item) => item.agent) : [];
 }
 
 /**
- * ④ 원격에 Claude Code·Codex 설치. 원격 상태를 모르면 undefined.
- * 원격에 없는 확장은 할 일이다(마법사를 자동으로 띄운다). 사용자가 쓰지 않는다고 한 확장은 선택으로 둔다.
- * 다만 이 창에서 이 원격 호스트로 옮길 대화가 그 확장을 기다리면 쓰지 않는다고 했어도 할 일이다.
+ * (4) Install Claude Code and Codex on the remote host. undefined if the remote state is unknown.
+ * An extension missing on the remote host is a pending task (the setup page is shown automatically). An extension the user marked as unused is optional.
+ * However, if a conversation to move from this window to this remote host is waiting for that extension, it is a pending task even if marked as unused.
  */
 export function officialStep(status: OfficialStatus, blocked: boolean, conversations: ConversationsStepView): OfficialStepView | undefined {
     if (!status.known) {
@@ -264,7 +264,7 @@ export function officialStep(status: OfficialStatus, blocked: boolean, conversat
     const missing = items.filter((item) => item.version === undefined);
     let state: StepState = 'done';
     if (missing.length === 0) {
-        // 둘 다 설치되어 있다.
+        // Both are installed.
     } else if (blocked) {
         state = 'waiting';
     } else if (missing.some((item) => item.error !== undefined)) {
@@ -308,9 +308,9 @@ function remoteLegacyStep(input: WizardInput): RemoteLegacyStepView | undefined 
 }
 
 /**
- * ⑦ 인터넷 중계. Remote-SSH 창이 아니면 undefined.
- * 꺼져 있고 원격이 인터넷에 직접 닿지 않으면(blocked) 사용자가 쓰지 않기로 하지 않은 한 꼭 할 일로 본다.
- * 인터넷이 되거나, 다른 프록시를 쓰거나, 아직 모르면 선택으로 둔다.
+ * (7) Internet relay. undefined if this is not a Remote-SSH window.
+ * If the relay is off and the remote host cannot reach the internet directly (blocked), it is a required task unless the user chose not to use it.
+ * If the internet is reachable, another proxy is used, or the state is not known yet, it is optional.
  */
 export function relayStep(status: RelayStatus): RelayStepView | undefined {
     if (status.state === 'unsupported' || !status.host) {
@@ -324,7 +324,7 @@ export function relayStep(status: RelayStatus): RelayStepView | undefined {
     return { state, relay: status.state, host: status.host, port: status.port, standby: status.proxy === 'standby', internet: status.internet, message: status.message, busy: status.busy, pending, actions, builtInDomains: [...BUILT_IN_RELAY_DOMAINS], addedDomains: status.addedDomains, blocked };
 }
 
-/** 마법사 화면 상태를 만든다. */
+/** Builds the setup page view state. */
 
 export function buildWizardView(input: WizardInput): WizardView {
     const legacy = legacyStep(input);
@@ -340,32 +340,32 @@ export function buildWizardView(input: WizardInput): WizardView {
     return { legacy, settings, reload, official, conversations, remoteLegacy, relay, complete };
 }
 
-/** 남은 대화 수(옮기지 않았거나 실패한 묶음). */
+/** Number of remaining conversations (groups not moved or failed). */
 export function pendingChats(view: WizardView): number {
     return allSources(view).filter((source) => OPEN_STATUSES.includes(source.status)).reduce((sum, source) => sum + source.chats, 0);
 }
 
-/** 사용자에게 알려야 할 일이 있는지. 마법사를 자동으로 띄울 때 쓴다. */
+/** Whether there is something to tell the user. Used when showing the setup page automatically. */
 export function needsAttention(view: WizardView): boolean {
     return view.legacy.state === 'action' || allSources(view).some((source) => OPEN_STATUSES.includes(source.status)) || officialNeeded(view).length > 0 || view.remoteLegacy?.state === 'action' || view.relay?.pending === true;
 }
 
-/** 원격에 설치해야 하는 공식 확장 이름. */
+/** Names of the official extensions that need to be installed on the remote host. */
 function officialNeeded(view: WizardView): string[] {
     return view.official?.items.filter((item) => item.needed).map((item) => item.name) ?? [];
 }
 
 /**
- * 이 창에서 바로 할 수 있는 일이 있는지. 창의 폴더를 바꾸지 않고 이 원격 호스트로 옮길 대화, 이 원격 호스트에 없는 공식 확장,
- * 이 원격 호스트의 옛 Airlock 정리가 그렇다.
- * 이번 VS Code 실행에서 다른 창이 마법사를 이미 띄웠어도 이 창에서 한 번 더 띄우는 데 쓴다.
+ * Whether there is something that can be done right from this window: conversations that can move to this remote host without changing the window's folder, official extensions missing on this remote host,
+ * and old Airlock cleanup on this remote host.
+ * Used to show the page once more in this window even if another window already showed it in this VS Code session.
  */
 export function hasWorkOnlyHere(view: WizardView): boolean {
     const movableHere = view.conversations.items.some((item) => item.actions.some((action) => action !== 'openAndMove'));
     return movableHere || officialNeeded(view).length > 0 || view.remoteLegacy?.state === 'action' || view.relay?.pending === true;
 }
 
-/** 상태 표시줄 항목. 알릴 것이 없으면 undefined. */
+/** Status bar item. undefined if there is nothing to report. */
 export function statusSummary(view: WizardView): StatusSummary | undefined {
     if (view.legacy.state === 'action') {
         return { text: '$(warning) Remove old Airlock', tooltip: 'AI Agent for Airgap Env is paused until the old Airlock extension is removed. Click to open the setup.', warning: true };
@@ -399,7 +399,7 @@ export function statusSummary(view: WizardView): StatusSummary | undefined {
     return relaySummary(view.relay);
 }
 
-/** 상태 표시줄의 중계 항목. 다른 할 일이 없을 때 보인다. 꺼져 있으면 undefined. */
+/** Relay item in the status bar. Shown when there is no other pending task. undefined if the relay is off. */
 function relaySummary(relay: RelayStepView | undefined): StatusSummary | undefined {
     switch (relay?.relay) {
         case 'off':
@@ -419,7 +419,7 @@ function relaySummary(relay: RelayStepView | undefined): StatusSummary | undefin
     }
 }
 
-/** 웹뷰 요청을 검증한다. 형식이 다르면 undefined. */
+/** Validates a webview request. undefined if the format is wrong. */
 export function parseWizardRequest(raw: unknown): WizardRequest | undefined {
     const message = raw as { type?: unknown; id?: unknown; action?: unknown; domain?: unknown; agent?: unknown } | null;
     switch (message?.type) {
@@ -444,20 +444,20 @@ export function parseWizardRequest(raw: unknown): WizardRequest | undefined {
     }
 }
 
-/** 다른 창이 살아 있다는 표시 중 하나도 최근 것이 없으면 새 VS Code 실행으로 본다. */
+/** If none of the other windows' alive markers is recent, this is treated as a new VS Code session. */
 export function isNewRun(otherWindowTimes: number[], now: number, aliveMs: number): boolean {
     return !otherWindowTimes.some((time) => now - time < aliveMs);
 }
 
 /**
- * "이번 실행에 이미 띄움" 표시를 지워도 되는지. 표시를 만든 창이 더 이상 살아 있지 않으면 지난 실행의 표시다.
- * 창은 살아 있다는 표시를 먼저 남긴 뒤 띄움 표시를 만드므로, 함께 복원된 창이 방금 만든 표시는 지우지 않는다.
+ * Whether the 'already shown in this session' marker can be removed. If the window that created it is no longer alive, it is a marker from a previous session.
+ * A window writes its alive marker before the shown marker, so a marker just created by a window restored together with this one is not removed.
  */
 export function shouldResetShownMarker(claimer: string | undefined, aliveWindowIds: string[]): boolean {
     return claimer !== undefined && !aliveWindowIds.includes(claimer);
 }
 
-/** 다른 창이 남긴 이전 요청을 검증한다. 형식이 다르면 undefined. */
+/** Validates a move request left by another window. undefined if the format is wrong. */
 export function parsePendingMove(text: string): PendingMove | undefined {
     try {
         const value = JSON.parse(text) as Partial<PendingMove> | null;
@@ -466,12 +466,12 @@ export function parsePendingMove(text: string): PendingMove | undefined {
             return { id: value.id, folder: { authority: folder.authority, path: folder.path }, requestedAt: value.requestedAt as number };
         }
     } catch {
-        // 형식이 다르면 요청이 없는 것으로 본다.
+        // If the format is wrong, treat it as no request.
     }
     return undefined;
 }
 
-/** 이전 요청이 이 창의 원격 폴더를 위한 것이고 오래되지 않았으면 그 폴더를 반환한다. */
+/** Returns the folder if the move request is for this window's remote folder and is not stale. */
 export function matchPendingMove<T extends RemoteFolder>(pending: PendingMove | undefined, folders: T[], now: number, maxAgeMs: number): T | undefined {
     if (!pending || now - pending.requestedAt > maxAgeMs) {
         return undefined;
@@ -479,7 +479,7 @@ export function matchPendingMove<T extends RemoteFolder>(pending: PendingMove | 
     return folders.find((folder) => sameRemoteFolder(folder, pending.folder));
 }
 
-/** 원격 CLI 가 옮긴 대화를 지울 수 있다는 확인 창 문구. settingsFile 은 사용자가 보관 기간을 바꿀 설정 파일이다(관리자 정책이면 없다). */
+/** Confirmation text saying the remote CLI may delete moved conversations. settingsFile is the settings file where the user can change the retention period (absent under an administrator policy). */
 export interface RetentionWarning {
     message: string;
     detail: string;
@@ -487,8 +487,8 @@ export interface RetentionWarning {
 }
 
 /**
- * 옮길 대화 가운데 원격 CLI 의 보관 기간(cleanupPeriodDays)보다 오래 쓰지 않은 것이 있을 때 보여 줄 문구.
- * 이 확장은 Claude 설정을 바꾸지 않으므로 무엇이 지워지는지와 어디서 바꾸는지만 알린다.
+ * Text shown when some conversations to move have not been used for longer than the remote CLI's retention period (cleanupPeriodDays).
+ * This extension does not change Claude settings, so it only tells what gets deleted and where to change it.
  */
 export function retentionWarning(check: RetentionCheck, host: string): RetentionWarning {
     const { days, source, file, userSettingsFile } = check.retention;

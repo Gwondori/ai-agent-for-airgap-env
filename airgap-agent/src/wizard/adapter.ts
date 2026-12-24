@@ -1,9 +1,9 @@
 /**
- * 처음 실행 마법사 입출력. 창 사이에서 나누는 상태는 이 확장 저장소의 파일로 주고받는다.
+ * Setup page I/O. State shared between windows is exchanged through files in this extension's storage.
  *
- * - 창이 살아 있다는 표시(`windows/<창 ID>.alive`): 주기적으로 갱신해, 다른 창이 없을 때 켜진 창이 새 VS Code 실행임을 안다.
- * - 이번 실행에 마법사를 띄웠다는 표시: 먼저 만든 창 하나만 띄운다.
- * - 이전 요청: 원격 폴더를 새 창으로 열 때 남기고, 그 폴더를 연 창이 이어서 옮긴다.
+ * - Window alive marker (`windows/<window ID>.alive`): refreshed periodically so that, when there is no other window, the window that starts knows it is a new VS Code session.
+ * - Marker that the setup page was shown in this session: only the window that creates it first shows the page.
+ * - Move request: left when opening a remote folder in a new window; the window that opens that folder continues the move.
  */
 
 import { constants as fsConstants, unlinkSync } from 'node:fs';
@@ -24,46 +24,46 @@ import { parsePendingMove } from './service';
 
 const ALIVE_SUFFIX = '.alive';
 const ALREADY_EXISTS = 'EEXIST';
-/** 창 ID 에서 파일 이름에 쓸 수 없는 글자. */
+/** Characters in a window ID that cannot be used in a file name. */
 const UNSAFE_NAME = /[^A-Za-z0-9-]/g;
 const OPEN_FOLDER_COMMAND = 'vscode.openFolder';
-/** vscode.FileSystemError 의 code. */
+/** Code of vscode.FileSystemError. */
 const FILE_NOT_FOUND = 'FileNotFound';
 const RELOAD_WINDOW_COMMAND = 'workbench.action.reloadWindow';
-/** 대화 이전 백업 설정. package.json 의 contributes.configuration 과 맞춘다. */
+/** Backup settings for conversation moves. Kept in sync with contributes.configuration in package.json. */
 const BACKUP_SECTION = 'airgapAgent.migration.backup';
 const BACKUP_ENABLED_KEY = 'enabled';
 const BACKUP_FOLDER_KEY = 'folder';
 const UNTITLED_SCHEME = 'untitled';
-/** 백업 폴더 설정의 전체 이름. 안내 문구에 쓴다. */
+/** Full name of the backup folder setting. Used in messages. */
 export const BACKUP_FOLDER_SETTING = `${BACKUP_SECTION}.${BACKUP_FOLDER_KEY}`;
 
-/** 이 창의 원격 워크스페이스 폴더. */
+/** Remote workspace folder of this window. */
 export interface WindowRemoteFolder extends RemoteFolder {
     uri: vscode.Uri;
 }
 
-/** 이 창이 연 원격 폴더들. */
+/** Remote folders opened in this window. */
 export function remoteFolders(): WindowRemoteFolder[] {
     return (vscode.workspace.workspaceFolders ?? []).filter((folder) => folder.uri.scheme === REMOTE_SCHEME).map((folder) => ({ authority: folder.uri.authority, path: folder.uri.path, uri: folder.uri }));
 }
 
-/** 이 창의 워크스페이스 폴더 정보. 옛 Airlock 워크스페이스인지 판단하는 데 쓴다. */
+/** Workspace folder info of this window. Used to decide whether it is an old Airlock workspace. */
 export function workspaceFolderInfos(): WorkspaceFolderInfo[] {
     return (vscode.workspace.workspaceFolders ?? []).map((folder) => ({ scheme: folder.uri.scheme, authority: folder.uri.authority, path: folder.uri.path, fsPath: folder.uri.fsPath }));
 }
 
-/** 원격 폴더 URI. */
+/** Remote folder URI. */
 export function remoteFolderUri(folder: RemoteFolder): vscode.Uri {
     return vscode.Uri.from({ scheme: REMOTE_SCHEME, authority: folder.authority, path: folder.path });
 }
 
-/** 이 창의 ID. VS Code 가 창마다 정하는 세션 ID 를 파일 이름으로 쓸 수 있게 바꾼다. */
+/** ID of this window. Converts the per-window session ID chosen by VS Code into a usable file name. */
 export function windowId(): string {
     return vscode.env.sessionId.replace(UNSAFE_NAME, '_');
 }
 
-/** 창이 살아 있다는 표시를 주기적으로 갱신한다. 창이 닫히면 지운다. */
+/** Refreshes the window alive marker periodically. Removes it when the window closes. */
 export class WindowHeartbeat implements vscode.Disposable {
     private timer: NodeJS.Timeout | undefined;
     private readonly file: string;
@@ -78,13 +78,13 @@ export class WindowHeartbeat implements vscode.Disposable {
         this.timer = setInterval(() => void this.touch(), this.intervalMs);
     }
 
-    /** 창이 닫힐 때 표시를 지운다. 확장 호스트가 곧 끝나므로 비동기 작업을 기다리지 않도록 동기로 지운다. */
+    /** Removes the marker when the window closes. The extension host ends soon, so it is removed synchronously without waiting for async work. */
     dispose(): void {
         clearInterval(this.timer);
         try {
             unlinkSync(this.file);
         } catch {
-            // 이미 없으면 그대로 둔다.
+            // Leave as is if it is already gone.
         }
     }
 
@@ -99,13 +99,13 @@ export class WindowHeartbeat implements vscode.Disposable {
     }
 }
 
-/** 다른 창이 마지막으로 살아 있다고 표시한 시각. */
+/** Time another window last marked itself alive. */
 export interface WindowMark {
     id: string;
     time: number;
 }
 
-/** 다른 창들의 살아 있다는 표시. 오래된 표시(비정상 종료한 창)는 지운다. */
+/** Alive markers of other windows. Removes stale markers (from windows that exited abnormally). */
 export async function otherWindows(dir: string, ownId: string, discardMs: number): Promise<WindowMark[]> {
     let names: string[];
     try {
@@ -133,13 +133,13 @@ export async function otherWindows(dir: string, ownId: string, discardMs: number
     return marks;
 }
 
-/** "이번 실행에 띄움" 표시를 만든 창의 ID. 표시가 없으면 undefined. */
+/** ID of the window that created the 'shown in this session' marker. undefined if there is no marker. */
 export async function readShownMarker(file: string): Promise<string | undefined> {
     const text = await readTextFile(file);
     return text?.trim();
 }
 
-/** "이번 실행에 띄움" 표시를 이 창의 ID 로 만든다. 다른 창이 먼저 만들었으면 false. */
+/** Creates the 'shown in this session' marker with this window's ID. false if another window created it first. */
 export async function claimShownMarker(file: string, id: string): Promise<boolean> {
     await mkdir(path.dirname(file), { recursive: true });
     try {
@@ -169,8 +169,8 @@ export async function writePendingMove(file: string, pending: PendingMove): Prom
 }
 
 /**
- * 폴더가 없다고 확인됐는지. 없거나 폴더가 아니면 true. 연결 오류 등 다른 이유로 확인하지 못하면 false 로 보고 다음 단계에서 실제 오류가 드러나게 한다.
- * 원격 폴더는 그 호스트에 연결된 창에서만 확인할 수 있다.
+ * Whether the folder was confirmed missing. true if it does not exist or is not a folder. false if it could not be checked for another reason, such as a connection error, so the real error shows up in the next step.
+ * A remote folder can be checked only from a window connected to that host.
  */
 export async function isMissingFolder(uri: vscode.Uri): Promise<boolean> {
     try {
@@ -184,7 +184,7 @@ export async function isMissingFolder(uri: vscode.Uri): Promise<boolean> {
     }
 }
 
-/** 원격 폴더를 연다. newWindow 가 false 면 이 창에서 연다. */
+/** Opens a remote folder. If newWindow is false, opens it in this window. */
 export async function openRemoteFolder(uri: vscode.Uri, newWindow: boolean): Promise<void> {
     await vscode.commands.executeCommand(OPEN_FOLDER_COMMAND, uri, newWindow ? { forceNewWindow: true } : { forceReuseWindow: true });
 }
@@ -193,17 +193,17 @@ export async function reloadWindow(): Promise<void> {
     await vscode.commands.executeCommand(RELOAD_WINDOW_COMMAND);
 }
 
-/** 모달 확인 창. 사용자가 action 을 고르면 true. */
+/** Modal confirmation. true if the user picks action. */
 export async function confirm(message: string, detail: string, action: string): Promise<boolean> {
     return (await vscode.window.showWarningMessage(message, { modal: true, detail }, action)) === action;
 }
 
-/** 동작을 여럿 둔 확인 창. 고른 동작을 반환하고, 닫으면 undefined. */
+/** Confirmation with several actions. Returns the chosen action, or undefined if dismissed. */
 export async function choose(message: string, detail: string, actions: string[]): Promise<string | undefined> {
     return vscode.window.showWarningMessage(message, { modal: true, detail }, ...actions);
 }
 
-/** 원격 파일을 편집기로 연다. 없으면 그 경로의 제목 없는 문서로 열어, 사용자가 저장하면 만들어지게 한다. */
+/** Opens a remote file in the editor. If it does not exist, opens an untitled document at that path so it is created when the user saves. */
 export async function openRemoteFile(uri: vscode.Uri): Promise<void> {
     try {
         await vscode.workspace.fs.stat(uri);
@@ -213,7 +213,7 @@ export async function openRemoteFile(uri: vscode.Uri): Promise<void> {
     }
 }
 
-/** 대화 이전 백업 설정. folder 는 PC 의 절대경로로 바꾼 값이고, 비었거나 절대경로가 아니면 undefined. raw 는 설정에 적힌 값이다. */
+/** Backup settings for conversation moves. folder is the value resolved to an absolute path on the local machine, or undefined if empty or not absolute. raw is the value written in the settings. */
 export interface BackupSettings {
     enabled: boolean;
     folder: string | undefined;
@@ -226,19 +226,19 @@ export function backupSettings(): BackupSettings {
     return { enabled: config.get<boolean>(BACKUP_ENABLED_KEY) === true, folder: resolveBackupFolder(raw, os.homedir(), path), raw: typeof raw === 'string' ? raw : '' };
 }
 
-/** 고른 백업 폴더를 사용자 설정에 저장한다. */
+/** Saves the chosen backup folder to the user settings. */
 export async function saveBackupFolder(folder: string): Promise<void> {
     await vscode.workspace.getConfiguration(BACKUP_SECTION).update(BACKUP_FOLDER_KEY, folder, vscode.ConfigurationTarget.Global);
 }
 
-/** PC 의 폴더를 고르게 한다. 원격 창에서도 PC 의 파일 창을 열도록 file 스킴으로 시작한다. 고르지 않으면 undefined. */
+/** Lets the user pick a folder on the local machine. Starts from the file scheme so the local file dialog opens even in a remote window. undefined if none is chosen. */
 export async function pickLocalFolder(title: string, openLabel: string): Promise<string | undefined> {
     const picked = await vscode.window.showOpenDialog({ title, openLabel, canSelectFiles: false, canSelectFolders: true, canSelectMany: false, defaultUri: vscode.Uri.file(os.homedir()) });
     const uri = picked?.[0];
     return uri?.scheme === 'file' ? uri.fsPath : undefined;
 }
 
-/** 폴더를 만들고 쓸 수 있는지 확인한다. 쓸 수 있으면 undefined, 아니면 이유. */
+/** Checks that the folder can be created and written to. undefined if it can, otherwise the reason. */
 export async function checkWritableFolder(dir: string): Promise<string | undefined> {
     try {
         await mkdir(dir, { recursive: true });

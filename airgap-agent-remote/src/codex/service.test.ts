@@ -6,7 +6,7 @@ const HOME = '/home/u';
 const THREAD = '01a16d47-0ecb-79b2-8d0d-fd4ea7e6efcf';
 const ROLLOUT = `sessions/2026/10/24/rollout-2026-10-24T18-38-55-${THREAD}.jsonl.zst`;
 
-/** 실제 경로가 입력과 같은 파일시스템. */
+/** File system whose real path is the same as the input. */
 function identity(value: string): string {
     return value;
 }

@@ -45,7 +45,7 @@ function relayStatus(overrides: Partial<RelayStatus> = {}): RelayStatus {
 
 const UNKNOWN_OFFICIAL: OfficialStatus = { known: false, host: undefined, items: [] };
 
-/** 원격에 설치된 공식 확장(ID → 버전)과 이 창의 설치 시도로 만든 원격 상태. */
+/** Official extensions installed on the remote host (ID -> version) and the remote state built from install attempts in this window. */
 function officialStatus(installed: Record<string, string>, runs: [OfficialAgent, InstallRun][] = [], notUsed: string[] = []): OfficialStatus {
     return { known: true, host: 'cm3588-local', items: officialItems(Object.entries(installed).map(([id, version]) => ({ id, version })), new Map(runs), notUsed) };
 }

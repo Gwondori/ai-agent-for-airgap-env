@@ -1,6 +1,6 @@
 /**
- * 옛 Airlock 감지·정리의 OS/vscode 어댑터. 설치된 확장, 공식 확장 사용자 설정, 옛 저장소 파일을 읽고 쓰고,
- * 원격 호스트에 남은 옛 흔적은 원격 확장 명령으로 묻고 정리한다.
+ * OS/vscode adapter for detecting and cleaning up old Airlock. Reads and writes installed extensions, official extension user settings and old storage files,
+ * and asks the remote extension about and cleans up old Airlock leftovers on the remote host.
  */
 
 import { readdir, readFile } from 'node:fs/promises';
@@ -19,23 +19,23 @@ const CLAUDE_WRAPPER_KEY = 'claudeProcessWrapper';
 const CLAUDE_ENVIRONMENT_KEY = 'environmentVariables';
 const CODEX_SECTION = 'chatgpt';
 const CODEX_EXECUTABLE_KEY = 'cliExecutable';
-/** 옛 Airlock 의 저장소 위치 설정. 옛 확장을 제거해도 사용자 설정 파일에 남아 있으면 읽을 수 있다. */
+/** Storage location setting of old Airlock. Readable if it remains in the user settings file even after the old extension is removed. */
 const LEGACY_SECTION = 'airlock';
 const LEGACY_STORAGE_ROOT_KEY = 'storageRoot';
 const TEXT_ENCODING = 'utf8';
 const SESSION_LIST_VERSION = 1;
 
-/** 이 프로필에서 켜져 있는 옛 Airlock 확장. 꺼진 확장은 실행되지 않으므로 목록에 없다. */
+/** Old Airlock extensions enabled in this profile. Disabled extensions do not run, so they are not listed. */
 export function installedLegacyExtensions(): LegacyExtension[] {
     return findLegacyExtensions(vscode.extensions.all);
 }
 
-/** 설정 파일의 사용자 값을 읽는다. 창·워크스페이스 값이 아니라 사용자 설정 파일의 값이다. */
+/** Reads a user value from the settings file. This is the value in the user settings file, not a window or workspace value. */
 function userValue<T>(section: string, key: string): T | undefined {
     return vscode.workspace.getConfiguration(section).inspect<T>(key)?.globalValue;
 }
 
-/** 옛 Airlock 이 바꿨을 수 있는 공식 확장 사용자 설정을 읽는다. */
+/** Reads the official extension user settings that old Airlock may have changed. */
 export function readAgentSettings(): AgentSettings {
     return {
         claudeWrapper: userValue<string>(CLAUDE_SECTION, CLAUDE_WRAPPER_KEY),
@@ -44,31 +44,31 @@ export function readAgentSettings(): AgentSettings {
     };
 }
 
-/** 옛 Airlock 의 airlock.storageRoot 사용자 설정. 비어 있으면 undefined. */
+/** The airlock.storageRoot user setting of old Airlock. undefined if empty. */
 export function legacyStorageRootOverride(): string | undefined {
     const value = userValue<unknown>(LEGACY_SECTION, LEGACY_STORAGE_ROOT_KEY);
     return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
 }
 
-/** 공식 확장 설정이 바뀌었는지 확인할 때 쓰는 설정 이름. */
+/** Setting names used to detect changes to official extension settings. */
 export const WATCHED_SETTINGS: readonly string[] = [`${CLAUDE_SECTION}.${CLAUDE_WRAPPER_KEY}`, `${CLAUDE_SECTION}.${CLAUDE_ENVIRONMENT_KEY}`, `${CODEX_SECTION}.${CODEX_EXECUTABLE_KEY}`];
 
-/** claudeCode.claudeProcessWrapper 사용자 설정을 지운다. Claude Code 확장이 없어 설정이 등록되지 않았으면 VS Code 가 거부한다. */
+/** Clears the claudeCode.claudeProcessWrapper user setting. VS Code rejects it if the setting is not registered because the Claude Code extension is absent. */
 export async function clearClaudeWrapper(): Promise<void> {
     await vscode.workspace.getConfiguration(CLAUDE_SECTION).update(CLAUDE_WRAPPER_KEY, undefined, vscode.ConfigurationTarget.Global);
 }
 
-/** claudeCode.environmentVariables 사용자 설정을 기록한다. 비어 있으면 설정을 지운다. */
+/** Writes the claudeCode.environmentVariables user setting. Clears the setting if empty. */
 export async function writeClaudeEnvironment(variables: EnvironmentVariable[]): Promise<void> {
     await vscode.workspace.getConfiguration(CLAUDE_SECTION).update(CLAUDE_ENVIRONMENT_KEY, variables.length > 0 ? variables : undefined, vscode.ConfigurationTarget.Global);
 }
 
-/** chatgpt.cliExecutable 사용자 설정을 지운다. Codex 확장이 없어 설정이 등록되지 않았으면 VS Code 가 거부한다. */
+/** Clears the chatgpt.cliExecutable user setting. VS Code rejects it if the setting is not registered because the Codex extension is absent. */
 export async function clearCodexExecutable(): Promise<void> {
     await vscode.workspace.getConfiguration(CODEX_SECTION).update(CODEX_EXECUTABLE_KEY, undefined, vscode.ConfigurationTarget.Global);
 }
 
-/** 옛 Codex wrapper 설정 파일에서 사용자 CLI 경로를 읽는다. 없거나 읽을 수 없으면 undefined. */
+/** Reads the user CLI path from the old Codex wrapper config file. undefined if missing or unreadable. */
 export async function readLegacyCodexCliPath(configFile: string): Promise<string | undefined> {
     try {
         return parseLegacyCodexCliPath(JSON.parse(await readFile(configFile, TEXT_ENCODING)));
@@ -77,7 +77,7 @@ export async function readLegacyCodexCliPath(configFile: string): Promise<string
     }
 }
 
-/** 옛 저장소의 shadows 폴더에서 세션 메타데이터를 읽는다. 폴더가 없으면 빈 목록. */
+/** Reads session metadata from the shadows folder of the old storage. Empty list if the folder does not exist. */
 export async function readLegacySessions(shadowsDir: string): Promise<LegacySession[]> {
     let names: string[];
     try {
@@ -93,29 +93,29 @@ export async function readLegacySessions(shadowsDir: string): Promise<LegacySess
                 sessions.push(session);
             }
         } catch {
-            // 읽을 수 없는 파일은 건너뛴다.
+            // Skip unreadable files.
         }
     }
     return sessions;
 }
 
-/** 이 확장 저장소에 복사해 둔 옛 세션 목록을 읽는다. 없으면 빈 목록. */
+/** Reads the old session list copied into this extension's storage. Empty list if none. */
 export async function readSavedSessions(file: string): Promise<LegacySession[]> {
     const text = await readTextFile(file);
     return text === undefined ? [] : parseLegacySessionList(text);
 }
 
-/** 옛 세션 목록을 이 확장 저장소에 기록한다. 쓰다 만 내용을 남기지 않도록 임시 파일에 쓴 뒤 이름을 바꾼다. */
+/** Writes the old session list to this extension's storage. Writes to a temporary file and renames it so that partial content is never left. */
 export async function writeSavedSessions(file: string, sessions: LegacySession[]): Promise<void> {
     await writeJsonFile(file, { version: SESSION_LIST_VERSION, sessions });
 }
 
-/** 이 창의 원격 호스트에 남은 옛 Codex 디렉터리와 옛 exec-server 상태를 원격 확장에 묻는다. 응답 형식이 다르면 undefined. */
+/** Asks the remote extension about the old Codex directory and old exec-server state left on this window's remote host. undefined if the response format differs. */
 export async function legacyRemoteData(): Promise<LegacyRemoteData | undefined> {
     return parseLegacyRemoteData(await vscode.commands.executeCommand<unknown>(LEGACY_REMOTE_DATA_COMMAND));
 }
 
-/** 이 창의 원격 호스트에 남은 옛 Codex 디렉터리를 원격 확장이 정리하게 한다. 응답 형식이 다르면 undefined. */
+/** Has the remote extension clean up the old Codex directory left on this window's remote host. undefined if the response format differs. */
 export async function cleanLegacyRemoteData(): Promise<LegacyRemoteCleanup | undefined> {
     return parseLegacyRemoteCleanup(await vscode.commands.executeCommand<unknown>(CLEAN_LEGACY_REMOTE_DATA_COMMAND));
 }

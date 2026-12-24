@@ -1,8 +1,8 @@
 /**
- * 공식 Codex CLI 를 app-server 로 잠깐 실행해 JSON-RPC 로 요청한다. 로컬·원격 확장이 함께 쓴다.
+ * Runs the official Codex CLI briefly as app-server and sends requests over JSON-RPC. Shared by the local and remote extensions.
  *
- * app-server 는 줄마다 JSON 하나를 주고받는다(stdio). 서버가 보내는 요청에는 지원하지 않는다고 답하고, 알림은 무시한다.
- * app-server 는 시작할 때 Codex 홈의 로그인 정보로 토큰 갱신과 모델 목록 요청을 할 수 있다(공식 확장이 띄우는 것과 같다).
+ * app-server exchanges one JSON per line (stdio). It answers requests sent by the server with "not supported" and ignores notifications.
+ * At startup, app-server may refresh the token and request the model list using the login information in the Codex home (same as the one the official extension starts).
  */
 
 import { spawn } from 'node:child_process';
@@ -14,22 +14,22 @@ import { stripVTControlCharacters } from 'node:util';
 
 import { logger } from '../core/logger';
 
-/** app-server 요청 하나의 제한 시간. */
+/** Timeout of one app-server request. */
 const REQUEST_TIMEOUT_MS = 30_000;
-/** app-server 를 닫을 때 스스로 끝나기를 기다리는 시간. */
+/** Time to wait for app-server to end by itself when closing it. */
 const EXIT_WAIT_MS = 5000;
-/** 로그에 남길 app-server 오류 출력의 최대 길이. */
+/** Maximum length of app-server error output kept in the log. */
 const STDERR_LOG_LIMIT = 4000;
 const APP_SERVER_ARGS = ['app-server'];
 const JSONRPC_VERSION = '2.0';
 const METHOD_NOT_FOUND = -32601;
 const UTF8 = 'utf8';
 const KILL_SIGNAL = 'SIGKILL';
-/** app-server 에 알리는 클라이언트 이름. */
+/** Client name reported to app-server. */
 const CLIENT_NAME = 'airgap_agent';
 const CLIENT_TITLE = 'AI Agent for Airgap Env';
 
-/** CLI 를 실행할 수 있는지. Windows 는 있는지만 본다. */
+/** Whether the CLI can be run. On Windows only its existence is checked. */
 export async function isRunnable(file: string): Promise<boolean> {
     try {
         await access(file, constants.X_OK);
@@ -39,7 +39,7 @@ export async function isRunnable(file: string): Promise<boolean> {
     }
 }
 
-/** app-server 오류 응답. */
+/** app-server error response. */
 export class RpcError extends Error {
     constructor(readonly code: number, message: string) {
         super(message);
@@ -52,7 +52,7 @@ interface PendingRequest {
     timer: NodeJS.Timeout;
 }
 
-/** codex app-server 를 실행하고 요청을 주고받는다. */
+/** Runs `codex app-server` and exchanges requests. */
 export class AppServerClient {
     private readonly pending = new Map<number, PendingRequest>();
     private nextId = 0;
@@ -67,7 +67,7 @@ export class AppServerClient {
         });
         child.once('error', (err) => this.fail(err));
         child.once('close', (code, signal) => this.fail(new Error(`app-server exited (code=${code} signal=${signal})`)));
-        // 서버가 먼저 끝난 뒤 쓰면 EPIPE 가 난다. 요청은 위의 종료 처리로 실패하므로 여기서는 삼킨다.
+        // Writing after the server has already ended raises EPIPE. The request fails through the exit handling above, so it is swallowed here.
         child.stdin.on('error', () => undefined);
         child.stderr.setEncoding(UTF8);
         child.stderr.on('data', (text: string) => {
@@ -77,13 +77,13 @@ export class AppServerClient {
         lines.on('line', (line) => this.onLine(line));
     }
 
-    /** CLI 를 app-server 로 실행한다. env 는 프로세스 환경에 더할 값이다. */
+    /** Runs the CLI as app-server. `env` is added to the process environment. */
     static start(cliPath: string, env: Record<string, string>, cwd: string): AppServerClient {
         const child = spawn(cliPath, APP_SERVER_ARGS, { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
         return new AppServerClient(child);
     }
 
-    /** CLI 를 app-server 로 실행하고 initialize 를 마친다. 실패하면 닫고 예외를 던진다. clientVersion 은 app-server 에 알릴 확장 버전이다. */
+    /** Runs the CLI as app-server and completes `initialize`. On failure it closes and throws. `clientVersion` is the extension version reported to app-server. */
     static async connect(cliPath: string, env: Record<string, string>, cwd: string, clientVersion: string): Promise<AppServerClient> {
         const client = AppServerClient.start(cliPath, env, cwd);
         try {
@@ -96,7 +96,7 @@ export class AppServerClient {
         }
     }
 
-    /** 요청을 보내고 결과를 기다린다. 오류 응답이면 RpcError 를 던진다. */
+    /** Sends a request and waits for the result. Throws `RpcError` on an error response. */
     request(method: string, params: unknown): Promise<unknown> {
         if (this.exitError) {
             return Promise.reject(this.exitError);
@@ -113,18 +113,18 @@ export class AppServerClient {
         });
     }
 
-    /** 알림을 보낸다. */
+    /** Sends a notification. */
     notify(method: string): void {
         this.send({ jsonrpc: JSONRPC_VERSION, method });
     }
 
-    /** 입력을 닫아 끝내고, 끝나지 않으면 강제로 끝낸다. 오류 출력이 있으면 로그에 남긴다. */
+    /** Closes the input to end it, and forces it to end if it does not. If there is error output, it is written to the log. */
     async close(): Promise<void> {
         this.child.stdin.end();
         const timer = setTimeout(() => this.child.kill(KILL_SIGNAL), EXIT_WAIT_MS);
         await this.exited;
         clearTimeout(timer);
-        // CLI 로그에는 터미널 색 코드가 들어 있어 걷어 낸다.
+        // The CLI log contains terminal color codes, so they are stripped.
         const output = stripVTControlCharacters(this.stderr).trim();
         if (output) {
             logger().info(`codex app-server stderr: ${output}`);
@@ -144,7 +144,7 @@ export class AppServerClient {
         }
         if (typeof message.method === 'string') {
             if (message.id !== undefined) {
-                // 서버가 보낸 요청(승인 요청 등). 이 클라이언트는 대화를 시작하지 않으므로 지원하지 않는다고 답한다.
+                // The server sent a request (an approval request, etc.). This client does not start conversations, so it answers that it is not supported.
                 this.send({ jsonrpc: JSONRPC_VERSION, id: message.id, error: { code: METHOD_NOT_FOUND, message: 'not supported' } });
             }
             return;

@@ -1,5 +1,5 @@
 /**
- * 공식 에이전트 확장 원격 설치 로직. 순수 함수로만 구성하여 vscode 없이 테스트한다.
+ * Logic for the remote installation of the official agent extensions. Built only from pure functions so it can be tested without vscode.
  */
 
 import { CLAUDE_CODE_EXTENSION_ID } from 'airgap-agent-common/claude-code';
@@ -8,26 +8,26 @@ import type { RemoteExtensionInfo } from 'airgap-agent-common/remote';
 
 import type { InstallRun, OfficialAgent, OfficialExtension, OfficialItem } from './model';
 
-/** 원격에 설치를 돕는 공식 확장. 화면에 이 순서로 보인다. */
+/** Official extensions that can be installed on the remote host. Shown in this order. */
 export const OFFICIAL_EXTENSIONS: readonly OfficialExtension[] = [
     { agent: 'claude', id: CLAUDE_CODE_EXTENSION_ID, name: 'Claude Code' },
     { agent: 'codex', id: CODEX_EXTENSION_ID, name: 'Codex' },
 ];
 
-/** 에이전트의 공식 확장. */
+/** Official extension of the agent. */
 export function officialExtension(agent: OfficialAgent): OfficialExtension | undefined {
     return OFFICIAL_EXTENSIONS.find((extension) => extension.agent === agent);
 }
 
-/** 원격에서 켜진 확장 목록에 있는 그 확장의 버전. 없으면 undefined. 확장 ID 는 대소문자를 구분하지 않는다. */
+/** Version of that extension in the list of extensions enabled on the remote host. undefined if absent. Extension IDs are case-insensitive. */
 export function installedVersion(installed: readonly RemoteExtensionInfo[], id: string): string | undefined {
     const wanted = id.toLowerCase();
     return installed.find((info) => info.id.toLowerCase() === wanted)?.version;
 }
 
 /**
- * 원격 상태, 이 창의 설치 시도, 쓰지 않기로 한 확장 ID 로 공식 확장별 상태를 만든다.
- * 지금 설치되어 있으면 지난 실패는 보이지 않는다. 확장 ID 는 대소문자를 구분하지 않는다.
+ * Builds the state of each official extension from the remote state, install attempts in this window, and the IDs marked as unused.
+ * If it is currently installed, past failures are not shown. Extension IDs are case-insensitive.
  */
 export function officialItems(installed: readonly RemoteExtensionInfo[], runs: ReadonlyMap<OfficialAgent, InstallRun>, notUsed: readonly string[]): OfficialItem[] {
     const skipped = notUsed.map((id) => id.toLowerCase());
@@ -38,7 +38,7 @@ export function officialItems(installed: readonly RemoteExtensionInfo[], runs: R
     });
 }
 
-/** 쓰지 않기로 한 확장 ID 목록에 더하거나(notUsed) 뺀다. 소문자로 남기고, 바뀌지 않으면 같은 목록을 돌려준다. */
+/** Adds to (notUsed) or removes from the list of IDs marked as unused. Stored in lowercase; returns the same list if nothing changes. */
 export function withNotUsed(list: readonly string[], id: string, notUsed: boolean): readonly string[] {
     const key = id.toLowerCase();
     const has = list.some((item) => item.toLowerCase() === key);

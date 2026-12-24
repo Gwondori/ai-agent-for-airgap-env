@@ -1,53 +1,53 @@
 /**
- * Codex 대화 기록 이전 도메인 데이터 타입. vscode API 에 의존하지 않는다.
+ * Domain data types for Codex conversation history migration. Does not depend on the vscode API.
  *
- * 이전 방식(로컬 CLI + 원격 exec-server)에서 로컬 Codex 홈에 쌓인 옛 Airlock 대화를, 원격에서 실행하는 Codex 의 홈으로 옮기는 데 쓴다.
- * 옛 Airlock 대화는 대화 파일 머리말의 world_state 에 `airlock-<shadow 이름>` 원격 환경이 있어 알아본다.
- * 파일 단위 결과와 진행 상황 같은 공용 타입은 core/migration 에 있다.
+ * Used to move old Airlock conversations, which piled up in the local Codex home under the old approach (local CLI + remote exec-server), into the home of the Codex that runs on the remote host.
+ * An old Airlock conversation is recognized by an `airlock-<shadow name>` remote environment in the world_state of the conversation file header.
+ * Shared types such as per-file results and progress are in core/migration.
  */
 
 import type { MigrationFile } from '../../core/migration/model';
 import type { LegacySession } from '../../legacy/model';
 
-/** 대화 파일 머리말을 읽은 결과. */
+/** Result of reading a conversation file header. */
 export interface RolloutHeader {
-    /** session_meta 의 대화 ID. */
+    /** Conversation ID from session_meta. */
     threadId: string | undefined;
-    /** 첫 world_state 의 옛 Airlock 원격 환경에서 꺼낸 shadow 이름. 옛 Airlock 대화가 아니면 undefined. */
+    /** Shadow name taken from the old Airlock remote environment in the first world_state. undefined if this is not an old Airlock conversation. */
     shadowKey: string | undefined;
-    /** 첫 world_state 까지 읽었거나 읽기를 그만뒀다. */
+    /** Reading reached the first world_state, or reading was stopped. */
     done: boolean;
 }
 
-/** PC 에 남은 옛 Airlock Codex 대화 하나. */
+/** One old Airlock Codex conversation left on the local machine. */
 export interface CodexThread {
     threadId: string;
-    /** Codex 홈 기준 대화 파일(`sessions/<년>/<월>/<일>/rollout-*.jsonl[.zst]` 또는 `archived_sessions/...`). */
+    /** Conversation file relative to the Codex home (`sessions/<year>/<month>/<day>/rollout-*.jsonl[.zst]` or `archived_sessions/...`). */
     file: MigrationFile;
-    /** 사용자가 붙인 대화 이름. 없으면 undefined. */
+    /** Conversation name set by the user. undefined if none. */
     name: string | undefined;
 }
 
-/** 원격 폴더 하나(shadow 이름 하나)에서 온 Codex 대화 묶음. */
+/** Group of Codex conversations from one remote folder (one shadow name). */
 export interface CodexConversations {
-    /** 묶음 ID. 로컬 Codex 홈과 shadow 이름으로 만든다. */
+    /** Group ID. Built from the local Codex home and the shadow name. */
     id: string;
-    /** 로컬 Codex 홈의 절대경로. */
+    /** Absolute path of the local Codex home. */
     codexHome: string;
-    /** 옛 shadow 이름(원격 호스트와 원격 경로의 해시). */
+    /** Old shadow name (hash of the remote host and remote path). */
     shadowKey: string;
-    /** 옛 세션 정보. 모르면 undefined 이고, 그 원격 폴더를 연 창에서 해시로 알아본다. */
+    /** Old session info. undefined if unknown; it is then found by hash in the window that opened that remote folder. */
     session: LegacySession | undefined;
-    /** 상대경로 순으로 정렬한 대화. */
+    /** Conversations sorted by relative path. */
     threads: CodexThread[];
     totalBytes: number;
-    /** 가장 최근에 바뀐 대화 파일의 수정 시각. */
+    /** Modification time of the most recently changed conversation file. */
     lastModifiedMs: number;
 }
 
-/** 확장 설치 폴더에서 찾은 공식 Codex 확장 하나. */
+/** One official Codex extension found in the extensions install folder. */
 export interface InstalledCodexExtension {
-    /** 확장 설치 폴더 안의 폴더 이름(`openai.chatgpt-<버전>[-<플랫폼>]`). */
+    /** Folder name inside the extensions install folder (`openai.chatgpt-<version>[-<platform>]`). */
     dirName: string;
     extensionPath: string;
     version: string;

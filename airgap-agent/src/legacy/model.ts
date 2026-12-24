@@ -1,32 +1,32 @@
 /**
- * 전환 전 방식(옛 Airlock 확장) 도메인 데이터 타입. vscode API 에 의존하지 않는다.
+ * Domain data types for the pre-pivot approach (old Airlock extension). Does not depend on the vscode API.
  *
- * 옛 Airlock 은 공식 확장을 로컬에서 실행하고 파일·명령만 원격으로 보냈다. 이 확장은 공식 확장을 원격에서 실행하므로
- * 옛 Airlock 이 남긴 확장·설정·파일·대화 기록을 찾아 정리하거나 옮겨야 한다.
+ * Old Airlock ran the official extensions locally and sent only files and commands to the remote host. This extension runs the official extensions on the remote host,
+ * so it has to find and clean up or move the extensions, settings, files and conversation history that old Airlock left behind.
  */
 
 import type { LegacyRemoteData } from 'airgap-agent-common/legacy';
 import type { RemoteExtensionInfo } from 'airgap-agent-common/remote';
 
-/** 확장 목록에서 확인에 쓰는 부분. vscode.Extension 과 같은 모양이다. */
+/** The part of an extension list entry used for detection. Same shape as vscode.Extension. */
 export interface ExtensionEntry {
     id: string;
     packageJSON: { name?: unknown; version?: unknown; contributes?: unknown };
 }
 
-/** 설치된 옛 Airlock 확장 하나. */
+/** One installed old Airlock extension. */
 export interface LegacyExtension {
     id: string;
     version: string;
 }
 
-/** claudeCode.environmentVariables 항목. */
+/** An entry of claudeCode.environmentVariables. */
 export interface EnvironmentVariable {
     name: string;
     value: string;
 }
 
-/** 옛 Airlock 이 바꿨을 수 있는 공식 확장 사용자 설정의 현재 값. */
+/** Current values of the official extension user settings that old Airlock may have changed. */
 export interface AgentSettings {
     /** claudeCode.claudeProcessWrapper. */
     claudeWrapper: string | undefined;
@@ -36,73 +36,73 @@ export interface AgentSettings {
     codexExecutable: string | undefined;
 }
 
-/** 설정 정리 계획. */
+/** Settings cleanup plan. */
 export interface SettingsCleanup {
-    /** claudeCode.claudeProcessWrapper 를 지운다. */
+    /** Clear claudeCode.claudeProcessWrapper. */
     clearClaudeWrapper: boolean;
-    /** 옛 wrapper 전용 항목을 뺀 claudeCode.environmentVariables. 바꿀 것이 없으면 undefined. */
+    /** claudeCode.environmentVariables without the old wrapper-only entries. undefined if nothing needs to change. */
     claudeEnvironment: EnvironmentVariable[] | undefined;
-    /** chatgpt.cliExecutable 을 지운다. */
+    /** Clear chatgpt.cliExecutable. */
     clearCodexExecutable: boolean;
     /**
-     * 옛 Airlock 이 wrapper 뒤로 옮겨 두었던 사용자 CLI 경로. 되돌리지 않고 알리기만 한다.
-     * 이 설정들의 로컬 경로는 원격 창에도 전달되어, 원격에서 실행되는 공식 확장이 그 경로를 찾지 못해 시작에 실패한다.
+     * User CLI paths that old Airlock had moved behind the wrapper. They are only reported, not restored.
+     * The local paths in these settings are also passed to the remote window, so the official extension running on the remote host cannot find them and fails to start.
      */
     previousCliPaths: string[];
 }
 
-/** 옛 세션 메타데이터(`shadows/<dirName>.json`) 중 대화 기록 이전에 필요한 부분. */
+/** The part of old session metadata (`shadows/<dirName>.json`) needed for conversation history migration. */
 export interface LegacySession {
-    /** shadow 디렉터리 이름. 원격 호스트와 원격 경로의 해시다. */
+    /** shadow directory name. A hash of the remote host and remote path. */
     dirName: string;
-    /** 로컬 CLI 의 작업 폴더였던 shadow 디렉터리 경로. 대화 기록의 cwd 값과 같다. */
+    /** Path of the shadow directory that was the working folder of the local CLI. Same as the cwd value in the conversation history. */
     shadowPath: string;
     remoteAuthority: string;
-    /** 원격 프로젝트의 POSIX 경로. */
+    /** POSIX path of the remote project. */
     remotePath: string;
 }
 
-/** 설정 정리 상태. 정리한 내용은 창을 다시 연 뒤에도 보여 주도록 저장해 둔다. */
+/** Settings cleanup state. What was cleaned up is stored so that it can be shown even after the window is reopened. */
 export interface SettingsStatus {
-    /** 옛 wrapper 를 지운 설정 이름. */
+    /** Names of the settings whose old wrapper was cleared. */
     cleaned: string[];
-    /** 바꾸지 못한 설정 이름. */
+    /** Names of the settings that could not be changed. */
     failed: string[];
-    /** 되돌리지 않은 사용자 CLI 경로. */
+    /** User CLI paths that were not restored. */
     previousCliPaths: string[];
-    /** 정리한 뒤 다른 창·프로필의 옛 확장이 설정을 다시 바꿨다. */
+    /** After the cleanup, an old extension in another window or profile changed the settings again (reverted). */
     cameBack: boolean;
-    /** 이 창에서 정리했다. 이미 실행 중인 공식 확장에 반영하려면 창을 다시 열어야 한다. */
+    /** Cleaned up in this window. The window must be reopened for it to take effect in an already running official extension. */
     cleanedInThisWindow: boolean;
 }
 
-/** 옛 Airlock 확인 결과. */
+/** Result of the old Airlock check. */
 export interface LegacyStatus {
-    /** 이 프로필에 설치되어 있고 아직 제거하지 않은 옛 확장. */
+    /** Old extensions installed in this profile and not yet removed. */
     installed: LegacyExtension[];
-    /** 이 창이 실행되는 동안 옛 확장을 제거했다. 창을 다시 열어야 내려간다. */
+    /** An old extension was removed while this window was running. The window must be reopened for it to go away. */
     removedInThisWindow: boolean;
-    /** 제거하지 못한 옛 확장 ID. */
+    /** IDs of old extensions that could not be removed. */
     removeFailed: string[];
-    /** 이 창이 옛 확장이 있는 상태로 시작했다. 설정 정리는 창을 다시 연 뒤에 한다. */
+    /** This window started with an old extension present. Settings cleanup is done after the window is reopened. */
     blocked: boolean;
     settings: SettingsStatus;
-    /** 이 창의 원격 호스트에 남은 옛 Airlock 흔적. 로컬 창이거나 아직 확인하지 않았으면 undefined. */
+    /** Old Airlock leftovers on this window's remote host. undefined for a local window or if not checked yet. */
     remote: RemoteLegacyStatus | undefined;
 }
 
-/** 원격 호스트에 남은 옛 Airlock 흔적(옛 원격 확장, ~/.airlock/codex). 원격 확장이 응답한 뒤에 확인한다. */
+/** Old Airlock leftovers on the remote host (old remote extension, ~/.airlock/codex). Checked after the remote extension responds. */
 export interface RemoteLegacyStatus {
-    /** 원격 호스트 이름. */
+    /** Remote host name. */
     host: string;
-    /** 남아 있고 이 창에서 아직 제거하지 않은 옛 원격 확장. */
+    /** Old remote extensions that remain and have not been removed in this window yet. */
     extensions: RemoteExtensionInfo[];
-    /** 옛 Codex 디렉터리와 옛 exec-server 상태. 확인하지 못했으면 undefined. */
+    /** State of the old Codex directory and old exec-server. undefined if it could not be checked. */
     data: LegacyRemoteData | undefined;
-    /** 정리하는 중이다. */
+    /** Cleanup is in progress. */
     cleaning: boolean;
-    /** 이 창에서 정리를 끝냈다. */
+    /** Cleanup finished in this window. */
     cleaned: boolean;
-    /** 정리하지 못한 이유. */
+    /** Reason the cleanup failed. */
     error: string | undefined;
 }

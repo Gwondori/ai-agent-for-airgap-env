@@ -1,10 +1,10 @@
 #!/bin/sh
-# 원격 확장(airgap-agent-remote)을 빌드·패키징하여 원격 VS Code Server 에 설치한다. 개발용이다.
+# Builds and packages the remote extension (`airgap-agent-remote`) and installs it on the remote VS Code Server. For development.
 #
-# 사용법: scripts/deploy-remote.sh <ssh 호스트>
-# - 원격 서버는 로컬 VS Code 와 같은 커밋의 것을 사용한다 (~/.vscode-server/cli/servers/Stable-<commit>).
-# - 로컬 VS Code CLI 경로는 CODE_CLI 환경변수로 바꿀 수 있다.
-# - 이미 열린 원격 창에는 창을 다시 로드해야 반영된다.
+# Usage: `scripts/deploy-remote.sh <ssh host>`
+# - The remote server must be the same commit as the local VS Code (`~/.vscode-server/cli/servers/Stable-<commit>`).
+# - The local VS Code CLI path can be changed with the `CODE_CLI` environment variable.
+# - Already open remote windows must be reloaded to pick up the change.
 set -eu
 
 HOST="${1:?usage: $0 <ssh-host>}"

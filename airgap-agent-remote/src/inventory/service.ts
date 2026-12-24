@@ -1,33 +1,33 @@
 /**
- * 원격 확장 상태 확인 로직. 순수 함수로만 구성하여 vscode 없이 테스트한다.
+ * Remote extension status check logic. Built only from pure functions so it can be tested without vscode.
  *
- * 같은 원격에 ID 가 다른 원격 확장이 함께 설치되면(publisher 변경, 다른 빌드) 같은 공용 명령을 등록하고,
- * 먼저 등록한 쪽이 명령을 가로챈다. 로컬 확장은 확장 ID 별 상태 확인 명령으로 중복을 알아내 제거한다.
- * 전환 전 방식의 원격 확장(airlock-remote)도 함께 알려 정리할 수 있게 한다.
- * 원격에 설치된 공식 에이전트 확장(Claude Code, Codex)도 알려, 로컬 확장이 없는 것의 설치를 도울 수 있게 한다.
+ * If remote extensions with different IDs are installed on the same remote host (publisher change, another build), they register the same shared commands
+ * and whichever registers first takes over the commands. The local extension detects duplicates through the per-ID status command and removes them.
+ * It also reports the remote extension of the pre-pivot design (airlock-remote) so it can be cleaned up.
+ * It also reports the official agent extensions installed on the remote host (Claude Code, Codex), so the local extension can help install the missing ones.
  */
 
 import { LEGACY_REMOTE_EXTENSION_NAME, OFFICIAL_EXTENSION_IDS, REMOTE_EXTENSION_NAME } from 'airgap-agent-common/remote';
 import type { RemoteExtensionInfo } from 'airgap-agent-common/remote';
 
-/** 확장 목록에서 확인에 쓰는 부분. vscode.Extension 과 같은 모양이다. */
+/** The part of an extension entry used for checks. Same shape as vscode.Extension. */
 export interface ExtensionEntry {
     id: string;
     packageJSON: { name?: unknown; version?: unknown };
 }
 
-/** 이름이 원격 확장과 같고 ID 가 자기와 다른 확장을 찾는다. 확장 ID 는 대소문자를 구분하지 않는다. */
+/** Finds extensions with the same name as the remote extension but a different ID. Extension IDs are case-insensitive. */
 export function findDuplicates(ownId: string, extensions: readonly ExtensionEntry[]): RemoteExtensionInfo[] {
     const own = ownId.toLowerCase();
     return extensions.filter((extension) => extension.packageJSON.name === REMOTE_EXTENSION_NAME && extension.id.toLowerCase() !== own).map(toInfo);
 }
 
-/** 전환 전 방식의 원격 확장을 찾는다. */
+/** Finds the remote extension of the pre-pivot design. */
 export function findLegacy(extensions: readonly ExtensionEntry[]): RemoteExtensionInfo[] {
     return extensions.filter((extension) => extension.packageJSON.name === LEGACY_REMOTE_EXTENSION_NAME).map(toInfo);
 }
 
-/** 공식 에이전트 확장을 찾는다. 확장 ID 는 대소문자를 구분하지 않는다. */
+/** Finds the official agent extensions. Extension IDs are case-insensitive. */
 export function findOfficial(extensions: readonly ExtensionEntry[]): RemoteExtensionInfo[] {
     const official = OFFICIAL_EXTENSION_IDS.map((id) => id.toLowerCase());
     return extensions.filter((extension) => official.includes(extension.id.toLowerCase())).map(toInfo);

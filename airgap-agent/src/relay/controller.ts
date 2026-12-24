@@ -1,14 +1,14 @@
 /**
- * 인터넷 중계(로컬 쪽) 흐름. 창마다 이 창의 Remote-SSH 호스트를 보고 켜져 있으면 원격 확장에 붙어 터널 연결 묶음을 돌린다.
+ * Flow of the internet relay (local side). Each window looks at its Remote-SSH host, and if the relay is on, connects to the remote extension and runs the pool of tunnel connections.
  *
- * 꺼져 있으면 원격에서 허용 목록의 목적지에 직접 연결해 보게 한다. 모두 닿지 않으면(폐쇄망) 마법사가 켜기를 꼭 할 일로 보여 준다.
- * 켜기: 원격 확장이 고정 포트를 정하면 Remote-SSH 호스트별 프록시 설정에 그 주소를 쓴다. 원격 서버가 그 설정으로 시작하지 않았으면
- * 확인을 한 번 받고 다시 시작한다. 확인을 받기 전에는 설정을 쓰지 않는다.
- * 끄기: 이 확장이 쓴 값만 지운다. 원격 프록시는 서버를 다시 시작할 때까지 모든 요청을 직접 연결하므로 바로 다시 시작하지 않아도 된다.
- * 허용 목록은 늘 중계하는 기본 목록에 사용자가 설정으로 더한 것을 붙인 것이다. 원격에도 보내 어느 요청을 넘길지 정하게 하지만,
- * 실제 연결은 이 PC 가 목록을 다시 확인하고 한다.
- * 목록 밖이라 원격에서 직접 연결했는데 닿지 못한 도메인은 모아서 마법사에 보여 주고, 처음 보는 것이 있으면 잠시 모았다가 알림 하나로 알린다.
- * 폐쇄망에서는 VS Code 자체 통신 등 없어도 되는 연결이 창을 열자마자 여럿 실패하므로 도메인마다 알리지 않는다.
+ * While off, it has the remote host try direct connections to destinations on the relay list. If none can be reached (air-gapped network), the setup page shows turning on as a required task.
+ * Turning on: once the remote extension chooses a fixed port, that address is written to the per-host Remote-SSH proxy setting. If the remote server did not start with that setting,
+ * confirmation is asked once and then the server restarts. The setting is not written before confirmation.
+ * Turning off: only the values this extension wrote are removed. The remote proxy makes direct connections for all requests until the server restarts, so an immediate restart is not needed.
+ * The relay list is the built-in list of always-relayed domains plus the ones the user added through the setting. It is also sent to the remote host to decide which requests to pass on,
+ * but the actual connection is made by this local machine after it checks the list again.
+ * Unreachable domains (off the relay list, so the remote host connected directly, and failed) are collected and shown on the setup page. When a new one appears, they are gathered briefly and reported in one notification.
+ * On an air-gapped network, many unnecessary connections such as VS Code's own traffic fail as soon as the window opens, so each domain is not reported separately.
  */
 
 import { logger } from 'airgap-agent-common/logger';
@@ -24,19 +24,19 @@ import type { RelayStatus } from './model';
 import { blockedNotice, blockedTarget, BUILT_IN_RELAY_DOMAINS, mergeRelayDomains, notificationKey, parseEndpoint, relayConfigState, relayProxyUrl, sshProxyKey, withBlocked, withHostProxy, withoutHostProxy } from './service';
 import { RelayPool } from './pool';
 
-/** 창마다 열어 둘 대기 터널 연결 수. */
+/** Number of idle tunnel connections to keep open per window. */
 const IDLE_LINKS = 4;
-/** 터널을 잃었거나 원격 일 받기에 실패했을 때 다시 시도하기 전 기다리는 시간. */
+/** Wait before retrying after the tunnel is lost or receiving remote events fails. */
 const RETRY_MS = 3_000;
-/** 원격 서버를 다시 시작한 뒤 마법사를 다시 여는 요청이 유효한 시간. 다시 연결이 늦어도 넉넉하게 둔다. */
+/** How long the request to reopen the setup page after a remote server restart stays valid. Generous so that a late reconnect is still covered. */
 const SETUP_REOPEN_MAX_AGE_MS = 10 * 60_000;
 const RESTART_ACTION = 'Restart Remote Server';
 const TURN_ON_ACTION = 'Turn On and Restart';
 const SHOW_ACTION = 'Show in Setup';
 const QUIET_ACTION = "Don't Show Again";
-/** 닿지 못한 도메인을 처음 받은 뒤 알리기 전에 더 모으는 시간. 창을 열 때 한꺼번에 생기는 실패를 알림 하나로 묶는다. */
+/** Time to keep collecting after the first unreachable domain is received, before reporting. Groups the failures that occur all at once when a window opens into one notification. */
 const BLOCKED_NOTICE_DELAY_MS = 5_000;
-/** 마법사에 보여 줄 닿지 못한 도메인 수. 넘으면 오래된 것부터 버린다. */
+/** Number of unreachable domains to show on the setup page. When exceeded, the oldest are dropped. */
 const MAX_BLOCKED = 50;
 const OVERRIDDEN_MESSAGE = 'The Remote-SSH proxy settings for this host were changed by hand, so they are left as they are and the relay is not used.';
 
@@ -51,22 +51,22 @@ function errorText(err: unknown): string {
 export class RelayController implements vscode.Disposable {
     private readonly log = logger();
     private readonly changed = new vscode.EventEmitter<void>();
-    /** 상태가 바뀌면 알린다. 마법사가 다시 그린다. */
+    /** Fires when the state changes. The setup page redraws. */
     readonly onDidChange = this.changed.event;
     private readonly askedForSetup = new vscode.EventEmitter<void>();
-    /** 사용자가 알림에서 [Show in Setup] 을 눌렀다. 마법사가 열린다. */
+    /** Fires when the user clicks [Show in Setup] in the notification. The setup page opens. */
     readonly onDidAskForSetup = this.askedForSetup.event;
     private readonly disposables: vscode.Disposable[] = [this.changed, this.askedForSetup];
     private current: RelayStatus = { state: 'unsupported', host: undefined, port: undefined, proxy: undefined, message: undefined, busy: false, internet: 'unknown', declined: false, addedDomains: [], blocked: [] };
     private pool: RelayPool | undefined;
     private rules: RelayRule[] = [];
-    /** 마지막으로 로그에 남긴 읽지 못한 허용 목록 항목. 같은 경고를 되풀이하지 않는다. */
+    /** The last unreadable relay list entry written to the log. Avoids repeating the same warning. */
     private lastInvalid = '';
-    /** 붙기를 새로 시작할 때마다 올린다. 앞선 붙기가 늦게 끝나도 상태를 덮어쓰지 않게 한다. */
+    /** Incremented each time a new connection attempt starts. Keeps an earlier attempt that finishes late from overwriting the state. */
     private generation = 0;
-    /** 이 창에서 이미 알린 터널 실패(호스트). */
+    /** Tunnel failures already reported in this window (hosts). */
     private readonly relayFailures = new Set<string>();
-    /** 닿지 못한 도메인 알림을 띄우기 전에 모으는 타이머. */
+    /** Timer that collects unreachable domains before showing the notification. */
     private blockedNoticeTimer: NodeJS.Timeout | undefined;
     private disposed = false;
 
@@ -101,7 +101,7 @@ export class RelayController implements vscode.Disposable {
         }
     }
 
-    /** 이 호스트에서 중계를 쓰지 않기로 한다. 폐쇄망이어도 마법사가 다시 권하지 않는다. 켜는 단추는 그대로 둔다. */
+    /** Chooses not to use the relay on this host. The setup page does not recommend it again even on an air-gapped network. The turn-on button is left as is. */
     async decline(): Promise<void> {
         const host = this.current.host;
         if (host && !this.current.declined) {
@@ -121,7 +121,7 @@ export class RelayController implements vscode.Disposable {
         return authority ? sshProxyKey(authority) : undefined;
     }
 
-    /** 설정과 기록을 다시 보고, 켜져 있으면 원격에 붙는다. */
+    /** Re-reads the settings and record, and connects to the remote host if the relay is on. */
     async refresh(): Promise<void> {
         const generation = ++this.generation;
         this.pool?.stop();
@@ -136,11 +136,11 @@ export class RelayController implements vscode.Disposable {
         const declined = adapter.isDeclined(this.context, host);
         const { http, https } = adapter.sshProxySettings();
         const config = relayConfigState(record, http, https, host);
-        // 같은 호스트에서 다시 보는 동안 앞서 확인한 결과와 닿지 못한 도메인을 지우지 않는다. 마법사가 깜박이지 않게 한다.
+        // While re-checking the same host, do not clear the earlier check result and unreachable domains. Keeps the setup page from flickering.
         const sameHost = host === this.current.host;
         const internet = sameHost ? this.current.internet : 'unknown';
         const blocked = sameHost ? this.current.blocked : [];
-        // 기록이 남아 있어도 설정이 없으면(제거 정리 뒤 다시 설치 등) 꺼진 것으로 본다. 붙으면 설정 없이 중계하게 된다.
+        // Even if the record remains, a missing setting counts as off (after a cleanup on removal and reinstall, for example). Connecting would relay without the setting.
         if (config !== 'on' || !record) {
             this.set({ state: config === 'overridden' ? 'overridden' : 'off', host, port: record?.port, proxy: undefined, message: config === 'overridden' ? OVERRIDDEN_MESSAGE : undefined, internet, declined, blocked });
             if (config === 'off') {
@@ -152,7 +152,7 @@ export class RelayController implements vscode.Disposable {
         await this.attach(generation, record.port);
     }
 
-    /** 꺼져 있을 때 원격이 허용 목록의 목적지에 직접 닿는지 확인한다. 원격 확장이 준비되지 않았으면 모르는 것으로 둔다. */
+    /** While off, checks whether the remote host reaches the destinations on the relay list directly. If the remote extension is not ready, the result is treated as unknown. */
     private async checkInternet(generation: number): Promise<void> {
         const readiness = await waitForRemoteExtension(this.context);
         if (generation !== this.generation || !readiness.ready) {
@@ -219,7 +219,7 @@ export class RelayController implements vscode.Disposable {
         }
     }
 
-    /** 기본 목록과 사용자가 더한 도메인을 합쳐 규칙으로 바꾼다. 읽지 못한 항목은 로그에 남긴다(같은 항목은 한 번만). */
+    /** Merges the built-in list and the user's domains into rules. Entries that cannot be read are logged (once per entry). */
     private loadRules(): string[] {
         const setting = adapter.additionalDomains();
         const domains = mergeRelayDomains(BUILT_IN_RELAY_DOMAINS, setting);
@@ -237,7 +237,7 @@ export class RelayController implements vscode.Disposable {
         return domains;
     }
 
-    /** 허용 목록이 바뀌면 이 PC 의 규칙을 바꾸고 원격에도 보낸다. 목록에 들어간 도메인은 닿지 못한 목록에서 뺀다. */
+    /** When the relay list changes, updates this machine's rules and sends them to the remote host. Domains that entered the list are removed from the unreachable list. */
     private async updateRules(): Promise<void> {
         const domains = this.loadRules();
         const blocked = this.current.blocked.filter((item) => !isRelayAllowed(item.host, item.port, this.rules));
@@ -267,7 +267,7 @@ export class RelayController implements vscode.Disposable {
         });
     }
 
-    /** 원격에서 생긴 일을 받아 처리한다. 붙기가 바뀌면 멈춘다. */
+    /** Receives and handles events from the remote host. Stops when the connection attempt changes. */
     private async watchEvents(generation: number): Promise<void> {
         let after = 0;
         while (generation === this.generation && !this.disposed) {
@@ -299,9 +299,9 @@ export class RelayController implements vscode.Disposable {
         }
     }
 
-    /** 허용 목록 밖이라 원격에서 직접 연결했는데 닿지 못한 도메인을 목록에 넣고, 잠시 모았다가 알린다. */
+    /** Adds a domain that was off the relay list, so the remote host connected directly, and could not be reached to the list, gathers briefly, then reports. */
     private noteBlocked(host: string, port: number): void {
-        // 목록에 더한 뒤 늦게 도착한 일이다.
+        // An event that arrived late, after the domain was added to the list.
         if (isRelayAllowed(host, port, this.rules)) {
             return;
         }
@@ -318,7 +318,7 @@ export class RelayController implements vscode.Disposable {
         }
     }
 
-    /** 닿지 못한 도메인 중 아직 알리지 않은 것을 알림 하나로 알린다. 한 번 알린 도메인은 다시 알리지 않는다. */
+    /** Reports the unreachable domains not yet reported in one notification. A domain reported once is not reported again. */
     private async showBlockedNotice(): Promise<void> {
         if (this.disposed) {
             return;
@@ -335,7 +335,7 @@ export class RelayController implements vscode.Disposable {
         }
     }
 
-    /** 허용 목록의 도메인을 이 PC 가 연결하지 못했으면 이 창에서 한 번 알린다. */
+    /** If this machine could not connect to a domain on the relay list, reports it once in this window. */
     private async reportRelayFailure(host: string, port: number, reason: string): Promise<void> {
         const key = notificationKey(host);
         if (this.relayFailures.has(key)) {
@@ -345,21 +345,21 @@ export class RelayController implements vscode.Disposable {
         adapter.showRelayError(`Could not reach ${host}:${port} through this computer. ${reason}`);
     }
 
-    /** 이 창의 호스트에서 중계를 켠다. 원격 서버를 다시 시작해야 하면 확인을 한 번 받는다. */
+    /** Turns on the relay for this window's host. If the remote server must be restarted, confirmation is asked once. */
     async turnOn(): Promise<void> {
         const host = this.current.host;
         await this.changePort(false, `Turn on the internet relay for ${host}?`, TURN_ON_ACTION);
     }
 
-    /** 다른 프로그램이 포트를 쓸 때 다른 포트로 바꾼다. */
+    /** Switches to another port when another program uses the port. */
     async useAnotherPort(): Promise<void> {
         const host = this.current.host;
         await this.changePort(true, `Use another relay port on ${host}?`, RESTART_ACTION);
     }
 
     /**
-     * 원격 확장에 포트를 정하게 하고 Remote-SSH 프록시 설정에 쓴다. 원격 서버가 그 포트로 시작하지 않았으면 쓰기 전에 다시 시작할지 묻고,
-     * 동의하면 설정을 쓴 뒤 바로 다시 시작한다. 취소하면 설정을 바꾸지 않는다.
+     * Has the remote extension choose a port and writes it to the Remote-SSH proxy setting. If the remote server did not start with that port, asks whether to restart before writing,
+     * and if the user agrees, writes the setting and restarts right away. If cancelled, the setting is not changed.
      */
     private async changePort(renew: boolean, question: string, action: string): Promise<void> {
         const host = this.current.host;
@@ -403,7 +403,7 @@ export class RelayController implements vscode.Disposable {
         }
     }
 
-    /** 이 창의 호스트에서 중계를 끈다. */
+    /** Turns off the relay for this window's host. */
     async turnOff(): Promise<void> {
         const host = this.current.host;
         if (!host || this.current.busy) {
@@ -439,12 +439,12 @@ export class RelayController implements vscode.Disposable {
         await this.refresh();
     }
 
-    /** 사용자가 더하는 허용 목록 설정을 연다. */
+    /** Opens the relay list setting the user adds to. */
     async editDomains(): Promise<void> {
         await adapter.openAdditionalDomainsSetting();
     }
 
-    /** 닿지 못한 도메인 하나를 사용자 허용 목록에 더한다. 목록에 있는 것만 받는다. 설정이 바뀌면 규칙과 원격에 반영된다. */
+    /** Adds one unreachable domain to the user list. Only ones in the unreachable list are accepted. When the setting changes, it is reflected in the rules and on the remote host. */
     async relayDomain(domain: string): Promise<void> {
         const item = this.current.blocked.find((entry) => entry.domain === domain);
         if (!item?.relayable) {
@@ -454,13 +454,13 @@ export class RelayController implements vscode.Disposable {
         this.log.info(`relay: added ${item.domain} to ${adapter.ADDITIONAL_DOMAINS_SETTING}`);
     }
 
-    /** 이 창이 중계 때문에 원격 서버를 다시 시작한 직후면 true(한 번만). 마법사가 다시 열어 결과를 보여 준다. */
+    /** True (once) if this window just restarted the remote server for the relay. The setup page reopens to show the result. */
     async takeSetupReopen(): Promise<boolean> {
         const host = this.hostKey();
         return host !== undefined && (await adapter.takeSetupReopen(this.context, host, SETUP_REOPEN_MAX_AGE_MS));
     }
 
-    /** 원격 서버를 다시 시작해 설정을 적용한다. 확인을 받는다. */
+    /** Restarts the remote server to apply the settings. Asks for confirmation. */
     async restart(): Promise<void> {
         const host = this.current.host;
         if (host && (await adapter.confirm(`Restart the VS Code Server on ${host}?`, this.restartDetail(host), RESTART_ACTION))) {

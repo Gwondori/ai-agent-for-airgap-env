@@ -1,11 +1,11 @@
 /**
- * 처음 실행 마법사 데이터 타입. vscode API 에 의존하지 않는다.
+ * Setup page data types. Does not depend on the vscode API.
  *
- * 마법사는 새 확장이 실행됐을 때 정리할 일이 남아 있으면 뜬다. 단계는 ① 옛 Airlock 제거 ② 설정 정리(자동)
- * ③ 창 다시 열기 ④ 원격에 Claude Code·Codex 설치(원격 상태를 확인한 뒤) ⑤ 대화 기록(Claude Code·Codex)을 원격으로 옮기기
- * ⑥ 원격 호스트의 옛 Airlock 정리(원격 창에서 남은 흔적이 있을 때만) ⑦ 인터넷 중계(Remote-SSH 창에서만) 순이다.
- * 보이지 않는 단계가 있으면 번호는 앞으로 당겨진다.
- * 웹뷰는 WizardView 를 받아 그리기만 하고, 동작은 WizardRequest 로 요청한다.
+ * The page appears when the new extension runs and there is something left to do. The steps are: (1) remove old Airlock, (2) clean up settings (automatic),
+ * (3) reopen the window, (4) install Claude Code and Codex on the remote host (after checking the remote state), (5) move conversation history (Claude Code and Codex) to the remote host,
+ * (6) clean up old Airlock leftovers on the remote host (only in a remote window with leftovers), (7) internet relay (only in a Remote-SSH window).
+ * Hidden steps are skipped, so later step numbers shift forward.
+ * The webview only renders a WizardView and requests actions through WizardRequest.
  */
 
 import type { RelayInternet } from 'airgap-agent-common/relay';
@@ -15,21 +15,21 @@ import type { LegacyStatus } from '../legacy/model';
 import type { OfficialStatus } from '../official/model';
 import type { RelayState, RelayStatus } from '../relay/model';
 
-/** 단계 상태. done: 끝남, action: 사용자가 할 일, waiting: 앞 단계를 기다림, warning: 끝나지 못함, optional: 하지 않아도 되는 일. */
+/** Step state. done: finished, action: the user has something to do, waiting: waiting for an earlier step, warning: could not finish, optional: not required. */
 export type StepState = 'done' | 'action' | 'waiting' | 'warning' | 'optional';
 
-/** ① 옛 Airlock 제거. */
+/** (1) Remove old Airlock. */
 export interface LegacyStepView {
     state: StepState;
-    /** 설치된 옛 확장(`<ID> <버전>`). */
+    /** Installed old extensions (`<ID> <version>`). */
     extensions: string[];
-    /** 제거하지 못한 옛 확장 ID. */
+    /** IDs of old extensions that could not be removed. */
     removeFailed: string[];
-    /** 다른 창·프로필의 옛 확장이 설정을 다시 바꿨다. */
+    /** An old extension in another window or profile changed the settings again. */
     otherWindows: boolean;
 }
 
-/** ② 설정 정리. */
+/** (2) Settings cleanup. */
 export interface SettingsStepView {
     state: StepState;
     cleaned: string[];
@@ -37,169 +37,169 @@ export interface SettingsStepView {
     previousCliPaths: string[];
 }
 
-/** ③ 창 다시 열기. */
+/** (3) Reopen the window. */
 export interface ReloadStepView {
     state: StepState;
-    /** 이 창이 옛 Airlock 워크스페이스면 다시 열 원격 폴더 이름(`호스트:경로`). 그냥 다시 로드하면 되면 undefined. */
+    /** If this window is an old Airlock workspace, the remote folder name to reopen (`host:path`). undefined if a plain reload is enough. */
     reopenFolder: string | undefined;
 }
 
-/** 대화 기록을 남긴 에이전트. */
+/** Agent that produced the conversation history. */
 export type AgentKind = 'claude' | 'codex';
 
-/** ④ 원격 공식 확장 하나. */
+/** (4) One official extension on the remote host. */
 export interface OfficialRowView {
     agent: AgentKind;
     name: string;
-    /** 원격에서 켜진 버전. 없으면 undefined. */
+    /** Version enabled on the remote host. undefined if none. */
     version: string | undefined;
     installing: boolean;
     error: string | undefined;
-    /** 사용자가 쓰지 않는다고 했다. */
+    /** The user chose not to use it. */
     notUsed: boolean;
-    /** 이 창에서 이 원격 호스트로 옮길 대화가 이 확장을 기다린다. */
+    /** A conversation to move to this remote host from this window is waiting for this extension. */
     chatsWaiting: boolean;
-    /** 할 일이다. 원격에 없고, 쓰지 않는다고 하지 않았거나 옮길 대화가 기다린다. */
+    /** Counts as a pending task. Not on the remote host, and either not marked as unused or a conversation to move is waiting. */
     needed: boolean;
-    /** [Install] 을 둔다. */
+    /** Show [Install]. */
     canInstall: boolean;
-    /** [Don't Use] 를 둔다. */
+    /** Show [Don't Use]. */
     canDecline: boolean;
 }
 
 /**
- * ④ 원격에 Claude Code·Codex 설치. 원격 확장이 원격 상태를 알려 준 원격 창에서만 보인다.
- * 원격에 없는 확장은 할 일이다. 쓰지 않는다고 한 확장은 옮길 대화가 기다리지 않는 한 할 일로 보지 않는다.
+ * (4) Install Claude Code and Codex on the remote host. Shown only in a remote window where the remote extension has reported the remote state.
+ * An extension missing on the remote host is a pending task. An extension marked as unused is not a pending task unless a conversation to move is waiting for it.
  */
 export interface OfficialStepView {
     state: StepState;
-    /** 원격 호스트 이름. 모르면 undefined. */
+    /** Remote host name. undefined if unknown. */
     host: string | undefined;
-    /** ①~③이 끝나지 않아 설치할 수 없다. */
+    /** Cannot install because steps (1)-(3) are not finished. */
     blocked: boolean;
     items: OfficialRowView[];
 }
 
 /**
- * 원격 폴더 하나의 대화 기록에 할 수 있는 동작. 그 폴더의 Claude Code·Codex 대화를 함께 옮긴다.
- * - moveHere: 이 창이 그 원격 폴더다. 바로 옮긴다.
- * - moveOnThisHost: 그 원격 폴더가 이 창과 같은 연결 이름의 호스트에 있다. 폴더를 열지 않고 이 창에서 옮긴다.
- * - moveToThisHost: 이 창이 같은 경로를 다른 연결 이름으로 열었다. 확인을 받고 이 창의 호스트로 옮긴다.
- * - openAndMove: 이 창에서 그 원격 폴더를 열고(창의 폴더가 바뀐다) 이어서 옮긴다. 다른 호스트일 때다.
+ * Actions available for the conversation history of one remote folder. Moves the folder's Claude Code and Codex conversations together.
+ * - moveHere: this window is that remote folder. Move immediately.
+ * - moveOnThisHost: the remote folder is on a host with the same connection name as this window. Move from this window without opening the folder.
+ * - moveToThisHost: this window opened the same path under a different connection name. Ask for confirmation, then move to this window's host.
+ * - openAndMove: open that remote folder in this window (the window's folder changes) and continue the move. For a different host.
  */
 export type ConversationAction = 'moveHere' | 'moveOnThisHost' | 'moveToThisHost' | 'openAndMove';
 
-/** 대화 기록 묶음 상태. kept: 끝났지만 원격과 내용이 다른 파일을 PC 에 남겼다. */
+/** State of a conversation history group. kept: finished, but files that differ from the remote host were left on the local machine. */
 export type ConversationStatus = 'pending' | 'opening' | 'moving' | 'moved' | 'kept' | 'failed';
 
-/** ⑤ 원격 폴더 하나에 딸린 에이전트 하나의 대화 기록 묶음. */
+/** (5) Conversation history group of one agent in one remote folder. */
 export interface AgentConversationsView {
-    /** 묶음 ID. Claude Code 는 로컬 대화 기록 폴더 경로, Codex 는 로컬 Codex 홈과 shadow 이름으로 만든 값이다. */
+    /** Group ID. For Claude Code, the local history folder path; for Codex, a value built from the local Codex home and the shadow name. */
     id: string;
     agent: AgentKind;
     chats: number;
-    /** 사람이 읽는 크기(예: `48.2 MB`). */
+    /** Human-readable size (e.g. `48.2 MB`). */
     size: string;
-    /** 마지막으로 바뀐 날짜(YYYY-MM-DD). */
+    /** Last modified date (YYYY-MM-DD). */
     lastUsed: string;
     status: ConversationStatus;
-    /** 옮기는 중일 때 진행률(0~100). */
+    /** Progress (0-100) while moving. */
     percent: number | undefined;
-    /** 결과나 오류 설명. */
+    /** Result or error description. */
     message: string | undefined;
-    /** 이 창의 원격 호스트로 옮길 수 있는데 그 호스트에 이 에이전트의 공식 확장이 없다. */
+    /** Can be moved to this window's remote host, but that host lacks this agent's official extension. */
     missingExtension: boolean;
 }
 
-/** ⑤ 원격 폴더 하나에서 온 대화 기록. 버튼은 그 폴더의 남은 묶음을 에이전트와 상관없이 차례로 옮긴다. */
+/** (5) Conversation history from one remote folder. The button moves the folder's remaining groups in turn, regardless of agent. */
 export interface ConversationView {
-    /** 원격 폴더 ID(옛 shadow 이름). 요청에서 폴더를 가리킨다. */
+    /** Remote folder ID (old shadow name). Used by requests to refer to the folder. */
     id: string;
-    /** 원래 원격 호스트 이름. 모르면 undefined. */
+    /** Original remote host name. undefined if unknown. */
     host: string | undefined;
-    /** 원래 원격 프로젝트 경로. 모르면 undefined. */
+    /** Original remote project path. undefined if unknown. */
     remotePath: string | undefined;
-    /** 에이전트별 묶음. Claude Code 가 먼저다. */
+    /** Groups per agent. Claude Code comes first. */
     sources: AgentConversationsView[];
-    /** 폴더 전체에 대한 설명(원래 위치를 모를 때). */
+    /** Description of the whole folder (when the original location is unknown). */
     message: string | undefined;
     actions: ConversationAction[];
-    /** moveToThisHost 로 옮길 이 창의 호스트 이름. */
+    /** Host name of this window to move to with moveToThisHost. */
     thisHost: string | undefined;
 }
 
-/** ⑤ 대화 기록 옮기기. */
+/** (5) Move conversation history. */
 export interface ConversationsStepView {
     state: StepState;
-    /** ①~③이 끝나지 않아 옮길 수 없다. */
+    /** Cannot move because steps (1)-(3) are not finished. */
     blocked: boolean;
     items: ConversationView[];
 }
 
-/** ⑥ 원격 호스트의 옛 Airlock 정리. 원격 창에서 남은 흔적이 있거나 이 창에서 정리했을 때만 보인다. */
+/** (6) Clean up old Airlock on the remote host. Shown only in a remote window with leftovers, or when cleaned up in this window. */
 export interface RemoteLegacyStepView {
     state: StepState;
     host: string;
-    /** 남은 옛 원격 확장(`<ID> <버전>`). */
+    /** Remaining old remote extensions (`<ID> <version>`). */
     extensions: string[];
-    /** 남은 옛 Codex 디렉터리 경로. 없으면 undefined. */
+    /** Path of the remaining old Codex directory. undefined if none. */
     dataPath: string | undefined;
-    /** 옛 Codex 디렉터리의 사람이 읽는 크기. */
+    /** Human-readable size of the old Codex directory. */
     dataSize: string | undefined;
-    /** 정리할 때 멈출, 주인 없이 남은 옛 Codex 서버 수. */
+    /** Number of ownerless old Codex servers left over that cleanup will stop. */
     orphaned: number;
-    /** 다른 창이나 PC 가 옛 Airlock 을 쓰는 중이다. */
+    /** Another window or machine is using old Airlock. */
     inUse: boolean;
-    /** 정리하는 중이다. */
+    /** Cleanup is in progress. */
     busy: boolean;
-    /** 오류 설명. */
+    /** Error description. */
     message: string | undefined;
 }
 
-/** ⑦ 인터넷 중계에서 할 수 있는 동작. decline 은 이 호스트에서 중계를 쓰지 않기로 하는 것이다. */
+/** (7) Actions available in the internet relay step. decline means not using the relay on this host. */
 export type RelayAction = 'turnOn' | 'turnOff' | 'restart' | 'newPort' | 'editDomains' | 'decline';
 
-/** ⑦ 인터넷 중계. Remote-SSH 창에서만 보인다. */
+/** (7) Internet relay. Shown only in a Remote-SSH window. */
 export interface RelayStepView {
     state: StepState;
     relay: RelayState;
-    /** Remote-SSH 호스트 이름. */
+    /** Remote-SSH host name. */
     host: string;
     port: number | undefined;
-    /** 같은 호스트의 다른 창이 요청을 받는다. */
+    /** Another window on the same host receives the requests. */
     standby: boolean;
-    /** 원격이 인터넷에 닿는 방식(꺼져 있을 때 확인한 결과). */
+    /** How the remote host reaches the internet (result checked while the relay is off). */
     internet: RelayInternet;
     message: string | undefined;
     busy: boolean;
-    /** 할 일로 본다(원격 서버를 다시 시작해야 함, 포트 충돌, 꺼져 있는데 원격이 인터넷에 닿지 않음). */
+    /** Counts as a pending task (remote server restart needed, port conflict, or relay off while the remote host cannot reach the internet). */
     pending: boolean;
     actions: RelayAction[];
-    /** 늘 중계하는 도메인. */
+    /** Domains that are always relayed. */
     builtInDomains: string[];
-    /** 사용자가 더한 도메인. */
+    /** Domains added by the user. */
     addedDomains: string[];
-    /** 중계하는 동안 목록 밖이라 닿지 못한 도메인. relayable 이면 [Relay] 로 사용자 목록에 더할 수 있다. */
+    /** Domains outside the relay list that could not be reached while relaying. If relayable, [Relay] can add them to the user list. */
     blocked: { domain: string; relayable: boolean }[];
 }
 
-/** 웹뷰가 그리는 전체 화면. */
+/** Whole screen drawn by the webview. */
 export interface WizardView {
     legacy: LegacyStepView;
     settings: SettingsStepView;
     reload: ReloadStepView;
-    /** 원격 상태를 아직 모르면 undefined. */
+    /** undefined if the remote state is not known yet. */
     official: OfficialStepView | undefined;
     conversations: ConversationsStepView;
-    /** 원격 창이 아니거나 원격 호스트에 남은 것이 없으면 undefined. */
+    /** undefined if this is not a remote window or nothing is left on the remote host. */
     remoteLegacy: RemoteLegacyStepView | undefined;
-    /** Remote-SSH 창이 아니면 undefined. */
+    /** undefined if this is not a Remote-SSH window. */
     relay: RelayStepView | undefined;
-    /** 할 일이 남지 않았다. */
+    /** Nothing is left to do. */
     complete: boolean;
 }
 
-/** 웹뷰가 보내는 요청. */
+/** Requests sent by the webview. */
 export type WizardRequest =
     | { type: 'ready' }
     | { type: 'removeLegacy' }
@@ -213,20 +213,20 @@ export type WizardRequest =
     | { type: 'showLog' }
     | { type: 'close' };
 
-/** 이 창에서 진행한 대화 기록 이전 상태. 옮긴 뒤 PC 에서 폴더가 사라져도 결과를 보여 주도록 들고 있는다. */
+/** State of the conversation history move performed in this window. Kept so the result can still be shown after the folder disappears from the local machine. */
 export interface ConversationRun {
     status: Exclude<ConversationStatus, 'pending'>;
     percent?: number;
     message?: string;
 }
 
-/** 마법사 화면을 만드는 데 쓰는 대화 기록 묶음(에이전트 하나, 원격 폴더 하나). */
+/** Conversation history group used to build the setup page (one agent, one remote folder). */
 export interface ConversationInput {
     id: string;
     agent: AgentKind;
-    /** 옛 shadow 이름(원격 호스트·경로 해시). */
+    /** Old shadow name (hash of remote host and path). */
     shadowKey: string;
-    /** 원래 원격 폴더. 옛 세션 정보가 없으면 undefined. */
+    /** Original remote folder. undefined if there is no old session info. */
     origin: RemoteFolder | undefined;
     chats: number;
     bytes: number;
@@ -235,27 +235,27 @@ export interface ConversationInput {
     run: ConversationRun | undefined;
 }
 
-/** 마법사 화면 입력. */
+/** Setup page input. */
 export interface WizardInput {
     legacy: LegacyStatus;
-    /** 이 창이 옛 Airlock 워크스페이스면 그 원격 폴더. */
+    /** If this window is an old Airlock workspace, its remote folder. */
     legacyWorkspace: RemoteFolder | undefined;
-    /** 이 창이 연 원격 폴더들. */
+    /** Remote folders opened in this window. */
     remoteFolders: RemoteFolder[];
     conversations: ConversationInput[];
     official: OfficialStatus;
     relay: RelayStatus;
 }
 
-/** 다른 창에서 옮기려고 원격 폴더를 열 때 남기는 요청. 그 폴더를 연 창이 그 폴더의 대화를 이어서 옮긴다. */
+/** Request left when opening a remote folder to move from another window. The window that opens that folder continues moving its conversations. */
 export interface PendingMove {
-    /** 원격 폴더 ID(옛 shadow 이름). */
+    /** Remote folder ID (old shadow name). */
     id: string;
     folder: RemoteFolder;
     requestedAt: number;
 }
 
-/** 상태 표시줄 항목. */
+/** Status bar item. */
 export interface StatusSummary {
     text: string;
     tooltip: string;

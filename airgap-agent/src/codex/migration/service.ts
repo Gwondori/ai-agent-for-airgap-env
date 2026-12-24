@@ -1,11 +1,11 @@
 /**
- * Codex 대화 기록 이전 로직. 순수 함수로만 구성하여 vscode 없이 테스트한다.
+ * Logic for Codex conversation history migration. Built only from pure functions so it can be tested without vscode.
  *
- * 로컬 Codex 는 대화를 `<Codex 홈>/sessions/<년>/<월>/<일>/rollout-<시각>-<대화 ID>.jsonl` 에 남기고, 오래된 대화는 zstd 로 압축(`.jsonl.zst`)한다.
- * 보관한 대화는 `<Codex 홈>/archived_sessions/` 에 있다. 원격 Codex 홈의 같은 상대경로로 옮기면 원격 Codex 가 같은 대화로 읽는다.
+ * Local Codex keeps conversations in `<Codex home>/sessions/<year>/<month>/<day>/rollout-<time>-<conversation ID>.jsonl`, and compresses old ones with zstd (`.jsonl.zst`).
+ * Archived conversations are in `<Codex home>/archived_sessions/`. If they are moved to the same relative path in the remote Codex home, the remote Codex reads them as the same conversations.
  *
- * macOS·Linux 의 옛 Airlock 대화는 작업 폴더(cwd)가 이미 원격 경로라 바이트 그대로 옮긴다. Windows 의 옛 Airlock 대화는
- * 로컬 CLI 가 POSIX 경로를 받지 않아 cwd 등에 shadow 경로(`C:\...\shadows\<shadow 이름>`)가 들어 있으므로, 그 경로 값을 원격 경로로 바꿔 옮긴다.
+ * Old Airlock conversations on macOS and Linux already have the remote path as the working folder (cwd), so they are moved byte for byte. Old Airlock conversations on Windows
+ * contain the shadow path (`C:\...\shadows\<shadow name>`) in cwd and similar fields because the local CLI does not accept POSIX paths, so those path values are replaced with the remote path when moving.
  */
 
 import { posix } from 'node:path';
@@ -18,26 +18,26 @@ import type { LegacySession } from '../../legacy/model';
 
 import type { CodexConversations, CodexThread, InstalledCodexExtension, RolloutHeader } from './model';
 
-/** 환경변수가 없을 때 Codex 가 쓰는 홈 아래 Codex 홈 이름. */
+/** Name of the Codex home under the user home, used by Codex when there is no environment variable. */
 export const DEFAULT_CODEX_DIR_NAME = '.codex';
-/** 대화 파일을 두는 Codex 홈 안의 폴더(보관하지 않은 대화, 보관한 대화). */
+/** Folders inside the Codex home that hold conversation files (non-archived conversations, archived conversations). */
 export const SESSION_DIRS = ['sessions', 'archived_sessions'];
-/** 대화 이름 목록 파일. 줄마다 `{"id","thread_name","updated_at"}` 이다. */
+/** Conversation name list file. Each line is `{"id","thread_name","updated_at"}`. */
 export const SESSION_INDEX_FILE = 'session_index.jsonl';
-/** zstd 로 압축한 대화 파일 끝. */
+/** Suffix of a conversation file compressed with zstd. */
 export const COMPRESSED_SUFFIX = '.zst';
 
-/** 확장 설치 폴더 안의 공식 Codex 확장 폴더 이름 앞부분. 뒤에 버전과 플랫폼이 붙는다. */
+/** Leading part of the official Codex extension folder name in the extensions install folder. The version and platform follow. */
 const CODEX_EXTENSION_DIR_PREFIX = `${CODEX_EXTENSION_ID}-`;
 const VERSION_SEPARATOR = '.';
 const VERSION_NUMBER = /^\d+/;
 
 const ROLLOUT_FILE = /^rollout-.*-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$/i;
-/** 옛 Airlock 이 Codex 에 등록한 원격 환경 ID. 뒤의 16자리 16진수가 shadow 이름이다(옛 코드 environmentIdFor). */
+/** Remote environment ID that old Airlock registered with Codex. The 16 hex digits after it are the shadow name (environmentIdFor in the old code). */
 const LEGACY_ENVIRONMENT_ID = /^airlock-([0-9a-f]{16})$/;
 const SESSION_META = 'session_meta';
 const WORLD_STATE = 'world_state';
-/** Windows 경로(드라이브 문자나 역슬래시로 시작). */
+/** Windows path (starts with a drive letter or a backslash). */
 const WINDOWS_PATH = /^(?:[A-Za-z]:|\\)/;
 const BACKSLASHES = /\\/g;
 const RELATIVE_SEPARATOR = '/';
@@ -46,47 +46,47 @@ const UTF8 = 'utf8';
 const NEWLINE = 0x0a;
 const QUOTE = 0x22;
 
-/** 경로 연산 중 이 모듈이 쓰는 부분. 로컬 OS 에 따라 path.win32 나 path.posix 를 넘긴다. */
+/** The part of path operations this module uses. Pass path.win32 or path.posix depending on the local OS. */
 export interface PathApi {
     isAbsolute(value: string): boolean;
     join(...parts: string[]): string;
 }
 
-/** 로컬 Codex 홈 후보. 환경변수 CODEX_HOME 과 ~/.codex 다. 옛 방식에서 어느 쪽으로 실행했는지 알 수 없으므로 모두 찾아본다. */
+/** Candidate local Codex homes: the environment variable CODEX_HOME and ~/.codex. It is unknown which one the old approach ran with, so all are checked. */
 export function localCodexHomes(envValue: string | undefined, home: string, pathApi: PathApi): string[] {
     const configured = envValue?.trim();
     return [...new Set([...(configured && pathApi.isAbsolute(configured) ? [configured] : []), pathApi.join(home, DEFAULT_CODEX_DIR_NAME)])];
 }
 
-/** 대화 파일 이름인지. */
+/** Whether it is a conversation file name. */
 export function isRolloutFileName(name: string): boolean {
     return ROLLOUT_FILE.test(name);
 }
 
-/** 대화 파일 이름의 대화 ID. 대화 파일이 아니면 undefined. */
+/** Conversation ID in a conversation file name. undefined if it is not a conversation file. */
 export function threadIdFromFileName(name: string): string | undefined {
     return ROLLOUT_FILE.exec(name)?.[1]?.toLowerCase();
 }
 
-/** zstd 로 압축한 대화 파일인지. */
+/** Whether it is a conversation file compressed with zstd. */
 export function isCompressed(relativePath: string): boolean {
     return relativePath.endsWith(COMPRESSED_SUFFIX);
 }
 
-/** 압축하지 않은 이름. 압축 파일을 풀어 올릴 때 쓴다. */
+/** Name without compression. Used when uploading a decompressed file. */
 export function uncompressedName(relativePath: string): string {
     return isCompressed(relativePath) ? relativePath.slice(0, -COMPRESSED_SUFFIX.length) : relativePath;
 }
 
-/** 원격에서 같은 대화로 보는 파일 이름들(압축한 것과 하지 않은 것). 원격 Codex 가 이어 가면 압축 파일을 풀어 다시 쓴다. */
+/** File names the remote host treats as the same conversation (compressed and not compressed). When the remote Codex resumes it decompresses and rewrites the file. */
 export function rolloutVariants(relativePath: string): string[] {
     const plain = uncompressedName(relativePath);
     return [plain, `${plain}${COMPRESSED_SUFFIX}`];
 }
 
 /**
- * 대화 파일 머리말의 한 줄을 읽어 결과에 더한다. session_meta 에서 대화 ID 를, 첫 world_state 에서 옛 Airlock 원격 환경을 찾는다.
- * 첫 world_state 를 읽으면 끝낸다. JSON 이 아닌 줄은 건너뛴다.
+ * Reads one line of the conversation file header and adds it to the result. Finds the conversation ID in session_meta and the old Airlock remote environment in the first world_state.
+ * Finishes once the first world_state is read. Lines that are not JSON are skipped.
  */
 export function scanHeaderLine(line: string, header: RolloutHeader): RolloutHeader {
     if (header.done || (!line.includes(SESSION_META) && !line.includes(WORLD_STATE))) {
@@ -110,7 +110,7 @@ export function scanHeaderLine(line: string, header: RolloutHeader): RolloutHead
     return { ...header, shadowKey, done: true };
 }
 
-/** 대화 이름 목록을 읽는다. 같은 대화는 마지막 줄이 최신이다. 이름이 비면 이름이 없는 것으로 본다. */
+/** Reads the conversation name list. For the same conversation the last line is the latest. An empty name is treated as no name. */
 export function parseThreadNames(text: string): Map<string, string> {
     const names = new Map<string, string>();
     for (const line of text.split('\n')) {
@@ -132,12 +132,12 @@ export function parseThreadNames(text: string): Map<string, string> {
     return names;
 }
 
-/** 묶음 ID. 같은 원격 폴더의 대화라도 로컬 Codex 홈이 다르면 따로 옮긴다. */
+/** Group ID. Conversations of the same remote folder are moved separately if the local Codex home differs. */
 export function codexGroupId(codexHome: string, shadowKey: string): string {
     return `${GROUP_ID_PREFIX}:${shadowKey}:${codexHome}`;
 }
 
-/** 찾은 대화를 로컬 Codex 홈과 shadow 이름별로 묶는다. 대화는 상대경로 순으로 정렬한다. */
+/** Groups the found conversations by local Codex home and shadow name. Conversations are sorted by relative path. */
 export function groupThreads(found: { codexHome: string; shadowKey: string; thread: CodexThread }[], sessions: LegacySession[]): CodexConversations[] {
     const sessionByKey = new Map(sessions.map((session) => [session.dirName, session]));
     const groups = new Map<string, CodexConversations>();
@@ -159,9 +159,9 @@ export function groupThreads(found: { codexHome: string; shadowKey: string; thre
 }
 
 /**
- * 옛 shadow 경로나 그 아래 경로면 원격 경로로 바꾼 값을 반환한다. 아니면 undefined.
- * shadow 경로 앞부분은 짧은 이름(`WINS_G~1`)이나 드라이브 문자 대소문자가 다를 수 있어 `.../shadows/<shadow 이름>` 으로 끝나는 절대경로를 모두 받는다.
- * Windows 경로의 나머지 부분은 역슬래시를 `/` 로 바꾼다.
+ * If the value is the old shadow path or a path under it, returns it converted to the remote path. Otherwise undefined.
+ * The leading part of the shadow path may differ in short names (`WINS_G~1`) or drive letter case, so every absolute path ending in `.../shadows/<shadow name>` is accepted.
+ * For the rest of a Windows path, backslashes are replaced with `/`.
  */
 export function shadowPathToRemote(value: string, shadowKey: string, remotePath: string): string | undefined {
     const match = shadowPrefix(shadowKey).exec(value);
@@ -176,8 +176,8 @@ export function shadowPathToRemote(value: string, shadowKey: string, remotePath:
 }
 
 /**
- * 기록 안의 JSON 문자열 값 중 옛 shadow 경로로 시작하는 값을 원격 경로로 바꾼다. 다른 문자열 속에 섞인 경로(명령, 출력)는 바꾸지 않는다.
- * shadow 이름이 들어 있는 줄만 문자열 단위로 훑고, 나머지 바이트는 그대로 둔다. 바꿀 것이 없으면 입력을 그대로 반환한다.
+ * Replaces JSON string values in a record that start with the old shadow path with the remote path. Paths mixed into other strings (commands, output) are not replaced.
+ * Only lines containing the shadow name are scanned string by string, and the other bytes are left as they are. If there is nothing to replace, the input is returned as is.
  */
 export function rewriteShadowPaths(bytes: Uint8Array, shadowKey: string, remotePath: string): { bytes: Uint8Array; replaced: number } {
     const source = toBuffer(bytes);
@@ -185,7 +185,7 @@ export function rewriteShadowPaths(bytes: Uint8Array, shadowKey: string, remoteP
     const parts: Buffer[] = [];
     let start = 0;
     let replaced = 0;
-    // keyAt 은 아직 지나치지 않은 다음 shadow 이름 위치다. 앞으로만 움직이므로 전체를 한 번 훑는 셈이다.
+    // keyAt is the position of the next shadow name that has not been passed yet. It only moves forward, so the whole content is scanned once.
     let keyAt = source.indexOf(key);
     while (keyAt !== -1) {
         const lineStart = source.lastIndexOf(NEWLINE, keyAt) + 1;
@@ -223,12 +223,12 @@ export function rewriteShadowPaths(bytes: Uint8Array, shadowKey: string, remoteP
     return { bytes: Buffer.concat(parts), replaced };
 }
 
-/** 원격 Codex 홈 안의 파일 경로. */
+/** Path of a file inside the remote Codex home. */
 export function remoteRolloutPath(remoteCodexHome: string, relativePath: string): string {
     return posix.join(remoteCodexHome, ...relativePath.split(RELATIVE_SEPARATOR));
 }
 
-/** 대화 하나를 MigrationFile 로 본 목록. 끝난 이전 기록과 비교하는 데 쓴다. */
+/** A conversation seen as a MigrationFile list. Used to compare with the completion record. */
 export function threadFiles(conversations: CodexConversations): MigrationFile[] {
     return conversations.threads.map((thread) => thread.file);
 }
@@ -244,7 +244,7 @@ function rewrittenLiteral(literal: string, shadowKey: string, remotePath: string
     return next === undefined ? undefined : JSON.stringify(next);
 }
 
-/** `<절대경로 앞부분>/shadows/<shadow 이름>` 으로 시작하는 값. 구분자는 `/`·`\` 모두, 대소문자는 구분하지 않는다. */
+/** Value starting with `<leading absolute path>/shadows/<shadow name>`. Both `/` and `\` are separators, and matching is case-insensitive. */
 function shadowPrefix(shadowKey: string): RegExp {
     return new RegExp(`^(?:[A-Za-z]:)?[\\\\/][^\\r\\n]*?[\\\\/]shadows[\\\\/]${shadowKey}(?=$|[\\\\/])`, 'i');
 }
@@ -256,12 +256,12 @@ function compareText(a: string, b: string): number {
     return a > b ? 1 : 0;
 }
 
-/** 확장 설치 폴더 안의 폴더가 공식 Codex 확장의 것일 수 있는지(`openai.chatgpt-<버전>[-<플랫폼>]`). 대소문자를 구분하지 않는다. */
+/** Whether a folder in the extensions install folder may belong to the official Codex extension (`openai.chatgpt-<version>[-<platform>]`). Case-insensitive. */
 export function isCodexExtensionDirName(name: string): boolean {
     return name.toLowerCase().startsWith(CODEX_EXTENSION_DIR_PREFIX);
 }
 
-/** VS Code 가 지울 예정으로 표시한 확장 폴더 이름(확장 설치 폴더의 `.obsolete`, `{"<폴더 이름>": true}`). 읽을 수 없으면 빈 집합. */
+/** Names of extension folders VS Code marked for deletion (`.obsolete` in the extensions install folder, `{"<folder name>": true}`). Empty set if unreadable. */
 export function parseObsolete(text: string | undefined): Set<string> {
     if (!text) {
         return new Set();
@@ -277,7 +277,7 @@ export function parseObsolete(text: string | undefined): Set<string> {
     }
 }
 
-/** 점으로 나눈 버전을 숫자로 비교한다. 각 부분의 숫자가 아닌 꼬리(`-preview` 등)는 무시하고, 없는 부분은 0 으로 본다. */
+/** Compares dot-separated versions numerically. Ignores a non-numeric tail of each part (such as `-preview`) and treats a missing part as 0. */
 export function compareVersions(a: string, b: string): number {
     const left = a.split(VERSION_SEPARATOR);
     const right = b.split(VERSION_SEPARATOR);
@@ -295,7 +295,7 @@ function versionPart(part: string | undefined): number {
     return digits ? Number(digits) : 0;
 }
 
-/** 설치된 공식 Codex 확장 중 쓸 것. VS Code 가 지울 예정으로 표시한 폴더는 빼고 가장 높은 버전을 고른다. */
+/** Picks the official Codex extension to use among the installed ones. Excludes folders VS Code marked for deletion and chooses the highest version. */
 export function pickCodexExtension(found: InstalledCodexExtension[], obsolete: ReadonlySet<string>): InstalledCodexExtension | undefined {
     return found.filter((item) => !obsolete.has(item.dirName)).sort((a, b) => compareVersions(b.version, a.version))[0];
 }

@@ -1,56 +1,56 @@
 /**
- * 옛 Airlock 원격 흔적 정리 로직. 순수 함수로만 구성하여 프로세스와 파일시스템 없이 테스트한다.
+ * Cleanup logic for old Airlock leftovers on the remote host. Built only from pure functions so it can be tested without processes or a file system.
  *
- * 옛 원격 확장은 ~/.airlock/codex/<확장 버전>/<플랫폼>/codex 로 exec-server 를 띄우고, run/<확장 호스트 pid>.pid 에 그 pid 를 적었다.
- * exec-server 는 확장 호스트의 자식이므로, 확장 호스트가 끝나면 부모가 init(1)으로 바뀐 채 남는다(실제 원격에서 확인).
- * 주인이 살아 있는 exec-server 는 다른 창이나 PC 가 쓰는 중이므로 정리하지 않는다.
+ * The old remote extension started exec-server from `~/.airlock/codex/<extension version>/<platform>/codex` and wrote its pid to `run/<extension host pid>.pid`.
+ * exec-server is a child of the extension host, so when the extension host ends, its parent changes to init (1) and it stays alive (verified on a real remote host).
+ * An exec-server whose owner is alive is in use by another window or machine, so it is not cleaned up.
  */
 
 import { posix } from 'node:path';
 
 import { parsePid } from '../core/process/service';
 
-/** 원격 홈 아래 옛 Airlock 디렉터리와 그 안의 Codex 디렉터리, exec-server pid 파일 디렉터리. */
+/** Old Airlock directory under the remote home, the Codex directory inside it, and the exec-server pid file directory. */
 const AIRLOCK_DIR = '.airlock';
 const CODEX_DIR = 'codex';
 const RUN_DIR = 'run';
 const PID_FILE_EXTENSION = '.pid';
 const EXEC_SERVER_ARGUMENT = 'exec-server';
-/** 고아 프로세스를 넘겨받는 init 의 pid. */
+/** pid of init, which adopts orphaned processes. */
 const INIT_PID = 1;
 
-/** 옛 Airlock 디렉터리(~/.airlock). Codex 디렉터리를 지운 뒤 비어 있으면 지운다. */
+/** Old Airlock directory (`~/.airlock`). Removed after the Codex directory is removed if it is empty. */
 export function legacyAirlockDir(home: string): string {
     return posix.join(home, AIRLOCK_DIR);
 }
 
-/** 옛 Codex 디렉터리(~/.airlock/codex). 정리 대상이다. */
+/** Old Codex directory (`~/.airlock/codex`). This is the cleanup target. */
 export function legacyCodexDir(home: string): string {
     return posix.join(legacyAirlockDir(home), CODEX_DIR);
 }
 
-/** exec-server pid 파일 디렉터리. */
+/** exec-server pid file directory. */
 export function legacyRunDir(home: string): string {
     return posix.join(legacyCodexDir(home), RUN_DIR);
 }
 
-/** pid 파일 이름에서 주인(확장 호스트) pid 를 꺼낸다. 형식이 다르면 undefined. */
+/** Extracts the owner (extension host) pid from a pid file name. undefined if the format differs. */
 export function ownerPidOf(fileName: string): number | undefined {
     return fileName.endsWith(PID_FILE_EXTENSION) ? parsePid(fileName.slice(0, -PID_FILE_EXTENSION.length)) : undefined;
 }
 
-/** 실행 파일이 옛 Codex 디렉터리 안에 있는 exec-server 인지. pid 가 다른 프로세스에 재사용된 경우 건드리지 않기 위해 쓴다. */
+/** Whether the executable is an exec-server inside the old Codex directory. Used so that a process is left alone when its pid was reused by another process. */
 export function isLegacyExecServer(args: readonly string[], codexDir: string): boolean {
     const executable = args[0];
     return executable !== undefined && executable.startsWith(`${codexDir}/`) && args.includes(EXEC_SERVER_ARGUMENT);
 }
 
-/** exec-server 하나의 상태. inUse: 주인이 살아 있음, orphaned: 주인 없이 남음. */
+/** State of one exec-server. `inUse`: the owner is alive, `orphaned`: left without an owner. */
 export type ServerState = 'inUse' | 'orphaned';
 
 /**
- * exec-server 의 주인이 살아 있는지 판단한다.
- * pid 파일의 주인 pid 를 먼저 보고, pid 파일이 없으면 부모 pid 로 본다(부모가 init 이면 주인이 끝난 것이다).
+ * Decides whether the owner of an exec-server is alive.
+ * It checks the owner pid of the pid file first, and uses the parent pid if there is no pid file (if the parent is init, the owner has ended).
  */
 export function classifyServer(fileOwnerPid: number | undefined, fileOwnerAlive: boolean, parentPid: number | undefined): ServerState {
     if (fileOwnerPid !== undefined) {

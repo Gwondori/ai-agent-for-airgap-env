@@ -1,19 +1,19 @@
 /**
- * 원격 인터넷 중계.
+ * Internet relay on the remote host.
  *
- * 프록시: 원격 서버가 http_proxy·https_proxy 로 받은 `http://127.0.0.1:<포트>` 에서 요청을 받는다. 같은 원격 서버의 창(확장 호스트)마다
- * 이 확장이 하나씩 돌지만 포트는 하나이므로 먼저 연 창이 받고(serving), 나머지는 기다렸다가 그 창이 닫히면 이어받는다(standby).
- * 허용 목록의 도메인은 터널로 PC 에 넘기고, 나머지는 원격에서 직접 연결한다. 로컬 확장이 붙지 않으면(지웠거나 아직 켜지는 중)
- * 잠시 기다린 뒤 직접 연결해, 남은 설정 때문에 원격의 다른 프로그램이 막히지 않게 한다.
- * Linux 에서는 연결한 쪽의 uid 를 확인해 같은 원격의 다른 사용자가 이 프록시를 쓰지 못하게 한다.
+ * Proxy: receives requests at `http://127.0.0.1:<port>` given to the remote server through `http_proxy` and `https_proxy`. One instance of this extension runs per window
+ * (extension host) of the same remote server, but there is only one port, so the window that opens it first serves (`serving`) and the others wait and take over when that window closes (`standby`).
+ * Domains in the relay list are passed to the local machine through the tunnel, and the rest connect directly from the remote host. If the local extension does not connect (it was removed or is still starting),
+ * it waits a short time and then connects directly, so that leftover settings do not block other programs on the remote host.
+ * On Linux, the uid of the connecting side is checked so that other users on the same remote host cannot use this proxy.
  *
- * 터널: 127.0.0.1 의 임의 포트를 asExternalUri 로 PC 에 연다. 로컬 확장이 그리로 연결을 미리 열어 두고(토큰 확인),
- * 프록시가 터널로 넘길 요청을 받으면 그중 하나를 그 요청에만 쓴다. PC 가 허용 목록을 다시 확인하고 목적지에 연결한다.
- * 터널은 PC 쪽 닫힘을 이쪽에 전하지 않으므로 PC 가 제때 답하지 않는 연결은 버리고 다른 연결을 쓰며, 데이터는 틀로 주고받고
- * 터널 연결은 이쪽이 닫는다(airgap-agent-common/relay 의 RelayFrame).
+ * Tunnel: opens an arbitrary port on 127.0.0.1 to the local machine with `asExternalUri`. The local extension pre-opens connections to it (checking a token),
+ * and when the proxy receives a request to pass through the tunnel, it uses one of them for that request only. The local machine checks the relay list again and connects to the destination.
+ * The tunnel does not tell this side when the local machine closes, so connections that the local machine does not answer in time are dropped and another one is used. Data is exchanged in frames and
+ * this side closes the tunnel connection (`RelayFrame` in `airgap-agent-common/relay`).
  *
- * 직접 연결 확인: 로컬 확장이 상태를 물을 때 허용 목록의 목적지 몇 곳에 원격에서 직접 연결해 본다. 모두 닿지 않으면 폐쇄망으로 보고,
- * 로컬 확장은 중계 켜기를 꼭 할 일로 보여 준다.
+ * Direct connection check: when the local extension asks for the status, the remote host tries to connect directly to a few destinations in the relay list. If none is reachable, it is treated as an air-gapped network,
+ * and the local extension shows turning on the relay as a required task.
  */
 
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -30,40 +30,40 @@ import type * as vscode from 'vscode';
 import * as adapter from './adapter';
 import { CONNECT_ESTABLISHED, localProxyPort, MIN_STOP_TARGET, parseProbeTargets, parseProxyHead, planServerStop, plainResponse, portCandidates, proxyFromEnv, STATUS_AGENT } from './service';
 
-/** 로컬 확장이 붙기를 기다리는 시간. 지나면 붙을 때까지 직접 연결한다. */
+/** Time to wait for the local extension to connect. After it passes, connections are made directly until it connects. */
 const ATTACH_WAIT_MS = 15_000;
-/** 터널 연결이 생기기를 기다리는 시간. */
+/** Time to wait for a tunnel connection to appear. */
 const LINK_WAIT_MS = 15_000;
-/** open 을 보낸 뒤 PC 가 accepted 로 답하기를 기다리는 시간. 넘으면 그 터널 연결은 끊긴 것으로 보고 다른 연결을 쓴다. */
+/** Time to wait for the local machine to answer `accepted` after `open` is sent. If exceeded, that tunnel connection is treated as broken and another one is used. */
 const ACCEPT_WAIT_MS = 3_000;
-/** 요청 하나에 써 볼 터널 연결 수. */
+/** Number of tunnel connections to try for one request. */
 const MAX_LINK_ATTEMPTS = 4;
-/** PC 가 목적지에 연결했다고 답하기를 기다리는 시간. PC 쪽 연결 제한 시간보다 길다. */
+/** Time to wait for the local machine to say it connected to the destination. Longer than the connection timeout on the local side. */
 const OPEN_WAIT_MS = 20_000;
 const DIRECT_CONNECT_MS = 10_000;
 const HEAD_WAIT_MS = 30_000;
 const MAX_HEAD_BYTES = 64 * 1024;
 const HELLO_WAIT_MS = 10_000;
-/** 같은 사용자의 다른 창이 포트를 쓸 때와 다른 프로그램이 쓸 때 다시 열어 보는 간격. */
+/** Retry interval for opening when another window of the same user uses the port, or another program does. */
 const STANDBY_RETRY_MS = 3_000;
 const CONFLICT_RETRY_MS = 30_000;
 const STATUS_PROBE_MS = 2_000;
-/** 직접 연결 확인에서 목적지마다 기다리는 시간과, 같은 확인 결과를 다시 쓰는 시간. */
+/** Wait time per destination in the direct connection check, and how long the same check result is reused. */
 const INTERNET_PROBE_MS = 3_000;
 const INTERNET_REUSE_MS = 60_000;
-/** 쌓아 둘 대기 터널 연결 수의 상한. 넘게 오면 닫는다. */
+/** Upper limit of idle tunnel connections to keep. Extra ones are closed. */
 const MAX_IDLE_LINKS = 32;
-/** 고정 포트 후보 수. */
+/** Number of candidate fixed ports. */
 const PORT_CANDIDATES = 50;
-/** 남겨 둘 일의 수와, 같은 일을 다시 알리지 않는 시간. */
+/** Number of events to keep, and the time during which the same event is not reported again. */
 const MAX_EVENTS = 100;
-/** 경로(터널·직접)를 info 로그로 남긴 목적지 수의 상한. 넘으면 처음부터 다시 센다. */
+/** Upper limit of destinations whose route (tunnel or direct) was logged at info level. When exceeded, counting starts over. */
 const MAX_LOGGED_ROUTES = 1000;
 const EVENT_REPEAT_MS = 60_000;
 const TOKEN_BYTES = 32;
 const TOKEN_ENCODING = 'hex';
 const LINUX_PLATFORM = 'linux';
-/** 서버를 끄기 전에 기다리는 시간. 명령 응답이 로컬에 먼저 닿게 한다. */
+/** Wait before stopping the server. Lets the command response reach the local machine first. */
 const SERVER_STOP_DELAY_MS = 500;
 const SERVER_STOP_SIGNAL = 'SIGTERM';
 const RESTART_MESSAGE = 'The remote VS Code Server was not started with the relay settings. Restart the remote server and try again.';
@@ -73,14 +73,14 @@ interface EventEntry {
     event: RelayEvent;
 }
 
-/** 원격에서 생긴 일을 번호와 함께 모아 두고, 기다리는 요청에 넘긴다. */
+/** Collects events from the remote host with sequence numbers and hands them to waiting requests. */
 class EventLog {
     private seq = 0;
     private entries: EventEntry[] = [];
     private readonly waiters = new Set<() => void>();
     private readonly recent = new Map<string, number>();
 
-    /** 일을 더한다. key 가 같은 일은 EVENT_REPEAT_MS 안에 다시 더하지 않는다. */
+    /** Adds an event. An event with the same `key` is not added again within `EVENT_REPEAT_MS`. */
     push(event: RelayEvent, key?: string): void {
         const now = Date.now();
         if (key) {
@@ -100,7 +100,7 @@ class EventLog {
         }
     }
 
-    /** after 뒤의 일을 돌려준다. 없으면 생길 때까지 최대 waitMs 기다린다. 원격 확장이 다시 시작해 번호가 앞서면 처음부터 준다. */
+    /** Returns the events after `after`. If there are none, waits up to `waitMs` for one. If the remote extension restarted and the numbers are ahead, it starts from the beginning. */
     async wait(after: number, waitMs: number): Promise<RelayEvents> {
         const from = after > this.seq ? 0 : after;
         if (!this.entries.some((entry) => entry.seq > from)) {
@@ -129,9 +129,9 @@ export class RelayServer implements vscode.Disposable {
     private readonly uid = process.getuid?.();
     private readonly eventLog = new EventLog();
     private rules: RelayRule[] = [];
-    /** 로컬 확장이 relayStart 로 붙었다. */
+    /** The local extension connected with `relayStart`. */
     private attached = false;
-    /** 로컬 확장을 기다렸지만 오지 않았다. 붙을 때까지 기다리지 않고 직접 연결한다. */
+    /** Waited for the local extension but it did not come. Connects directly without waiting until it connects. */
     private localAbsent = false;
     private readonly attachWaiters = new Set<() => void>();
     private proxy: net.Server | undefined;
@@ -140,22 +140,22 @@ export class RelayServer implements vscode.Disposable {
     private retryTimer: NodeJS.Timeout | undefined;
     private endpoint: { server: net.Server; uri: string; token: Buffer } | undefined;
     private idle: net.Socket[] = [];
-    /** 대기 중인 터널 연결에 걸어 둔 처리기. 쓰기 전에 뗀다. */
+    /** Handler attached to an idle tunnel connection. Removed before the connection is used. */
     private readonly idleGuards = new Map<net.Socket, { onData: () => void; onClose: () => void }>();
     private readonly linkWaiters: ((link: net.Socket) => void)[] = [];
     private uidWarned = false;
     private disposed = false;
-    /** 경로를 info 로그로 남긴 목적지. 어떤 도메인이 쓰이는지 알 수 있게 목적지마다 처음 한 번만 info 로, 그 뒤는 debug 로 남긴다. */
+    /** Destinations whose route was logged at info level. To show which domains are used, each destination is logged at info only the first time and at debug afterwards. */
     private readonly loggedRoutes = new Set<string>();
-    /** 마지막 직접 연결 확인. 목적지가 같고 INTERNET_REUSE_MS 안이면 다시 확인하지 않는다. */
+    /** Last direct connection check. Not checked again if the destinations are the same and it is within `INTERNET_REUSE_MS`. */
     private internetProbe: { key: string; at: number; result: Promise<RelayInternet> } | undefined;
 
     constructor(private readonly storageDir: string) {}
 
     /**
-     * 원격 서버가 기록한 포트로 시작했으면 로컬 확장을 기다리지 않고 프록시를 연다. 창이 열리자마자 오는 요청도 받기 위해서다.
-     * 중계를 껐지만 원격 서버가 아직 그 포트를 쓰면(다시 시작하지 않고 창만 다시 로드함) 프록시를 열어 모두 직접 연결한다.
-     * 열지 않으면 원격 프로그램이 닫힌 포트로 연결하다 실패한다.
+     * If the remote server started with the recorded port, the proxy opens without waiting for the local extension, to also accept requests that arrive as soon as the window opens.
+     * If the relay was turned off but the remote server still uses that port (the window was only reloaded, not restarted), the proxy opens and everything connects directly.
+     * If it did not open, programs on the remote host would fail connecting to a closed port.
      */
     async init(): Promise<void> {
         const envPort = this.envPort();
@@ -170,7 +170,7 @@ export class RelayServer implements vscode.Disposable {
             this.log.info(`relay: the remote server uses the relay on port ${envPort}`);
             await this.openProxy(envPort);
         } else if (envPort === record.off) {
-            // 로컬 확장을 기다리지 않고 직접 연결한다. 로컬 확장이 다시 켜서 붙으면 그때부터 넘긴다.
+            // Connect directly without waiting for the local extension. When the local extension turns the relay on again and connects, requests are passed on from then.
             this.localAbsent = true;
             this.log.info(`relay: the relay is off, but the remote server still uses port ${envPort}; connecting directly until the remote server restarts`);
             await this.openProxy(envPort);
@@ -178,8 +178,8 @@ export class RelayServer implements vscode.Disposable {
     }
 
     /**
-     * 고정 포트를 정해 기록한다. renew 가 아니면 켠 포트, 껐지만 서버가 아직 쓰는 포트 순으로 그대로 쓴다.
-     * 꺼 둔 포트를 다시 쓰면 원격 서버를 다시 시작하지 않고 다시 켤 수 있다.
+     * Decides and records the fixed port. Unless `renew`, it reuses the port that was turned on, and then the port that was turned off but is still used by the server, in that order.
+     * Reusing a port that was turned off lets the relay turn on again without restarting the remote server.
      */
     async prepare(request: unknown): Promise<RelayPrepareResult> {
         const renew = typeof request === 'object' && request !== null && (request as { renew?: unknown }).renew === true;
@@ -204,7 +204,7 @@ export class RelayServer implements vscode.Disposable {
         throw new Error('No free port was found on the remote host for the relay.');
     }
 
-    /** 중계 상태. 요청에 확인할 목적지가 있으면 원격에서 직접 연결해 본 결과도 담는다(최대 INTERNET_PROBE_MS). */
+    /** Relay status. If the request has destinations to check, it also includes the result of trying to connect to them directly from the remote host (up to `INTERNET_PROBE_MS`). */
     async status(request: unknown): Promise<RelayRemoteStatus> {
         const envProxy = proxyFromEnv(process.env);
         const envPort = localProxyPort(envProxy);
@@ -214,7 +214,7 @@ export class RelayServer implements vscode.Disposable {
         return { envProxy, envPort, recordedPort: record.port, proxy: this.state, idleConnections: this.idle.length, internet };
     }
 
-    /** 로컬 확장이 붙는다. 허용 목록을 받고 프록시와 터널 입구를 연다. 이미 붙었으면 허용 목록만 바꾼다. */
+    /** The local extension connects. Receives the relay list and opens the proxy and the tunnel entrance. If already connected, only the relay list is replaced. */
     async start(request: unknown): Promise<RelayStartResult> {
         const { port, allowedDomains } = (typeof request === 'object' && request !== null ? request : {}) as { port?: unknown; allowedDomains?: unknown };
         if (typeof port !== 'number' || !Array.isArray(allowedDomains)) {
@@ -247,8 +247,8 @@ export class RelayServer implements vscode.Disposable {
     }
 
     /**
-     * 중계를 끈다. 터널을 닫고 기록을 지운다. 원격 서버는 다시 시작하기 전까지 이 포트를 프록시로 알고 있으므로
-     * 프록시는 열어 두고 모든 요청을 직접 연결한다. 다시 시작한 서버는 기록이 없어 프록시를 열지 않는다.
+     * Turns the relay off. Closes the tunnel and deletes the record. The remote server still knows this port as the proxy until it restarts,
+     * so the proxy stays open and every request connects directly. A restarted server has no record and does not open the proxy.
      */
     async stop(): Promise<void> {
         this.rules = [];
@@ -260,14 +260,14 @@ export class RelayServer implements vscode.Disposable {
         await this.closeEndpoint();
         const record = await adapter.readRecord(this.storageDir);
         const envPort = this.envPort();
-        // 원격 서버가 켠 포트로 시작했으면 그 포트를 off 로 남긴다. 이 서버의 다른 창이나 다시 로드한 창도 프록시를 열어 직접 연결한다.
+        // If the remote server started with the port that was turned on, leave that port as `off`. Other windows of this server and reloaded windows also open the proxy and connect directly.
         await adapter.writeRecord(this.storageDir, { port: undefined, off: envPort !== undefined && envPort === record.port ? envPort : undefined });
         this.log.info('relay: turned off; the proxy connects directly until the remote server restarts');
     }
 
     /**
-     * 이 확장 호스트를 띄운 VS Code Server 를 새 환경으로 다시 시작할 수 있게 끈다(planServerStop). 응답한 뒤 잠시 있다가 끈다.
-     * 부모 프로세스가 server-main.js 가 아니면 아무것도 끄지 않고 예외를 던진다. 같은 서버를 쓰는 다른 창도 연결이 끊겼다가 다시 연결된다.
+     * Stops the VS Code Server that started this extension host so it can restart with a new environment (`planServerStop`). It stops after a short delay following the response.
+     * If the parent process is not server-main.js, nothing is stopped and an exception is thrown. Other windows using the same server are also disconnected and reconnect.
      */
     async restartServer(): Promise<RelayRestartResult> {
         const pid = process.ppid;
@@ -277,9 +277,9 @@ export class RelayServer implements vscode.Disposable {
             const parent = table.find((entry) => entry.pid === pid)?.args.slice(0, 2).join(' ');
             throw new Error(`The VS Code Server process was not found (parent ${pid}: ${parent || 'unknown'}).`);
         }
-        // 이 확장 호스트가 든 그룹은 마지막에 끈다. 먼저 끄면 나머지를 끄지 못한다.
+        // The group that holds this extension host is stopped last. Stopping it first would prevent stopping the rest.
         const ownGroup = table.find((entry) => entry.pid === process.pid)?.groupId;
-        // 계획에서 이미 뺐지만, 0·1 은 신호 하나로 많은 프로세스를 끌 수 있으므로 끄기 직전에도 다시 뺀다.
+        // The plan already excludes them, but 0 and 1 can stop many processes with a single signal, so they are excluded again right before stopping.
         const safe = (target: number): boolean => target >= MIN_STOP_TARGET;
         const groups = [...plan.groups.filter((group) => safe(group) && group !== ownGroup), ...plan.groups.filter((group) => safe(group) && group === ownGroup)];
         const pids = plan.pids.filter((target) => safe(target) && target !== process.pid);
@@ -306,7 +306,7 @@ export class RelayServer implements vscode.Disposable {
         return localProxyPort(proxyFromEnv(process.env));
     }
 
-    /** 원격에서 목적지들에 직접 연결해 본다. 하나라도 닿으면 direct, 모두 닿지 않으면 blocked, 목적지가 없으면 unknown. */
+    /** Tries to connect directly from the remote host to the destinations. `direct` if any is reachable, `blocked` if none is, `unknown` if there are no destinations. */
     private checkInternet(targets: RelayTarget[]): Promise<RelayInternet> {
         if (targets.length === 0) {
             return Promise.resolve('unknown');
@@ -339,7 +339,7 @@ export class RelayServer implements vscode.Disposable {
         await Promise.all([proxy ? adapter.closeServer(proxy) : Promise.resolve(), this.closeEndpoint()]);
     }
 
-    /** 터널 입구와 대기 터널 연결을 닫는다. 잇고 있는 연결은 끝날 때까지 둔다. */
+    /** Closes the tunnel entrance and idle tunnel connections. Connections being piped are left until they end. */
     private async closeEndpoint(): Promise<void> {
         const server = this.endpoint?.server;
         this.endpoint = undefined;
@@ -353,7 +353,7 @@ export class RelayServer implements vscode.Disposable {
         }
     }
 
-    /** 프록시 포트를 연다. 같은 사용자의 다른 창이 쓰면 기다렸다 이어받고, 다른 프로그램이 쓰면 conflict 로 알린다. */
+    /** Opens the proxy port. If another window of the same user uses it, waits and takes over; if another program uses it, reports `conflict`. */
     private async openProxy(port: number): Promise<void> {
         if (this.disposed || (this.proxy && this.proxyPort === port) || (this.retryTimer && this.proxyPort === port)) {
             return;
@@ -377,7 +377,7 @@ export class RelayServer implements vscode.Disposable {
         }, ours ? STANDBY_RETRY_MS : CONFLICT_RETRY_MS);
     }
 
-    /** 터널 입구를 열고 포트 전달을 만든다. 창마다 한 번 연다. */
+    /** Opens the tunnel entrance and creates port forwarding. Opened once per window. */
     private async openEndpoint(): Promise<{ server: net.Server; uri: string; token: Buffer }> {
         if (this.endpoint) {
             return this.endpoint;
@@ -392,7 +392,7 @@ export class RelayServer implements vscode.Disposable {
         return this.endpoint;
     }
 
-    /** PC 가 연 터널 연결을 받는다. 토큰이 맞으면 대기 연결로 둔다. VS Code 가 포트를 확인하려고 보내는 요청 등은 닫는다. */
+    /** Accepts a tunnel connection opened by the local machine. If the token matches, it is kept as an idle connection. Requests that VS Code sends to check the port are closed. */
     private async acceptLink(socket: net.Socket, token: Buffer): Promise<void> {
         socket.on('error', (err) => this.log.debug(`relay: tunnel connection error: ${err}`));
         socket.setNoDelay(true);
@@ -421,7 +421,7 @@ export class RelayServer implements vscode.Disposable {
             socket.destroy();
             return;
         }
-        // 대기 중에는 데이터가 오지 않는다. 오면 약속을 어긴 것이므로 닫는다. 흘려 읽어야 닫힘도 바로 알 수 있다.
+        // No data arrives while idle. If it does, the contract was broken, so the connection is closed. It is read in flowing mode so that a close is noticed right away.
         const onData = (): void => {
             socket.destroy();
         };
@@ -443,7 +443,7 @@ export class RelayServer implements vscode.Disposable {
         this.idle = this.idle.filter((link) => link !== socket);
     }
 
-    /** 대기 터널 연결 하나를 꺼낸다. 없으면 LINK_WAIT_MS 동안 기다린다. */
+    /** Takes one idle tunnel connection. If there is none, waits for `LINK_WAIT_MS`. */
     private takeLink(): Promise<net.Socket | undefined> {
         const link = this.idle.shift();
         if (link) {
@@ -467,7 +467,7 @@ export class RelayServer implements vscode.Disposable {
         });
     }
 
-    /** Linux 에서 연결한 쪽이 이 확장 호스트와 같은 사용자인지 확인한다. 다른 OS 는 확인하지 못하므로 받는다. */
+    /** On Linux, checks whether the connecting side is the same user as this extension host. Other OSes cannot check, so the connection is accepted. */
     private async isSameUser(socket: net.Socket, port: number): Promise<boolean> {
         if (process.platform !== LINUX_PLATFORM || this.uid === undefined || socket.remotePort === undefined) {
             return true;
@@ -520,7 +520,7 @@ export class RelayServer implements vscode.Disposable {
         }
     }
 
-    /** 로컬 확장이 아직 붙지 않았으면 잠시 기다린다. 끝내 오지 않으면 붙을 때까지 기다리지 않는다. */
+    /** If the local extension has not connected yet, waits a short time. If it never comes, stops waiting until it connects. */
     private async waitForLocal(): Promise<void> {
         if (this.attached || this.localAbsent) {
             return;
@@ -540,7 +540,7 @@ export class RelayServer implements vscode.Disposable {
         }
     }
 
-    /** 터널로 PC 에 넘긴다. 답하지 않는 터널 연결(PC 쪽에서 끊긴 것)은 버리고 다른 연결로 다시 해 본다. */
+    /** Passes the request to the local machine through the tunnel. A tunnel connection that does not answer (closed on the local side) is dropped and another one is tried. */
     private async relay(client: net.Socket, host: string, port: number, toUpstream: Buffer, reply: Buffer): Promise<void> {
         for (let attempt = 1; attempt <= MAX_LINK_ATTEMPTS; attempt += 1) {
             const link = await this.takeLink();
@@ -573,7 +573,7 @@ export class RelayServer implements vscode.Disposable {
         this.fail(client, 'relayFailed', host, port, 'The connections from this computer did not answer. Check that the window on this computer is still connected.');
     }
 
-    /** 터널 연결 하나로 목적지를 열어 달라고 한다. accepted 가 제때 오지 않으면 dead 다. */
+    /** Asks the local machine to open the destination over one tunnel connection. It is dead if `accepted` does not arrive in time. */
     private async openOnLink(link: net.Socket, host: string, port: number): Promise<{ kind: 'opened'; rest: Buffer } | { kind: 'dead' } | { kind: 'failed'; reason: string }> {
         link.write(encodeRelayMessage({ open: { host, port } }));
         let first: { value: string; rest: Buffer };
@@ -587,7 +587,7 @@ export class RelayServer implements vscode.Disposable {
             return { kind: 'failed', reason: refused.opened ? 'The computer sent an invalid reply.' : (refused.error ?? 'The computer refused the connection.') };
         }
         if (!parseRelayAccepted(first.value)) {
-            // bye 등: PC 가 이 연결을 정리하는 중이었다.
+            // `bye` etc.: the local machine was cleaning up this connection.
             return { kind: 'dead' };
         }
         try {
@@ -599,7 +599,7 @@ export class RelayServer implements vscode.Disposable {
         }
     }
 
-    /** 원격에서 직접 연결한다. */
+    /** Connects directly from the remote host. */
     private async direct(client: net.Socket, host: string, port: number, toUpstream: Buffer, reply: Buffer): Promise<void> {
         let upstream: net.Socket;
         try {
@@ -614,7 +614,7 @@ export class RelayServer implements vscode.Disposable {
         adapter.bridge(client, upstream, toUpstream, reply);
     }
 
-    /** 요청 경로를 남긴다. 같은 목적지와 경로는 처음 한 번만 info 로 남긴다. */
+    /** Records the request route. The same destination and route is logged at info level only the first time. */
     private logRoute(route: string): void {
         if (this.loggedRoutes.has(route)) {
             this.log.debug(`relay: ${route}`);

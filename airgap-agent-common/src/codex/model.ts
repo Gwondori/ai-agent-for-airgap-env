@@ -1,38 +1,38 @@
 /**
- * 로컬 확장과 원격 확장 사이의 Codex 전용 계약. 대화 기록 이전에 쓴다.
+ * Codex specific contract between the local and remote extensions. Used for moving conversation history.
  *
- * 로컬 확장은 원격 파일을 vscode.workspace.fs 로 직접 읽고 쓴다. 원격 확장 호스트에서만 알 수 있는 값(원격 Codex 홈,
- * 원격 공식 Codex 확장의 CLI)과 VS Code 파일시스템 API 로는 할 수 없는 일(수정 시각 지정, 원격 Codex 색인 갱신)만 이 명령들로 맡긴다.
- * 요청과 응답은 확장 호스트 사이에서 JSON 으로 직렬화되므로 직렬화 가능한 값만 둔다. 이 모듈은 vscode 에 의존하지 않는다.
+ * The local extension reads and writes remote files directly with `vscode.workspace.fs`. Only values that are known only in the remote extension host (the remote Codex home,
+ * the CLI of the remote official Codex extension) and things the VS Code file system API cannot do (setting modification times, refreshing the remote Codex index) are left to these commands.
+ * Requests and responses are serialized as JSON between extension hosts, so only serializable values are used. This module does not depend on vscode.
  */
 
-/** 원격 Codex 위치 확인 명령. 요청은 없고 응답은 CodexLocation 이다. */
+/** Command that looks up the remote Codex location. It has no request and the response is `CodexLocation`. */
 export const CODEX_LOCATION_COMMAND = 'airgapAgentRemote.codexLocation';
 
 export interface CodexLocation {
-    /** 원격 공식 Codex 확장이 CLI 에 줄 Codex 홈(CODEX_HOME, 없으면 ~/.codex)의 절대경로. */
+    /** Absolute path of the Codex home (`CODEX_HOME`, or `~/.codex` if not set) that the official Codex extension on the remote host passes to the CLI. */
     codexHome: string;
-    /** 원격 공식 Codex 확장이 실행하는 CLI 경로. 확장이 없거나 CLI 를 찾지 못하면 없다. */
+    /** Path of the CLI run by the official Codex extension on the remote host. Absent if the extension is missing or the CLI cannot be found. */
     cliPath?: string;
-    /** 원격 공식 Codex 확장 버전. 확장이 없으면 없다. */
+    /** Version of the official Codex extension on the remote host. Absent if the extension is missing. */
     extensionVersion?: string;
 }
 
 /**
- * 원격 Codex 색인 갱신 명령. 요청은 CodexIndexRequest, 응답은 CodexIndexResult 다.
- * 옮긴 대화 파일에 로컬 원본의 수정 시각을 지정한 뒤, 원격 CLI(app-server)로 대화를 읽혀 색인(state DB)에 넣고 이름을 옮긴다.
- * 공식 확장은 대화 목록을 색인에서만 읽으므로 파일만 옮기면 목록에 나오지 않는다. 원격 확장은 Codex 홈의 sessions/·archived_sessions/ 아래 파일만 바꾼다.
+ * Command that refreshes the remote Codex index. The request is `CodexIndexRequest` and the response is `CodexIndexResult`.
+ * After setting the local original's modification time on the moved conversation files, it has the remote CLI (app-server) read the conversations so they enter the index (state DB), and moves the names.
+ * The official extension reads the conversation list only from the index, so moving only the files does not make them appear in the list. The remote extension only changes files under `sessions/` and `archived_sessions/` of the Codex home.
  */
 export const CODEX_INDEX_COMMAND = 'airgapAgentRemote.codexIndex';
 
 export interface CodexIndexThread {
-    /** 대화(thread) ID. */
+    /** Conversation (thread) ID. */
     threadId: string;
-    /** Codex 홈 기준 대화 파일 상대경로. 구분자는 `/` 다. */
+    /** Conversation file path relative to the Codex home. The separator is `/`. */
     relativePath: string;
-    /** 지정할 수정 시각(밀리초, Unix 시각). 대화 목록의 마지막 사용 시각이 된다. */
+    /** Modification time to set (milliseconds, Unix time). It becomes the last-used time in the conversation list. */
     mtimeMs: number;
-    /** 대화 이름. 사용자가 이름을 붙이지 않았으면 없다. */
+    /** Conversation name. Absent if the user did not name it. */
     name?: string;
 }
 
@@ -42,11 +42,11 @@ export interface CodexIndexRequest {
 
 export interface CodexIndexedThread {
     threadId: string;
-    /** 원격 색인에서 확인했다. */
+    /** Confirmed in the remote index. */
     indexed: boolean;
-    /** 확인하지 못한 이유. */
+    /** Reason it could not be confirmed. */
     error?: string;
-    /** 원격 Codex 에 같은 ID 의 대화가 다른 파일로 이미 있으면 그 파일 경로. 다시 시도해도 색인되지 않는다. */
+    /** If the remote Codex already has a conversation with the same ID in a different file, the path of that file. It will not be indexed even if retried. */
     existingPath?: string;
 }
 

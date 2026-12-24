@@ -1,6 +1,6 @@
-// VS Code 확장 번들 스크립트. 확장 패키지 디렉터리에서 실행한다 (npm run build).
-// vscode 모듈은 런타임이 제공하므로 번들에서 제외한다.
-// 진입점: 확장 본체(src/extension.ts)와, 있으면 제거 훅(src/uninstall.ts, package.json 의 vscode:uninstall). dist/ 아래 같은 이름으로 나온다.
+// VS Code extension bundle script. Run from the extension package directory (`npm run build`).
+// The `vscode` module is provided by the runtime, so it is excluded from the bundle.
+// Entry points: the extension itself (`src/extension.ts`) and, if present, the uninstall hook (`src/uninstall.ts`, `vscode:uninstall` in `package.json`). They are output under `dist/` with the same names.
 import { existsSync } from 'node:fs';
 
 import * as esbuild from 'esbuild';
@@ -16,7 +16,7 @@ const OPTIONS = {
     format: 'cjs',
     target: 'node20',
     external: ['vscode'],
-    // ESM 판을 먼저 쓴다. jsonc-parser 의 UMD 판은 내부 require 를 감춰 번들에 들어가지 않는다.
+    // Prefer the ESM build. The UMD build of `jsonc-parser` hides its internal `require`, so it would not be bundled.
     mainFields: ['module', 'main'],
     sourcemap: true,
     logLevel: 'info',

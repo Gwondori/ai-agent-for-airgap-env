@@ -1,9 +1,9 @@
 /**
- * 옛 Airlock 원격 흔적 정리 경계. 로컬 확장의 조사·정리 요청을 처리한다.
+ * Cleanup boundary for old Airlock leftovers on the remote host. Handles the local extension's inspection and cleanup requests.
  *
- * 정리 대상은 원격 홈의 ~/.airlock/codex 하나이며 경로를 요청으로 받지 않는다. 주인이 살아 있는 옛 exec-server 가 있으면
- * 다른 창이나 PC 가 옛 Airlock 을 쓰는 중이므로 아무것도 지우지 않는다. 주인 없이 남은 exec-server 는 멈춘 뒤 지운다.
- * exec-server 는 Linux 에서 /proc 으로 찾고 실행 파일 경로를 확인한다. 다른 OS 는 pid 파일만 보며, 확인할 수 없으므로 살아 있으면 사용 중으로 본다.
+ * The only cleanup target is `~/.airlock/codex` in the remote home, and the path is not taken from the request. If an old exec-server whose owner is alive exists,
+ * another window or machine is using old Airlock, so nothing is deleted. Ownerless exec-servers are stopped and then deleted.
+ * On Linux, exec-server is found through /proc and its executable path is checked. Other OSes only look at pid files, and since this cannot be verified, an alive process counts as in use.
  */
 
 import { lstat, readdir, readFile, rm, rmdir } from 'node:fs/promises';
@@ -21,10 +21,10 @@ import type { ServerState } from './service';
 
 const LINUX_PLATFORM = 'linux';
 const TEXT_ENCODING = 'utf8';
-/** 신호 없이 프로세스가 있는지만 확인한다. */
+/** Only checks whether the process exists, without sending a signal. */
 const PROBE_SIGNAL = 0;
 const NO_PERMISSION = 'EPERM';
-/** 멈추라고 한 뒤 기다리는 시간과 확인 간격. 이 안에 끝나지 않으면 강제로 끝낸다. */
+/** Wait time after asking a process to stop, and the check interval. If it does not end within this time, it is ended forcibly. */
 const STOP_WAIT_MS = 3000;
 const STOP_POLL_MS = 100;
 
@@ -45,7 +45,7 @@ async function readText(file: string): Promise<string | undefined> {
     }
 }
 
-/** 프로세스가 실행 중인지. 끝났지만 거두어지지 않은 프로세스는 실행 중이 아니다. */
+/** Whether the process is running. A process that has ended but is not reaped is not running. */
 async function isRunning(pid: number): Promise<boolean> {
     try {
         process.kill(pid, PROBE_SIGNAL);
@@ -61,7 +61,7 @@ async function isRunning(pid: number): Promise<boolean> {
     return entry ? isRunningState(entry.state) : false;
 }
 
-/** pid 파일에서 exec-server pid 별 주인(확장 호스트) pid 를 읽는다. */
+/** Reads the owner (extension host) pid of each exec-server pid from the pid files. */
 async function serverOwners(runDir: string): Promise<Map<number, number>> {
     const owners = new Map<number, number>();
     const names = await readdir(runDir).catch(() => [] as string[]);
@@ -75,7 +75,7 @@ async function serverOwners(runDir: string): Promise<Map<number, number>> {
     return owners;
 }
 
-/** 실행 중인 옛 exec-server 들을 찾는다. */
+/** Finds running old exec-servers. */
 async function findServers(home: string): Promise<Server[]> {
     const codexDir = legacyCodexDir(home);
     const owners = await serverOwners(legacyRunDir(home));
@@ -99,7 +99,7 @@ async function findServers(home: string): Promise<Server[]> {
     return servers;
 }
 
-/** 디렉터리 안 파일 크기의 합. 심볼릭 링크는 따라가지 않는다. */
+/** Total size of files in a directory. Symbolic links are not followed. */
 async function directorySize(dir: string): Promise<number> {
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
     let total = 0;
@@ -114,7 +114,7 @@ async function directorySize(dir: string): Promise<number> {
     return total;
 }
 
-/** 프로세스를 멈춘다. 기다려도 끝나지 않으면 강제로 끝낸다. 끝났으면 true. */
+/** Stops a process. If it does not end after waiting, it is ended forcibly. True if it ended. */
 async function stopProcess(pid: number): Promise<boolean> {
     try {
         process.kill(pid, 'SIGTERM');
@@ -131,13 +131,13 @@ async function stopProcess(pid: number): Promise<boolean> {
     try {
         process.kill(pid, 'SIGKILL');
     } catch {
-        // 그사이 끝났다.
+        // It ended in the meantime.
     }
     await delay(STOP_POLL_MS);
     return !(await isRunning(pid));
 }
 
-/** 옛 Codex 디렉터리와 옛 exec-server 상태를 알려 준다. */
+/** Reports the old Codex directory and the state of old exec-servers. */
 export async function legacyRemoteData(): Promise<LegacyRemoteData> {
     const home = os.homedir();
     const dir = legacyCodexDir(home);
@@ -154,7 +154,7 @@ export async function legacyRemoteData(): Promise<LegacyRemoteData> {
     return data;
 }
 
-/** 주인 없이 남은 옛 exec-server 를 멈추고 옛 Codex 디렉터리를 지운다. 사용 중인 exec-server 가 있으면 아무것도 하지 않는다. */
+/** Stops ownerless old exec-servers and deletes the old Codex directory. Does nothing if an exec-server is in use. */
 export async function cleanLegacyRemoteData(): Promise<LegacyRemoteCleanup> {
     const log = logger();
     const home = os.homedir();
@@ -180,7 +180,7 @@ export async function cleanLegacyRemoteData(): Promise<LegacyRemoteCleanup> {
         log.warn(`could not delete ${dir}: ${err}`);
         return { removed: false, stopped, reason: `Could not delete ${dir}: ${err instanceof Error ? err.message : String(err)}` };
     }
-    // ~/.airlock 에 다른 것이 남아 있으면 지우지 않는다.
+    // Nothing is deleted if other things remain in `~/.airlock`.
     await rmdir(legacyAirlockDir(home)).catch(() => undefined);
     log.info(`deleted ${dir}`);
     return { removed: true, stopped };

@@ -1,11 +1,11 @@
 /**
- * 공식 에이전트 확장(Claude Code, Codex) 원격 설치 경계.
+ * Boundary for the remote installation of the official agent extensions (Claude Code, Codex).
  *
- * 원격 확장이 알려 준 목록으로 원격에 무엇이 설치되어 있는지 알고, 마법사에서 사용자가 누르면 설치한다.
- * 설치는 사용자 확인이 필요한 일이므로 묻지 않고 하지 않는다. 업데이트는 VS Code 자동 업데이트에 맡긴다.
- * 원격에 없는 확장은 마법사의 할 일이다. 사용자가 쓰지 않는다고 하면([Don't Use]) 모든 호스트에서 할 일로 보지 않는다.
- * 원격 상태는 원격 확장이 준비된 뒤 처음 받고, 창이 포커스를 받거나 마법사를 열 때와 설치한 뒤에 다시 묻는다.
- * 사용자가 확장 보기에서 직접 설치하거나 지워도 그때 반영된다.
+ * Knows what is installed on the remote host from the list the remote extension reports, and installs when the user clicks on the setup page.
+ * Installing needs user confirmation, so it is not done without asking. Updates are left to the VS Code auto update.
+ * An extension missing on the remote host is a pending task on the setup page. If the user chooses not to use it ([Don't Use]), it is not treated as a pending task on any host.
+ * The remote state is received first after the remote extension is ready, and asked again when the window gains focus, when the setup page opens, and after an install.
+ * Installs or removals the user does directly in the Extensions view are reflected at those times.
  */
 
 import { logger } from 'airgap-agent-common/logger';
@@ -17,7 +17,7 @@ import * as adapter from './adapter';
 import type { InstallRun, OfficialAgent, OfficialStatus } from './model';
 import { installedVersion, officialExtension, officialItems, withNotUsed } from './service';
 
-/** 설치가 끝난 뒤 원격 확장 호스트가 새 확장을 켤 때까지 다시 확인하는 횟수와 간격. */
+/** Number of retries and the interval for checking until the remote extension host enables the new extension after an install. */
 const APPEAR_ATTEMPTS = 10;
 const APPEAR_RETRY_MS = 1000;
 const THE_REMOTE_HOST = 'the remote host';
@@ -29,7 +29,7 @@ function delay(ms: number): Promise<void> {
 export class OfficialExtensions implements vscode.Disposable {
     private readonly log = logger();
     private readonly changed = new vscode.EventEmitter<void>();
-    /** 상태가 바뀌면 알린다. 마법사가 다시 그린다. */
+    /** Notifies when the state changes. The setup page redraws. */
     readonly onDidChange = this.changed.event;
     private readonly runs = new Map<OfficialAgent, InstallRun>();
     private installed: RemoteExtensionInfo[] = [];
@@ -44,7 +44,7 @@ export class OfficialExtensions implements vscode.Disposable {
         return { known: this.known, host: this.host, items: officialItems(this.installed, this.runs, adapter.notUsedExtensions(this.context)) };
     }
 
-    /** 그 확장을 쓰지 않는다고 기록한다. 모든 호스트에서 할 일로 보지 않는다. [Install] 을 누르면 기록에서 뺀다. */
+    /** Records that the user does not use that extension. It is not treated as a pending task on any host. Pressing [Install] removes it from the record. */
     async decline(agent: OfficialAgent): Promise<void> {
         const extension = officialExtension(agent);
         if (extension) {
@@ -54,7 +54,7 @@ export class OfficialExtensions implements vscode.Disposable {
         this.changed.fire();
     }
 
-    /** 원격 확장이 준비된 뒤 받은 목록으로 상태를 정한다. */
+    /** Sets the state from the list received after the remote extension is ready. */
     update(host: string, installed: RemoteExtensionInfo[]): void {
         this.host = host;
         this.known = true;
@@ -63,7 +63,7 @@ export class OfficialExtensions implements vscode.Disposable {
         this.changed.fire();
     }
 
-    /** 원격 상태를 다시 묻는다. 원격 확장이 아직 준비되지 않았으면(처음 상태를 받기 전) 묻지 않는다. */
+    /** Asks for the remote state again. Does not ask if the remote extension is not ready yet (before the first state was received). */
     async refresh(): Promise<void> {
         if (!this.known) {
             return;
@@ -78,7 +78,7 @@ export class OfficialExtensions implements vscode.Disposable {
         }
     }
 
-    /** 원격에 공식 확장을 설치한다. 마법사에서 사용자가 눌렀을 때 부른다. 이미 있거나 설치 중이면 하지 않는다. */
+    /** Installs an official extension on the remote host. Called when the user clicks on the setup page. Does nothing if it already exists or is being installed. */
     async install(agent: OfficialAgent): Promise<void> {
         const extension = officialExtension(agent);
         if (!extension || !this.known || this.runs.get(agent)?.installing || installedVersion(this.installed, extension.id) !== undefined) {
@@ -117,7 +117,7 @@ export class OfficialExtensions implements vscode.Disposable {
         this.changed.dispose();
     }
 
-    /** 설치가 끝난 뒤 원격 확장 호스트에 그 확장이 보일 때까지 잠깐 기다린다. 보이면 true. */
+    /** After an install, waits briefly until that extension shows up in the remote extension host. true if it shows up. */
     private async waitUntilInstalled(id: string): Promise<boolean> {
         for (let attempt = 1; attempt <= APPEAR_ATTEMPTS; attempt++) {
             await this.refresh();

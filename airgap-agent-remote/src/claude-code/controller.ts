@@ -1,5 +1,5 @@
 /**
- * 원격 Claude Code 명령 경계. 로컬 확장의 대화 기록 이전 요청을 처리한다.
+ * Remote Claude Code command boundary. Handles the local extension's requests to move conversation history.
  */
 
 import { readdir, readFile, realpath, utimes } from 'node:fs/promises';
@@ -15,13 +15,13 @@ import { CLAUDE_CONFIG_ENV, isInsideDir, MANAGED_DROP_IN_DIR, managedSettingsDir
 const CLAUDE_SECTION = 'claudeCode';
 const CLAUDE_ENVIRONMENT_KEY = 'environmentVariables';
 
-/** 원격에서 실행되는 공식 확장이 CLI 에 줄 설정 디렉터리. */
+/** Config directory the official extension on the remote host passes to the CLI. */
 function claudeConfigDir(): string {
     const setting = vscode.workspace.getConfiguration(CLAUDE_SECTION).get<unknown>(CLAUDE_ENVIRONMENT_KEY);
     return resolveClaudeConfigDir(setting, process.env[CLAUDE_CONFIG_ENV], os.homedir());
 }
 
-/** 원격 CLI 설정 디렉터리와 프로젝트 폴더의 실제 경로를 알려 준다. */
+/** Reports the remote CLI config directory and the real path of the project folder. */
 export async function claudeLocation(raw: unknown): Promise<ClaudeLocation> {
     const request = parseLocationRequest(raw);
     if (!request) {
@@ -39,7 +39,7 @@ export async function claudeLocation(raw: unknown): Promise<ClaudeLocation> {
     return location;
 }
 
-/** 원격 CLI 가 이 프로젝트에서 시작할 때 쓰는 대화 보관 기간. 설정 파일을 읽기만 한다. */
+/** Retention period the remote CLI uses when it starts in this project. Only reads the settings files. */
 async function claudeRetention(configDir: string, projectPath: string): Promise<ClaudeRetention> {
     const managedDir = managedSettingsDir(process.platform);
     const dropIns = managedDir ? await listNames(path.posix.join(managedDir, MANAGED_DROP_IN_DIR)) : [];
@@ -64,7 +64,7 @@ async function readText(file: string): Promise<string | undefined> {
     }
 }
 
-/** 대화 기록 파일의 수정 시각을 지정한다. 설정 디렉터리의 projects/ 아래 파일만 바꾼다. */
+/** Sets the modification time of conversation history files. Only changes files under `projects/` of the config directory. */
 export async function setModifiedTimes(raw: unknown): Promise<SetModifiedTimesResult> {
     const request = parseSetTimesRequest(raw);
     if (!request) {

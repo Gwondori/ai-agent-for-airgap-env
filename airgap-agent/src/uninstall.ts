@@ -1,9 +1,9 @@
 /**
- * 확장 제거 훅(package.json 의 `vscode:uninstall`).
+ * Extension uninstall hook (`vscode:uninstall` in package.json).
  *
- * VS Code 는 확장을 지우면 다음 시작 때 이 스크립트를 별도 Node 프로세스로 실행하고, 끝나면 확장 저장소와 설치 폴더를 지운다
- * (VS Code 1.151 공유 프로세스). 업데이트로 옛 버전을 지울 때는 실행하지 않는다. vscode API 를 쓸 수 없고 5초 안에 끝나야 한다.
- * 표준 출력은 info, 표준 오류는 error 로 VS Code 의 공유 프로세스 로그에 확장 ID·버전과 함께 남는다.
+ * After an extension is removed, VS Code runs this script in a separate Node process at the next startup, and then deletes the extension storage and install folder
+ * (VS Code 1.151 shared process). It is not run when an old version is removed by an update. The vscode API is unavailable and it must finish within 5 seconds.
+ * Standard output is logged as info and standard error as error in VS Code's shared process log, together with the extension ID and version.
  */
 
 import * as path from 'node:path';
@@ -11,7 +11,7 @@ import * as path from 'node:path';
 import { cleanUpRelaySettings } from './relay/uninstall';
 import type { CleanupLog } from './relay/uninstall';
 
-/** 번들 위치(dist)의 부모가 확장 설치 폴더다. */
+/** The parent of the bundle location (dist) is the extension install folder. */
 const EXTENSION_DIR = path.dirname(__dirname);
 
 const log: CleanupLog = {

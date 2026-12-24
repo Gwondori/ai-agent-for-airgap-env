@@ -1,8 +1,8 @@
 /**
- * Claude Code 대화 기록 이전 도메인 데이터 타입. vscode API 에 의존하지 않는다.
+ * Domain data types for Claude Code conversation history migration. Does not depend on the vscode API.
  *
- * 이전 방식(로컬 CLI + shadow 폴더)에서 로컬에 쌓인 대화 기록을, 원격에서 실행하는 CLI 가 읽는 위치로 옮기는 데 쓴다.
- * 파일 단위 결과와 진행 상황 같은 공용 타입은 core/migration 에 있다.
+ * Used to move conversation history that piled up locally under the old approach (local CLI + shadow folder) to the location read by the CLI running on the remote host.
+ * Shared types such as per-file results and progress are in core/migration.
  */
 
 import type { ClaudeRetention } from 'airgap-agent-common/claude-code';
@@ -10,36 +10,36 @@ import type { ClaudeRetention } from 'airgap-agent-common/claude-code';
 import type { MigrationFile } from '../../core/migration/model';
 import type { LegacySession } from '../../legacy/model';
 
-/** PC 에 남은 옛 대화 기록 폴더 하나. */
+/** One old conversation history folder left on the local machine. */
 export interface LocalConversations {
-    /** 로컬 대화 기록 폴더의 절대경로. 묶음의 식별자로도 쓴다. */
+    /** Absolute path of the local conversation history folder. Also used as the group identifier. */
     localDir: string;
-    /** 옛 shadow 이름(원격 호스트와 원격 경로의 해시). 폴더 이름 끝에서 읽는다. */
+    /** Old shadow name (hash of the remote host and remote path). Read from the end of the folder name. */
     shadowKey: string;
-    /** 옛 세션 정보. 옛 확장 저장소가 먼저 지워져 모르면 undefined 이고, 그 원격 폴더를 연 창에서 해시로 알아본다. */
+    /** Old session info. undefined if unknown because the old extension storage was already deleted; it is then found by hash in the window that opened that remote folder. */
     session: LegacySession | undefined;
-    /** 상대경로 순으로 정렬한 파일 목록. */
+    /** File list sorted by relative path. */
     files: MigrationFile[];
-    /** 대화 수. 폴더 바로 아래의 `<세션 id>.jsonl` 개수다. */
+    /** Number of conversations. The count of `<session id>.jsonl` files directly under the folder. */
     conversationCount: number;
     totalBytes: number;
-    /** 가장 최근에 바뀐 파일의 수정 시각. 파일이 없으면 0. */
+    /** Modification time of the most recently changed file. 0 if there are no files. */
     lastModifiedMs: number;
 }
 
-/** 이전 대상 원격 위치. 원격 확장이 알려 준 값으로 만든다. */
+/** Remote target location of the move. Built from values reported by the remote extension. */
 export interface MigrationTarget {
-    /** 원격 대화 기록 폴더의 POSIX 절대경로. */
+    /** POSIX absolute path of the remote conversation history folder. */
     remoteDir: string;
-    /** 원격 CLI 가 기록할 작업 폴더 경로. 원격에서 실제 경로로 바꾼 프로젝트 경로다. */
+    /** Working folder path the remote CLI will record. The project path resolved to its real path on the remote host. */
     remoteCwd: string;
 }
 
-/** 옮길 대화와 원격 CLI 보관 기간을 견준 결과. */
+/** Result of comparing the conversations to move with the remote CLI retention period. */
 export interface RetentionCheck {
     retention: ClaudeRetention;
-    /** 보관 기간보다 오래 쓰지 않아 원격 CLI 가 다음에 시작할 때 지울 대화 수. */
+    /** Number of conversations not used for longer than the retention period, which the remote CLI deletes the next time it starts. */
     expired: number;
-    /** 옮길 대화 수. */
+    /** Number of conversations to move. */
     total: number;
 }

@@ -1,7 +1,7 @@
 /**
- * Claude Code 대화 기록 이전 입출력. 로컬 파일은 node:fs, 원격 파일은 vscode.workspace.fs(원격 파일시스템 프로바이더)로 다룬다.
- * 원격 확장 호스트에서만 알 수 있는 값과 수정 시각 지정은 원격 확장 명령으로 맡긴다.
- * 잠금, 원격 파일 쓰기·읽기 같은 공용 입출력은 core/migration/adapter 에 있다.
+ * I/O for Claude Code conversation history migration. Local files use node:fs, remote files use vscode.workspace.fs (the remote file system provider).
+ * Values only the remote extension host can know and setting modification times are delegated to remote extension commands.
+ * Shared I/O such as locks and remote file read/write is in core/migration/adapter.
  */
 
 import { readdir, readFile, rmdir } from 'node:fs/promises';
@@ -22,14 +22,14 @@ const CLAUDE_ENVIRONMENT_KEY = 'environmentVariables';
 const CLAUDE_CONFIG_ENV = 'CLAUDE_CONFIG_DIR';
 const RELATIVE_SEPARATOR = '/';
 
-/** 로컬 CLI 설정 디렉터리 후보. */
+/** Candidate local CLI config directories. */
 export function localConfigDirs(): string[] {
     const variables = parseEnvironmentVariables(vscode.workspace.getConfiguration(CLAUDE_SECTION).get<unknown>(CLAUDE_ENVIRONMENT_KEY));
     const setting = variables.find((variable) => variable.name === CLAUDE_CONFIG_ENV)?.value;
     return localClaudeConfigDirs(setting, process.env[CLAUDE_CONFIG_ENV], os.homedir(), path);
 }
 
-/** 폴더 바로 아래의 하위 폴더 이름. 없으면 빈 목록. */
+/** Names of subfolders directly under a folder. Empty list if none. */
 export async function listSubdirectories(dir: string): Promise<string[]> {
     try {
         return (await readdir(dir, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
@@ -38,7 +38,7 @@ export async function listSubdirectories(dir: string): Promise<string[]> {
     }
 }
 
-/** 폴더 아래 모든 파일을 상대경로(`/` 구분)와 크기·수정 시각으로 나열한다. 심볼릭 링크는 따라가지 않는다. */
+/** Lists all files under a folder with relative path (`/` separated), size and modification time. Does not follow symbolic links. */
 export async function scanFiles(dir: string, prefix = ''): Promise<MigrationFile[]> {
     let entries;
     try {
@@ -62,7 +62,7 @@ export async function scanFiles(dir: string, prefix = ''): Promise<MigrationFile
     return files;
 }
 
-/** 상대경로(`/` 구분)를 로컬 절대경로로 바꾼다. */
+/** Converts a relative path (`/` separated) to a local absolute path. */
 export function localPath(dir: string, relativePath: string): string {
     return path.join(dir, ...relativePath.split(RELATIVE_SEPARATOR));
 }
@@ -71,7 +71,7 @@ export async function readLocalFile(file: string): Promise<Uint8Array> {
     return readFile(file);
 }
 
-/** 빈 하위 폴더를 깊은 곳부터 지우고, 폴더 자신도 비었으면 지운다. 폴더 자신을 지웠으면 true. */
+/** Deletes empty subfolders from the deepest first, and the folder itself if it is empty. Returns true if the folder itself was deleted. */
 export async function removeEmptyDirectories(dir: string): Promise<boolean> {
     let entries;
     try {
@@ -92,7 +92,7 @@ export async function removeEmptyDirectories(dir: string): Promise<boolean> {
     }
 }
 
-/** 원격 CLI 설정 디렉터리와 프로젝트 폴더의 실제 경로를 원격 확장에 묻는다. */
+/** Asks the remote extension for the remote CLI config directory and the real path of the project folder. */
 export async function remoteClaudeLocation(projectPath: string): Promise<ClaudeLocation> {
     const request: ClaudeLocationRequest = { projectPath };
     const location = await vscode.commands.executeCommand<ClaudeLocation | undefined>(CLAUDE_LOCATION_COMMAND, request);
@@ -102,7 +102,7 @@ export async function remoteClaudeLocation(projectPath: string): Promise<ClaudeL
     return location;
 }
 
-/** 원격 파일 수정 시각을 원격 확장으로 지정한다. 바꾸지 못한 경로를 반환한다. */
+/** Sets remote file modification times through the remote extension. Returns the paths that could not be changed. */
 export async function setRemoteModifiedTimes(files: ModifiedTime[]): Promise<string[]> {
     const request: SetModifiedTimesRequest = { files };
     const result = await vscode.commands.executeCommand<SetModifiedTimesResult | undefined>(SET_MODIFIED_TIMES_COMMAND, request);

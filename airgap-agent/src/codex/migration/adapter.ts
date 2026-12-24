@@ -1,8 +1,8 @@
 /**
- * Codex 대화 기록 이전 입출력. 로컬 Codex 홈의 대화 파일을 찾아 머리말을 읽고, 원격 Codex 홈 위치와 색인 갱신은 원격 확장 명령으로 맡긴다.
- * 옮긴 대화를 PC 에서 지울 때는 로컬 Codex CLI(app-server)를 찾아 쓴다. 잠금, 원격 파일 쓰기·읽기 같은 공용 입출력은 core/migration/adapter 에 있다.
+ * I/O for Codex conversation history migration. Finds conversation files in the local Codex home and reads their headers, and delegates the remote Codex home location and index update to remote extension commands.
+ * To delete moved conversations locally, it finds and uses the local Codex CLI (app-server). Shared I/O such as locks and remote file read/write is in core/migration/adapter.
  *
- * zstd 는 VS Code 에 들어 있는 Node 가 지원할 때만 쓴다(Node 22.15·23.8 이상). 지원하지 않으면 압축된 대화 파일은 읽지 않는다.
+ * zstd is used only if the Node bundled with VS Code supports it (Node 22.15, 23.8 or later). If unsupported, compressed conversation files are not read.
  */
 
 import { createReadStream } from 'node:fs';
@@ -29,29 +29,29 @@ import { isCodexExtensionDirName, isCompressed, isRolloutFileName, localCodexHom
 const CODEX_HOME_ENV = 'CODEX_HOME';
 const RUST_LOG_ENV = 'RUST_LOG';
 const RUST_LOG_LEVEL = 'warn';
-/** VS Code 가 지울 예정인 확장 폴더를 적어 두는 확장 설치 폴더 안의 파일. */
+/** File inside the extensions install folder that lists extension folders VS Code will delete. */
 const OBSOLETE_FILE = '.obsolete';
 const MANIFEST_FILE = 'package.json';
 const WINDOWS = 'win32';
 const RELATIVE_SEPARATOR = '/';
 const UTF8 = 'utf8';
-/** 파일 식별자를 모르는 파일 시스템이 주는 inode 값. */
+/** inode value reported by file systems that do not know file identifiers. */
 const UNKNOWN_INODE = 0n;
-/** 머리말에서 첫 world_state 를 찾을 때 읽을 최대 줄 수와 글자 수. 실제 기록은 7~9번째 줄, 150KB 안에 있었다. */
+/** Maximum number of lines and characters to read when looking for the first world_state in the header. In real records it was on the 7th to 9th line, within 150KB. */
 const HEADER_MAX_LINES = 500;
 const HEADER_MAX_CHARS = 16 * 1024 * 1024;
 
-/** 로컬 Codex 홈 후보. */
+/** Candidate local Codex homes. */
 export function localCodexHomes(): string[] {
     return codexHomeCandidates(process.env[CODEX_HOME_ENV], os.homedir(), path);
 }
 
-/** 이 VS Code 의 Node 가 zstd 를 풀 수 있는지. */
+/** Whether the Node of this VS Code can decompress zstd. */
 export function canReadCompressed(): boolean {
     return typeof zlib.createZstdDecompress === 'function' && typeof zlib.zstdDecompressSync === 'function';
 }
 
-/** Codex 홈의 대화 파일을 상대경로(`/` 구분)와 크기·수정 시각으로 나열한다. 압축 파일은 풀 수 있을 때만 넣는다. */
+/** Lists conversation files in the Codex home with relative path (`/` separated), size and modification time. Compressed files are included only if they can be decompressed. */
 export async function listRollouts(codexHome: string): Promise<MigrationFile[]> {
     const compressed = canReadCompressed();
     const files: MigrationFile[] = [];
@@ -89,15 +89,15 @@ async function listFiles(dir: string, prefix: string): Promise<string[]> {
     return files;
 }
 
-/** 상대경로(`/` 구분)를 로컬 절대경로로 바꾼다. */
+/** Converts a relative path (`/` separated) to a local absolute path. */
 export function localPath(codexHome: string, relativePath: string): string {
     return path.join(codexHome, ...relativePath.split(RELATIVE_SEPARATOR));
 }
 
-/** 대화 파일 머리말을 첫 world_state 까지 읽는다. 압축 파일은 풀면서 읽고, 필요한 만큼 읽으면 멈춘다. */
+/** Reads the conversation file header up to the first world_state. Compressed files are decompressed while reading, and reading stops once enough has been read. */
 export async function readRolloutHeader(file: string): Promise<RolloutHeader> {
     const source = createReadStream(file);
-    // pipeline 은 앞 스트림의 오류를 뒤로 넘기고 모두 닫는다. 일찍 멈출 때 나는 오류는 무시한다.
+    // pipeline passes errors of earlier streams on and closes everything. The error raised by stopping early is ignored.
     const input = isCompressed(file) ? pipeline(source, zlib.createZstdDecompress(), () => undefined) : source;
     const lines = createInterface({ input, crlfDelay: Infinity });
     let header: RolloutHeader = { threadId: undefined, shadowKey: undefined, done: false };
@@ -120,7 +120,7 @@ export async function readRolloutHeader(file: string): Promise<RolloutHeader> {
     return { ...header, done: true };
 }
 
-/** 대화 이름 목록. 없으면 빈 목록. */
+/** Conversation name list. Empty list if none. */
 export async function readThreadNames(codexHome: string): Promise<Map<string, string>> {
     try {
         return parseThreadNames(await readFile(path.join(codexHome, SESSION_INDEX_FILE), UTF8));
@@ -133,12 +133,12 @@ export async function readLocalFile(file: string): Promise<Uint8Array> {
     return readFile(file);
 }
 
-/** zstd 압축을 푼다. */
+/** Decompresses zstd. */
 export function decompress(bytes: Uint8Array): Uint8Array {
     return zlib.zstdDecompressSync(bytes);
 }
 
-/** 원격 Codex 홈과 공식 Codex 확장의 CLI 를 원격 확장에 묻는다. */
+/** Asks the remote extension for the remote Codex home and the CLI of the official Codex extension. */
 export async function remoteCodexLocation(): Promise<CodexLocation> {
     const location = await vscode.commands.executeCommand<CodexLocation | undefined>(CODEX_LOCATION_COMMAND);
     if (typeof location?.codexHome !== 'string') {
@@ -147,7 +147,7 @@ export async function remoteCodexLocation(): Promise<CodexLocation> {
     return location;
 }
 
-/** 옮긴 대화를 원격 Codex 색인에 넣고 확인한 결과를 대화 ID 별로 받는다. */
+/** Puts moved conversations into the remote Codex index and receives the verified result per conversation ID. */
 export async function remoteCodexIndex(threads: CodexIndexThread[]): Promise<Map<string, CodexIndexedThread>> {
     const request: CodexIndexRequest = { threads };
     const result = await vscode.commands.executeCommand<CodexIndexResult | undefined>(CODEX_INDEX_COMMAND, request);
@@ -158,8 +158,8 @@ export async function remoteCodexIndex(threads: CodexIndexThread[]): Promise<Map
 }
 
 /**
- * 로컬 Codex CLI. 사용자가 지정한 CLI(`chatgpt.cliExecutable`) → 이 창의 로컬 확장 호스트에서 실행 중인 공식 확장 → 확장 설치 폴더의 공식 확장 순으로 찾는다.
- * 원격 창에서는 공식 확장이 원격에서 실행되므로 확장 설치 폴더에서 찾는다. 옛 Airlock wrapper 는 쓰지 않는다. 실행할 수 있는 것이 없으면 undefined.
+ * Local Codex CLI. Looked up in order: the CLI specified by the user (`chatgpt.cliExecutable`) → the official extension running in this window's local extension host → the official extension in the extensions install folder.
+ * In a remote window the official extension runs on the remote host, so it is looked up in the extensions install folder. The old Airlock wrapper is not used. undefined if nothing is executable.
  */
 export async function findLocalCli(extensionsDir: string): Promise<string | undefined> {
     const candidates: string[] = [];
@@ -186,7 +186,7 @@ export async function findLocalCli(extensionsDir: string): Promise<string | unde
     return undefined;
 }
 
-/** 확장 설치 폴더에 있는 공식 Codex 확장 중 VS Code 가 남겨 둘 가장 높은 버전. */
+/** The highest version, among the official Codex extensions in the extensions install folder, that VS Code will keep. */
 async function installedCodexExtension(extensionsDir: string): Promise<InstalledCodexExtension | undefined> {
     let names: string[];
     try {
@@ -205,7 +205,7 @@ async function installedCodexExtension(extensionsDir: string): Promise<Installed
     return pickCodexExtension(found, parseObsolete(await readTextFile(path.join(extensionsDir, OBSOLETE_FILE))));
 }
 
-/** 확장 폴더 package.json 의 확장 ID(소문자)와 버전. 읽지 못하면 undefined. */
+/** Extension ID (lowercase) and version from the extension folder's package.json. undefined if unreadable. */
 async function readManifest(extensionPath: string): Promise<{ id: string; version: string } | undefined> {
     try {
         const manifest = JSON.parse((await readTextFile(path.join(extensionPath, MANIFEST_FILE))) ?? '') as { publisher?: unknown; name?: unknown; version?: unknown };
@@ -213,14 +213,14 @@ async function readManifest(extensionPath: string): Promise<{ id: string; versio
             return { id: `${manifest.publisher}.${manifest.name}`.toLowerCase(), version: manifest.version };
         }
     } catch {
-        // 읽을 수 없는 폴더는 건너뛴다.
+        // Skip unreadable folders.
     }
     return undefined;
 }
 
 /**
- * Codex 가 알려 준 대화 경로가 이 파일인지. 경로 문자열이 아니라 파일 식별자(장치, inode)로 비교한다.
- * Codex 는 심볼릭 링크를 푼 경로를, 압축한 대화는 압축하지 않은 이름으로 알려 주기 때문이다(CLI 0.179 확인). 식별자를 모르면 다른 파일로 본다.
+ * Whether the conversation path Codex reported is this file. Compared by file identifier (device, inode), not by path string.
+ * This is because Codex reports the path with symbolic links resolved, and the name without compression for compressed conversations (confirmed with CLI 0.179). If the identifier is unknown, it is treated as a different file.
  */
 export async function isSameLocalFile(reported: string, file: string): Promise<boolean> {
     const target = await fileIdentity(file);
@@ -236,7 +236,7 @@ export async function isSameLocalFile(reported: string, file: string): Promise<b
     return false;
 }
 
-/** 파일의 장치 번호와 inode. 없거나 inode 를 모르면 undefined. */
+/** Device number and inode of a file. undefined if missing or the inode is unknown. */
 async function fileIdentity(file: string): Promise<{ dev: bigint; ino: bigint } | undefined> {
     try {
         const info = await stat(file, { bigint: true });
@@ -246,7 +246,7 @@ async function fileIdentity(file: string): Promise<{ dev: bigint; ino: bigint } 
     }
 }
 
-/** 로컬 Codex CLI 를 이 Codex 홈으로 app-server 로 실행한다. clientVersion 은 app-server 에 알릴 이 확장의 버전이다. */
+/** Runs the local Codex CLI as an app-server with this Codex home. clientVersion is the version of this extension reported to the app-server. */
 export function connectLocalCodex(cliPath: string, codexHome: string, clientVersion: string): Promise<AppServerClient> {
     return AppServerClient.connect(cliPath, { [CODEX_HOME_ENV]: codexHome, [RUST_LOG_ENV]: RUST_LOG_LEVEL }, os.homedir(), clientVersion);
 }

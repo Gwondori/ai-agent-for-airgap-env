@@ -1,9 +1,9 @@
 /**
- * 처음 실행 마법사 웹뷰 페이지. vscode 에 의존하지 않는다.
+ * Setup page webview. Does not depend on vscode.
  *
- * 페이지는 확장이 보내는 WizardView 를 받아 그리기만 하고, 버튼은 WizardRequest 를 보낸다.
- * 외부 자원을 읽지 않으며, 콘텐츠 보안 정책으로 이 페이지의 nonce 가 붙은 스크립트·스타일만 허용한다.
- * 데이터는 textContent 로만 넣어 경로나 호스트 이름이 HTML 로 해석되지 않게 한다. 색과 글꼴은 VS Code 테마 변수를 쓴다.
+ * The page only renders the WizardView sent by the extension, and buttons send a WizardRequest.
+ * It loads no external resources; the content security policy allows only scripts and styles carrying this page's nonce.
+ * Data is inserted only through textContent so paths and host names are not interpreted as HTML. Colors and fonts use VS Code theme variables.
  */
 
 const STYLE = `
@@ -82,7 +82,7 @@ const SCRIPT = `
     function button(parent, label, request, secondary) {
         var node = add(parent, 'button', secondary ? 'secondary' : '', label);
         node.addEventListener('click', function () {
-            // 같은 요청이 두 번 가지 않게 누른 버튼은 끈다. 화면은 확장이 새 상태를 보내면 다시 그린다.
+            // Disable the clicked button so the same request is not sent twice. The view is redrawn when the extension sends the new state.
             if (request.type !== 'showLog') { node.disabled = true; }
             vscode.postMessage(request);
         });
@@ -353,7 +353,7 @@ const SCRIPT = `
         root.replaceChildren();
         add(root, 'h1', '', 'AI Agent for Airgap Env: Setup');
         add(root, 'p', 'intro muted', view.complete ? 'Everything is set. Claude Code and Codex run on the remote host.' : 'Claude Code and Codex now run on the remote host. Finish the steps below.');
-        // 보이지 않는 단계가 있으면 번호를 앞으로 당긴다.
+        // Hidden steps are skipped, so later step numbers shift forward.
         var number = 0;
         function next() { number += 1; return number; }
         renderLegacy(view.legacy, next());
@@ -378,7 +378,7 @@ const SCRIPT = `
 })();
 `;
 
-/** 마법사 페이지 HTML. nonce 는 페이지를 만들 때마다 새로 만든 값이어야 한다. */
+/** Setup page HTML. The nonce must be a fresh value for each page build. */
 export function renderWizardPage(nonce: string): string {
     return `<!DOCTYPE html>
 <html lang="en">

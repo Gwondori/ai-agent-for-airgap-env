@@ -1,5 +1,5 @@
 /**
- * 원격 호스트의 프로세스 목록 읽기. Linux 는 /proc, 다른 OS 는 ps 를 쓴다.
+ * Reads the process list of the remote host. Linux uses /proc, other OSes use ps.
  */
 
 import { execFile } from 'node:child_process';
@@ -20,7 +20,7 @@ const PS_TIMEOUT_MS = 5000;
 const PS_MAX_BUFFER = 16 * 1024 * 1024;
 const run = promisify(execFile);
 
-/** Linux /proc 에서 프로세스 하나를 읽는다. 다른 OS 이거나, 그사이 끝났거나, 읽을 수 없으면 undefined. */
+/** Reads one process from Linux /proc. Returns undefined on other OSes, if it exited in the meantime, or if it cannot be read. */
 export async function readProcess(pid: number): Promise<ProcessEntry | undefined> {
     if (process.platform !== LINUX_PLATFORM) {
         return undefined;
@@ -38,7 +38,7 @@ export async function readProcess(pid: number): Promise<ProcessEntry | undefined
     }
 }
 
-/** 실행 중인 프로세스 목록. 읽을 수 없으면 예외를 던진다(예: ps 가 없는 Windows). */
+/** Running process list. Throws if it cannot be read (for example, Windows without ps). */
 export async function listProcesses(): Promise<ProcessEntry[]> {
     if (process.platform === LINUX_PLATFORM) {
         const names = await readdir(PROC_DIR);

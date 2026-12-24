@@ -67,7 +67,7 @@ describe('scanHeaderLine', () => {
 
     it('treats conversations without an old Airlock environment as not from Airlock', () => {
         expect(scanHeaderLine(worldState({ local: {} }), START)).toEqual({ threadId: undefined, shadowKey: undefined, done: true });
-        // 탐침 때 손으로 정한 환경 ID 는 shadow 이름이 아니다.
+        // The environment ID set by hand during the probe is not a shadow name.
         expect(scanHeaderLine(worldState({ 'airlock-cm3588-airlock-test': {} }), START).shadowKey).toBeUndefined();
         expect(scanHeaderLine(JSON.stringify({ type: 'world_state', payload: {} }), START)).toEqual({ ...START, done: true });
     });

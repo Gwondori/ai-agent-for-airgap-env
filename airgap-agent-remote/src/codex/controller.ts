@@ -1,9 +1,9 @@
 /**
- * 원격 Codex 명령 경계. 로컬 확장의 Codex 대화 기록 이전 요청을 처리한다.
+ * Remote Codex command boundary. Handles the local extension's requests to move Codex conversation history.
  *
- * 색인 갱신 순서: 옮긴 파일에 원래 수정 시각 지정 → 공식 확장의 CLI 를 app-server 로 실행 → 대화마다 thread/read 로 읽혀 색인에 넣기
- * (이름이 있으면 thread/name/set) → thread/list 로 색인에서 다시 찾기. 색인에서 찾은 대화만 확인된 것으로 알린다.
- * thread/read 는 색인에 없는 대화 파일을 sessions/·archived_sessions/ 에서 찾아 색인에 넣고, 파일은 바꾸지 않는다(CLI 0.179 확인).
+ * Index refresh order: set the original modification time on the moved files -> run the official extension's CLI as app-server -> read each conversation with `thread/read` so it enters the index
+ * (`thread/name/set` if it has a name) -> look it up in the index again with `thread/list`. Only conversations found in the index are reported as confirmed.
+ * `thread/read` finds conversation files that are not in the index under `sessions/` and `archived_sessions/` and adds them to the index without changing the file (verified with CLI 0.179).
  */
 
 import { realpathSync } from 'node:fs';
@@ -23,12 +23,12 @@ import { chunk, CODEX_HOME_ENV, isSameRollout, parseIndexRequest, resolveCodexHo
 const SHELL_ENV = 'SHELL';
 const RUST_LOG_ENV = 'RUST_LOG';
 const RUST_LOG_LEVEL = 'warn';
-/** thread/list 의 includedThreadIds 최대 개수. */
+/** Maximum number of `includedThreadIds` for `thread/list`. */
 const LIST_PAGE_SIZE = 100;
-/** 색인 확인에서 빼지 않을 대화 종류. 생략하면 대화형만 찾으므로 모두 넣는다(app-server v2 ThreadSourceKind). */
+/** Conversation kinds not to exclude from the index check. If omitted only interactive ones are found, so all kinds are listed (app-server v2 ThreadSourceKind). */
 const ALL_SOURCE_KINDS = ['cli', 'vscode', 'exec', 'appServer', 'subAgent', 'subAgentReview', 'subAgentCompact', 'subAgentThreadSpawn', 'subAgentOther', 'unknown'];
 
-/** 원격 공식 Codex 확장이 쓸 Codex 홈. */
+/** Codex home for the official Codex extension on the remote host. */
 async function resolveHome(): Promise<string> {
     const env = process.env[CODEX_HOME_ENV] || undefined;
     const shell = process.env[SHELL_ENV];
@@ -36,7 +36,7 @@ async function resolveHome(): Promise<string> {
     return resolveCodexHome(env, probe, os.homedir(), (value) => realpathSync.native(value));
 }
 
-/** 원격 공식 Codex 확장과 그 확장이 실행하는 CLI. 사용자가 지정한 CLI 가 없으면 확장에 들어 있는 CLI 다. */
+/** The official Codex extension on the remote host and the CLI it runs. If the user did not set a CLI, it is the CLI bundled in the extension. */
 async function findCli(): Promise<Omit<CodexLocation, 'codexHome'>> {
     const extension = vscode.extensions.getExtension(CODEX_EXTENSION_ID);
     if (!extension) {
@@ -55,14 +55,14 @@ async function findCli(): Promise<Omit<CodexLocation, 'codexHome'>> {
     return version ? { extensionVersion: version } : {};
 }
 
-/** 원격 Codex 홈과 공식 확장의 CLI 를 알려 준다. */
+/** Reports the remote Codex home and the official extension's CLI. */
 export async function codexLocation(): Promise<CodexLocation> {
     const location: CodexLocation = { codexHome: await resolveHome(), ...(await findCli()) };
     logger().info(`codex location home=${location.codexHome} cli=${location.cliPath ?? '<none>'} extension=${location.extensionVersion ?? '<none>'}`);
     return location;
 }
 
-/** 옮긴 대화를 원격 Codex 색인에 넣고 확인한다. clientVersion 은 app-server 에 알릴 이 확장의 버전이다. */
+/** Puts the moved conversations into the remote Codex index and checks them. `clientVersion` is this extension's version reported to app-server. */
 export async function codexIndex(raw: unknown, clientVersion: string): Promise<CodexIndexResult> {
     const log = logger();
     const request = parseIndexRequest(raw);
@@ -105,8 +105,8 @@ export async function codexIndex(raw: unknown, clientVersion: string): Promise<C
 }
 
 /**
- * 대화마다 thread/read 로 읽혀 색인에 넣고 이름을 옮긴다. Codex 가 다른 파일을 읽었으면(같은 ID 의 대화가 이미 있으면) 실패로 둔다.
- * 읽은 대화를 반환한다.
+ * Reads each conversation with `thread/read` so it enters the index, and moves the name. If Codex read a different file (a conversation with the same ID already exists), it is a failure.
+ * Returns the conversations that were read.
  */
 async function readThreads(client: AppServerClient, threads: CodexIndexThread[], results: Map<string, CodexIndexedThread>): Promise<CodexIndexThread[]> {
     const read: CodexIndexThread[] = [];
@@ -126,7 +126,7 @@ async function readThreads(client: AppServerClient, threads: CodexIndexThread[],
             try {
                 await client.request('thread/name/set', { threadId: thread.threadId, name: thread.name });
             } catch (err) {
-                // 이름은 대화 내용이 아니므로 실패해도 옮긴 것으로 본다.
+                // The name is not conversation content, so it counts as moved even if setting it fails.
                 logger().warn(`could not set the name of ${thread.threadId}: ${err}`);
             }
         }
@@ -136,8 +136,8 @@ async function readThreads(client: AppServerClient, threads: CodexIndexThread[],
 }
 
 /**
- * 색인에 있는 대화 ID. 보관한 대화와 보관하지 않은 대화를 모두 찾는다.
- * 이 CLI 가 확인 요청을 받지 않으면 undefined 를 반환하고, thread/read 가 옮긴 파일을 읽은 것으로 확인을 대신한다.
+ * Conversation IDs in the index. Finds both archived and non-archived conversations.
+ * If this CLI does not accept the check request, returns undefined, and the fact that `thread/read` read the moved file substitutes for the check.
  */
 async function listIndexed(client: AppServerClient, threadIds: string[]): Promise<Set<string> | undefined> {
     const listed = new Set<string>();

@@ -1,6 +1,6 @@
 /**
- * 대화 기록 이전 공용 입출력. Claude Code 와 Codex 이전이 함께 쓴다.
- * 로컬 파일은 node:fs, 원격 파일은 vscode.workspace.fs(원격 파일시스템 프로바이더)로 다룬다.
+ * Shared I/O for conversation history moves. Used by both the Claude Code and Codex moves.
+ * Local files are handled with node:fs, and remote files with vscode.workspace.fs (the remote file system provider).
  */
 
 import { mkdir, open, readFile, stat, unlink, utimes, writeFile } from 'node:fs/promises';
@@ -15,15 +15,15 @@ import { contentDigest, FINISHED_LIST_VERSION, lockName, numberedFileName, parse
 const FILE_NOT_FOUND = 'FileNotFound';
 const FILE_EXISTS = 'FileExists';
 const ALREADY_EXISTS = 'EEXIST';
-/** 이전 잠금 파일을 두는 폴더. */
+/** Folder that holds move lock files. */
 const LOCKS_DIR = 'locks';
 const LOCK_SUFFIX = '.lock';
-/** 이전 잠금 파일을 버려진 것으로 보는 시간. 창이 이전 도중 닫히면 잠금이 남는다. */
+/** Age after which a move lock file is treated as abandoned. A lock remains if a window closes during a move. */
 const LOCK_STALE_MS = 60 * 60 * 1000;
-/** 같은 이름의 다른 사본이 있을 때 번호를 붙여 볼 최대 횟수. */
+/** Maximum number of numbered names to try when a different copy with the same name exists. */
 const MAX_BACKUP_NAMES = 100;
 
-/** 파일의 크기와 수정 시각. 없으면 undefined. */
+/** Size and modification time of a file. undefined if absent. */
 export async function statFile(file: string): Promise<{ size: number; mtimeMs: number } | undefined> {
     try {
         const info = await stat(file);
@@ -38,9 +38,9 @@ export async function deleteLocalFile(file: string): Promise<void> {
 }
 
 /**
- * PC 파일을 백업 위치로 복사하고, 다시 읽어 내용이 같은지 확인한다. 수정 시각도 원본과 맞춘다. 둔 경로를 반환한다.
- * 다른 드라이브·볼륨이어도 되도록 이름 바꾸기 대신 복사한다. 같은 이름의 파일이 있으면 내용이 같을 때만 그대로 쓰고,
- * 다르면 번호를 붙인 이름으로 둔다. 확인하지 못하면 예외를 던지고, 부른 쪽은 원본을 지우지 않는다.
+ * Copies a local file to the backup location, reads it back, and checks the content is identical. Also sets the modification time to match the original. Returns the path where it was placed.
+ * Copies instead of renaming so it works across drives and volumes. If a file of the same name exists, it is reused only when the content is identical;
+ * otherwise it is placed under a numbered name. If verification fails, it throws, and the caller does not delete the original.
  */
 export async function backupLocalFile(source: string, target: string): Promise<string> {
     const bytes = await readFile(source);
@@ -73,14 +73,14 @@ export async function backupLocalFile(source: string, target: string): Promise<s
     throw new Error(`no free name for the backup copy of ${target}`);
 }
 
-/** 묶음 ID 의 이전 잠금 파일 경로(`<저장소>/locks/<해시>.lock`). */
+/** Path of the move lock file for a group ID (`<storage>/locks/<hash>.lock`). */
 export function lockFile(storageDir: string, id: string): string {
     return path.join(storageDir, LOCKS_DIR, `${lockName(id)}${LOCK_SUFFIX}`);
 }
 
 /**
- * 이전 잠금을 잡는다. 여러 창이 같은 묶음을 동시에 옮기지 않게 한다. 잡았으면 true.
- * 버려진 잠금(창이 이전 도중 닫힌 경우)은 한 번 지우고 다시 시도한다.
+ * Takes the move lock. Keeps several windows from moving the same group at once. true if acquired.
+ * An abandoned lock (left when a window closed during a move) is removed once and acquisition is retried.
  */
 export async function acquireLock(file: string): Promise<boolean> {
     await mkdir(path.dirname(file), { recursive: true });
@@ -108,7 +108,7 @@ export async function releaseLock(file: string): Promise<void> {
     await unlink(file).catch(() => undefined);
 }
 
-/** 끝난 이전 기록을 읽는다. 없으면 빈 목록. */
+/** Reads the completion record of finished moves. Empty list if absent. */
 export async function readFinished(file: string): Promise<FinishedMigration[]> {
     return parseFinishedMigrations((await readTextFile(file)) ?? '');
 }
@@ -117,7 +117,7 @@ export async function writeFinished(file: string, finished: FinishedMigration[])
     await writeJsonFile(file, { version: FINISHED_LIST_VERSION, finished });
 }
 
-/** 원격 파일을 읽는다. 없으면 undefined. 그 밖의 오류는 던진다. */
+/** Reads a remote file. undefined if absent. Other errors are thrown. */
 export async function readRemoteFile(uri: vscode.Uri): Promise<Uint8Array | undefined> {
     try {
         return await vscode.workspace.fs.readFile(uri);
@@ -130,8 +130,8 @@ export async function readRemoteFile(uri: vscode.Uri): Promise<Uint8Array | unde
 }
 
 /**
- * 원격 파일을 만든다. 임시 이름으로 다 쓴 뒤 이름을 바꾸므로, 중간에 멈춰도 불완전한 파일이 제 이름으로 남지 않는다.
- * 그사이 같은 이름의 파일이 생겼으면 덮어쓰지 않고 false 를 반환한다.
+ * Creates a remote file. Writes under a temp name and then renames, so an incomplete file never remains under the real name even if it stops midway.
+ * If a file of the same name appeared in the meantime, it is not overwritten and false is returned.
  */
 export async function createRemoteFile(uri: vscode.Uri, bytes: Uint8Array): Promise<boolean> {
     const temp = uri.with({ path: `${uri.path}${UPLOAD_SUFFIX}` });

@@ -137,7 +137,7 @@ describe('server stop plan', () => {
     });
 
     it('stops the SSH session group when the install shell runs under the session shell', () => {
-        // 실제 구조(cm3588, Remote-SSH 0.128): sshd → bash(그룹 리더) → sh(설치 스크립트) → CLI → bin/code-server → server-main.
+        // Real layout (cm3588, Remote-SSH 0.128): sshd -> bash (group leader) -> sh (install script) -> CLI -> bin/code-server -> server-main.
         const session = [
             { pid: 1000, parentPid: 999, groupId: 1000, state: 'S', args: ['bash'] },
             { pid: 1001, parentPid: 1000, groupId: 1000, state: 'S', args: ['sh'] },
@@ -150,7 +150,7 @@ describe('server stop plan', () => {
     });
 
     it('finds the CLI of a later session when the session that started the server is gone', () => {
-        // 실제 구조(cm3588): 서버를 띄운 세션이 끝나 bin/code-server 셸의 부모가 init 이 됐고, 다음 연결의 CLI 가 이 서버를 다시 쓴다.
+        // Real layout (cm3588): the session that started the server ended, so the parent of the bin/code-server shell became init, and the CLI of the next connection reuses this server.
         const orphan = [
             { pid: 2020, parentPid: 1, groupId: 2000, state: 'S', args: ['sh', `${agent}/cli/servers/Stable-abc/server/bin/code-server`] },
             { pid: 2021, parentPid: 2020, groupId: 2000, state: 'S', args: [node, `${agent}/cli/servers/Stable-abc/server/out/server-main.js`] },
@@ -172,7 +172,7 @@ describe('server stop plan', () => {
     });
 
     it('never targets init, process 0 or group 0 and 1', () => {
-        // CLI 의 부모가 정말 pid 1 이고 그룹도 1 이면 그룹 1 을 끄게 되는데, kill(-1) 은 보낼 수 있는 모든 프로세스에 간다.
+        // If the parent of the CLI really is pid 1 and its group is also 1, group 1 would be killed, but kill(-1) goes to every process that can receive the signal.
         const risky = [
             { pid: 1, parentPid: 0, groupId: 1, state: 'S', args: ['/sbin/init'] },
             { pid: 2, parentPid: 1, groupId: 0, state: 'S', args: ['/init'] },

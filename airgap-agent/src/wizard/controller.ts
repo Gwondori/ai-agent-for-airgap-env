@@ -1,11 +1,11 @@
 /**
- * 처음 실행 마법사 경계. 정리할 일이 남아 있으면 상태 표시줄에 알리고, VS Code 실행마다 한 번 마법사를 띄운다.
+ * Setup page boundary. Reports pending tasks in the status bar and shows the setup page once per VS Code session.
  *
- * 마법사는 옛 Airlock 상태(LegacyGuard)와 PC 에 남은 대화 기록(ClaudeMigration, CodexMigration)을 보고 그린다.
- * 원격 창에서는 원격 확장이 준비된 뒤 원격 호스트에 남은 옛 Airlock 흔적과 공식 확장(Claude Code, Codex) 설치 여부도 확인한다.
- * 대화 기록은 원격 폴더별로 보여 주고, 버튼 하나로 그 폴더의 Claude Code·Codex 대화를 차례로 옮긴다.
- * 대화 기록은 그 원격 폴더를 연 창에서만 옮길 수 있다(원격 파일은 그 원격에 연결된 창에서만 쓸 수 있다).
- * 다른 원격 폴더의 기록은 그 폴더를 새 창으로 열고, 이전 요청 파일을 남겨 그 창이 이어서 옮기게 한다.
+ * The page is drawn from the old Airlock state (LegacyGuard) and the conversation history left on the local machine (ClaudeMigration, CodexMigration).
+ * In a remote window, once the remote extension is ready it also checks for old Airlock leftovers on the remote host and whether the official extensions (Claude Code, Codex) are installed.
+ * Conversation history is shown per remote folder, and one button moves that folder's Claude Code and Codex conversations in turn.
+ * Conversation history can be moved only from a window that opened that remote folder (remote files can be written only from a window connected to that remote host).
+ * For another remote folder's history, that folder is opened in a new window and a move request file is left so that window continues the move.
  */
 
 import { randomBytes } from 'node:crypto';
@@ -31,7 +31,7 @@ import type { ConversationInput, ConversationRun, ConversationStatus, RelayActio
 import { renderWizardPage } from './page';
 import { buildWizardView, folderHere, folderOnThisHost, hasWorkOnlyHere, isNewRun, isOpenInput, matchPendingMove, needsAttention, parseWizardRequest, retentionWarning, sameFolderOtherHost, shouldResetShownMarker, statusSummary } from './service';
 
-/** 마법사를 여는 명령. package.json 에도 선언되어 있다. */
+/** Command that opens the setup page. Also declared in package.json. */
 export const OPEN_SETUP_COMMAND = 'airgapAgent.openSetup';
 const VIEW_TYPE = 'airgapAgent.setup';
 const PANEL_TITLE = 'Airgap Agent Setup';
@@ -41,15 +41,15 @@ const PENDING_MOVE_FILE = 'pending-move.json';
 const MEDIA_DIR = 'media';
 const ICON_FILE = 'icon.png';
 const HEARTBEAT_INTERVAL_MS = 60_000;
-/** 다른 창이 이 시간 안에 살아 있다고 표시했으면 같은 VS Code 실행으로 본다. 갱신 주기의 세 배다. */
+/** If another window marked itself alive within this time, it is treated as the same VS Code session. Three times the refresh interval. */
 const ALIVE_MS = 3 * HEARTBEAT_INTERVAL_MS;
-/** 이보다 오래된 창 표시는 비정상 종료한 창의 것으로 보고 지운다. */
+/** Window markers older than this are treated as left by a window that exited abnormally and are removed. */
 const DISCARD_MS = 24 * 60 * 60 * 1000;
-/** 이전 요청이 유효한 시간. 원격 연결에 실패해 창이 열리지 않은 요청이 나중에 실행되지 않게 한다. */
+/** How long a move request stays valid. Prevents a request whose window never opened because of a remote connection failure from running later. */
 const PENDING_MOVE_MAX_AGE_MS = 10 * 60 * 1000;
-/** 이 창에서 다른 폴더를 연 뒤 창이 그대로 남아 있으면(열기를 취소함) 버튼을 되살리기까지 기다리는 시간. */
+/** Wait before restoring buttons if the window is still unchanged after opening another folder from it (opening was canceled). */
 const STAY_CHECK_MS = 15_000;
-/** 진행 상황을 화면에 보내는 최소 간격. */
+/** Minimum interval for sending progress to the view. */
 const PROGRESS_INTERVAL_MS = 200;
 const NONCE_BYTES = 16;
 const NONCE_ENCODING = 'base64';
@@ -67,16 +67,16 @@ const CLEAN_UP_ACTION = 'Clean Up';
 export class SetupWizard implements vscode.Disposable {
     private readonly disposables: vscode.Disposable[] = [];
     private readonly statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, STATUS_PRIORITY);
-    /** 이 창에서 진행한 이전 상태(묶음 ID 별). */
+    /** Move state progressed in this window (per group ID). */
     private readonly runs = new Map<string, ConversationRun>();
-    /** 옮기기 시작한 묶음. 옮긴 뒤 PC 에서 사라져도 결과를 보여 준다. */
+    /** Groups whose move has started. Keeps showing the result even if they disappear from the local machine after moving. */
     private readonly started = new Map<string, ConversationInput>();
     private readonly storageDir: string;
     private panel: vscode.WebviewPanel | undefined;
     private found: FoundConversations[] = [];
     private codexFound: FoundCodexConversations[] = [];
     private autoOpenDecided = false;
-    /** 이 창에서만 할 수 있는 일 때문에 이 창에서 마법사를 띄웠다. 창마다 한 번만 띄운다. */
+    /** The setup page was shown from this window because of something only this window can do. Shown only once per window. */
     private openedForWorkHere = false;
     private lastProgressAt = 0;
 
@@ -86,18 +86,18 @@ export class SetupWizard implements vscode.Disposable {
         this.disposables.push(this.statusItem);
     }
 
-    /** 시작한다. 새 VS Code 실행인지 확인하고, 이전 요청을 이어받거나 필요하면 마법사를 띄운다. */
+    /** Starts. Checks whether this is a new VS Code session, then resumes a move request or shows the setup page if needed. */
     async start(): Promise<void> {
         await this.startHeartbeat();
         this.disposables.push(
             this.legacy.onDidChange(() => this.render()),
-            // 중계 상태는 원격 확장이 준비된 뒤에 정해질 수 있으므로(다시 시작해야 함 등) 바뀔 때 자동으로 띄울지 다시 본다.
+            // The relay state can be decided after the remote extension is ready (restart needed, etc.), so re-check whether to show automatically when it changes.
             this.relay.onDidChange(() => {
                 this.render();
                 void this.maybeAutoOpen();
             }),
             this.relay.onDidAskForSetup(() => this.open()),
-            // 원격 상태는 원격 확장이 준비된 뒤에 알 수 있으므로, 바뀔 때 자동으로 띄울지 다시 본다.
+            // The remote state is known only after the remote extension is ready, so re-check whether to show automatically when it changes.
             this.official.onDidChange(() => {
                 this.render();
                 void this.maybeAutoOpen();
@@ -118,9 +118,9 @@ export class SetupWizard implements vscode.Disposable {
         await this.maybeAutoOpen();
     }
 
-    /** 마법사를 연다. 이미 열려 있으면 앞으로 가져온다. */
+    /** Opens the setup page. If already open, brings it to the front. */
     open(): void {
-        // 사용자가 확장 보기에서 공식 확장을 직접 설치했을 수 있으므로 원격 상태를 다시 묻는다.
+        // The user may have installed an official extension directly from the Extensions view, so ask for the remote state again.
         void this.official.refresh();
         if (this.panel) {
             this.panel.reveal();
@@ -146,8 +146,8 @@ export class SetupWizard implements vscode.Disposable {
         const id = adapter.windowId();
         try {
             if (isNewRun((await adapter.otherWindows(dir, id, DISCARD_MS)).map((mark) => mark.time), Date.now(), ALIVE_MS)) {
-                // 이 확장이 켜진 다른 창이 없다. 새 VS Code 실행이므로, 지난 실행에서 띄운 표시를 지워 다시 띄울 수 있게 한다.
-                // 함께 복원된 창이 그사이 띄웠을 수 있으므로 지우기 직전에 살아 있는 창을 다시 읽는다.
+                // No other window has this extension enabled. This is a new VS Code session, so remove the shown marker from the previous session so the page can be shown again.
+                // A window restored together may have shown it in the meantime, so re-read the alive windows right before removing.
                 const marker = this.shownMarkerFile();
                 const claimer = await adapter.readShownMarker(marker);
                 const now = Date.now();
@@ -173,9 +173,9 @@ export class SetupWizard implements vscode.Disposable {
     }
 
     /**
-     * 이번 실행에서 아직 아무 창도 띄우지 않았고 할 일이 있으면 띄운다. 포커스를 가진 창이 띄운다.
-     * 이 창에서만 할 수 있는 일이 있으면 다른 창이 띄웠어도 이 창에서 한 번 띄운다.
-     * 할 일은 나중에 생길 수 있으므로(원격 확인이 끝난 뒤 등) 할 일이 있을 때만 이 창의 판단을 끝낸다.
+     * Shows the page if no window has shown it in this session yet and there is something to do. The window with focus shows it.
+     * If there is something only this window can do, it is shown once from this window even if another window showed it.
+     * Pending tasks can appear later (for example after the remote check finishes), so this window's decision is finalized only when there is a pending task.
      */
     private async maybeAutoOpen(): Promise<void> {
         if (!vscode.window.state.focused) {
@@ -185,7 +185,7 @@ export class SetupWizard implements vscode.Disposable {
         if (!this.openedForWorkHere && hasWorkOnlyHere(view)) {
             this.openedForWorkHere = true;
             this.autoOpenDecided = true;
-            // 이번 실행의 표시가 아직 없으면 이 창이 가져가 다른 창이 또 띄우지 않게 한다.
+            // If there is no marker for this session yet, this window takes it so another window does not show the page again.
             await adapter.claimShownMarker(this.shownMarkerFile(), adapter.windowId()).catch(() => false);
             logger().info('opening the setup page (work that only this window can do)');
             this.open();
@@ -205,7 +205,7 @@ export class SetupWizard implements vscode.Disposable {
         }
     }
 
-    /** 다른 창이 이 창의 원격 폴더를 열면서 남긴 이전 요청이 있으면 이어서 옮긴다. 이어받았으면 true. */
+    /** Continues the move if another window left a move request while opening this window's remote folder. true if it was taken over. */
     private async takePendingMove(): Promise<boolean> {
         const file = path.join(this.storageDir, PENDING_MOVE_FILE);
         const pending = await adapter.readPendingMove(file);
@@ -222,8 +222,8 @@ export class SetupWizard implements vscode.Disposable {
     }
 
     /**
-     * 원격 확장이 준비되기를 기다려 원격 호스트의 공식 확장 설치 여부와 남은 옛 Airlock 흔적을 확인한다.
-     * 호스트 이름은 이 창이 연 원격 폴더에서 얻는다. 폴더를 열지 않은 원격 창은 확인하지 않는다.
+     * Waits for the remote extension to be ready, then checks whether the official extensions are installed on the remote host and whether old Airlock leftovers remain.
+     * The host name comes from the remote folder opened in this window. A remote window with no folder opened is not checked.
      */
     private async inspectRemote(): Promise<void> {
         const authority = adapter.remoteFolders()[0]?.authority;
@@ -232,7 +232,7 @@ export class SetupWizard implements vscode.Disposable {
         }
         const readiness = await waitForRemoteExtension(this.context);
         if (!readiness.ready || !readiness.inventory) {
-            // 원격 확장이 아직 준비되지 않았다. 창을 다시 열면 다시 확인한다.
+            // The remote extension is not ready yet. It is checked again when the window is reloaded.
             return;
         }
         this.official.update(hostLabel(authority), readiness.inventory.official);
@@ -240,7 +240,7 @@ export class SetupWizard implements vscode.Disposable {
         await this.maybeAutoOpen();
     }
 
-    /** 원격 호스트의 옛 Airlock 흔적을 확인을 받고 지운다. 같은 원격 계정을 쓰는 다른 PC 의 옛 Airlock 이 멈출 수 있음을 알린다. */
+    /** Removes old Airlock leftovers on the remote host after confirmation. Warns that old Airlock on another machine using the same remote account may stop. */
     private async cleanRemoteLegacy(): Promise<void> {
         const step = this.view().remoteLegacy;
         if (!step || step.busy) {
@@ -297,7 +297,7 @@ export class SetupWizard implements vscode.Disposable {
         return buildWizardView(this.input());
     }
 
-    /** 상태 표시줄과 열린 마법사를 현재 상태로 다시 그린다. */
+    /** Redraws the status bar and the open setup page with the current state. */
     private render(): void {
         const view = this.view();
         const summary = statusSummary(view);
@@ -377,11 +377,11 @@ export class SetupWizard implements vscode.Disposable {
                 await this.relay.decline();
                 break;
         }
-        // 확인 창을 닫아 상태가 그대로여도 버튼을 되살린다.
+        // Restore the buttons even if the state is unchanged after the confirmation was closed.
         this.render();
     }
 
-    /** 창을 다시 연다. 옛 Airlock 워크스페이스 창이면 원격 폴더를 이 창에서 연다. */
+    /** Reloads the window. For an old Airlock workspace window, opens the remote folder in this window. */
     private async reload(): Promise<void> {
         const legacyWorkspace = legacyWorkspaceRemote(adapter.workspaceFolderInfos());
         const folder = legacyWorkspace ? adapter.remoteFolders().find((item) => item.authority === legacyWorkspace.authority && item.path === legacyWorkspace.path) : undefined;
@@ -392,7 +392,7 @@ export class SetupWizard implements vscode.Disposable {
         await adapter.reloadWindow();
     }
 
-    /** 원격 폴더(옛 shadow 이름)에서 온 묶음 중 아직 옮기지 않았거나 실패한 것. */
+    /** Groups from a remote folder (old shadow name) that have not been moved yet or failed. */
     private openInputs(folderId: string): ConversationInput[] {
         return this.conversationInputs().filter((input) => input.shadowKey === folderId && isOpenInput(input));
     }
@@ -401,7 +401,7 @@ export class SetupWizard implements vscode.Disposable {
         const view = this.view().conversations.items.find((item) => item.id === id);
         const inputs = this.openInputs(id);
         if (!view || inputs.length === 0 || !view.actions.some((allowed) => allowed === action)) {
-            // 화면이 그린 뒤 상태가 바뀌었다. 최신 상태로 다시 그린다.
+            // The state changed after the view was drawn. Redraw with the latest state.
             this.render();
             return;
         }
@@ -421,7 +421,7 @@ export class SetupWizard implements vscode.Disposable {
         }
     }
 
-    /** 같은 연결 이름의 호스트에 있는 원래 폴더로, 그 폴더를 열지 않고 이 창에서 옮긴다. */
+    /** Moves from this window using the original folder on a host with the same connection name, without opening that folder. */
     private async moveOnThisHost(folderId: string, origin: RemoteFolder, folders: WindowRemoteFolder[]): Promise<void> {
         const host = folderOnThisHost(origin, folders);
         if (!host) {
@@ -432,8 +432,8 @@ export class SetupWizard implements vscode.Disposable {
     }
 
     /**
-     * 이 창에서 원래 원격 폴더를 열고, 다시 열린 창이 이어서 옮긴다(pending-move.json).
-     * 창이 그대로 남으면(저장하지 않은 파일 등으로 사용자가 취소함) 잠시 뒤 버튼을 되살린다.
+     * Opens the original remote folder in this window, and the reopened window continues the move (pending-move.json).
+     * If the window stays the same (the user canceled, for example because of unsaved files), the buttons are restored shortly after.
      */
     private async openHereAndMove(folderId: string, origin: RemoteFolder, inputs: ConversationInput[]): Promise<void> {
         await adapter.writePendingMove(path.join(this.storageDir, PENDING_MOVE_FILE), { id: folderId, folder: origin, requestedAt: Date.now() });
@@ -447,7 +447,7 @@ export class SetupWizard implements vscode.Disposable {
         this.disposables.push({ dispose: () => clearTimeout(timer) });
     }
 
-    /** 같은 경로를 다른 연결 이름으로 연 이 창으로 옮긴다. 다른 서버일 수 있으므로 확인을 받는다. */
+    /** Moves to this window, which opened the same path under a different connection name. It may be a different server, so confirmation is requested. */
     private async moveToThisHost(folderId: string, origin: RemoteFolder, folders: WindowRemoteFolder[]): Promise<void> {
         const folder = sameFolderOtherHost({ shadowKey: folderId, origin }, folders);
         if (!folder) {
@@ -464,8 +464,8 @@ export class SetupWizard implements vscode.Disposable {
     }
 
     /**
-     * 원격 폴더 하나에서 온 남은 묶음(Claude Code, Codex)을 확인을 거쳐 그 원격 폴더로 차례로 옮긴다.
-     * 확인하는 동안 카드를 옮기는 중으로 두어 버튼을 감춘다. 사용자가 취소하면 전 상태로 되돌린다.
+     * Moves the remaining groups (Claude Code, Codex) from one remote folder to that remote folder in turn, after confirmation.
+     * While confirming, the card is shown as moving so its buttons are hidden. If the user cancels, it returns to the previous state.
      */
     private async runFolder(folderId: string, folder: WindowRemoteFolder): Promise<void> {
         const inputs = this.openInputs(folderId);
@@ -500,7 +500,7 @@ export class SetupWizard implements vscode.Disposable {
         }
     }
 
-    /** 옮기기 전에 원격 폴더, 원격 확장, Claude Code 보관 기간, 백업 폴더를 차례로 확인한다. */
+    /** Before moving, checks in turn the remote folder, remote extension, Claude Code retention period, and backup folder. */
     private async prepareMove(inputs: ConversationInput[], folder: WindowRemoteFolder): Promise<Preparation> {
         if (!(await this.confirmMissingFolder(folder))) {
             return { move: false, message: `${folder.path} was not found on ${hostLabel(folder.authority)}. The chats stay on this computer until you move them.` };
@@ -517,8 +517,8 @@ export class SetupWizard implements vscode.Disposable {
     }
 
     /**
-     * 원격에 폴더가 있으면 true. 없으면(지웠거나 이름을 바꿈) 그래도 옮길지 묻는다.
-     * 대화 기록은 폴더 경로로 찾으므로 폴더가 없어도 옮길 수 있고, 그 경로에 폴더가 다시 생기면 보인다.
+     * true if the folder exists on the remote host. If not (deleted or renamed), asks whether to move anyway.
+     * Conversation history is found by folder path, so it can be moved even if the folder is missing, and shows up if the folder is created again at that path.
      */
     private async confirmMissingFolder(folder: WindowRemoteFolder): Promise<boolean> {
         if (!(await adapter.isMissingFolder(folder.uri))) {
@@ -533,9 +533,9 @@ export class SetupWizard implements vscode.Disposable {
     }
 
     /**
-     * 원격 Claude Code 가 시작할 때 지울 만큼 오래 쓰지 않은 대화가 있으면 알리고, 그래도 옮길지 묻는다.
-     * Claude 설정은 바꾸지 않는다. 설정 파일을 열어 주기만 하고, 그때는 옮기지 않는다.
-     * 보관 기간을 읽지 못하면 옮기기를 막지 않는다. 같은 원격 명령을 이전에서 다시 부르므로 오류는 그때 드러난다.
+     * If some conversations have not been used for longer than the remote Claude Code deletes at startup, reports it and asks whether to move anyway.
+     * Claude settings are not changed. It only opens the settings file, and no move happens then.
+     * If the retention period cannot be read, the move is not blocked. The same remote command is called again during the move, so any error shows up then.
      */
     private async confirmRetention(input: ConversationInput, folder: WindowRemoteFolder): Promise<boolean> {
         const item = this.found.find((entry) => entry.conversations.localDir === input.id);
@@ -571,8 +571,8 @@ export class SetupWizard implements vscode.Disposable {
     }
 
     /**
-     * 백업이 켜져 있으면 백업 폴더를 정한다. 폴더가 비었으면 고르게 하고 설정에 저장한다.
-     * 폴더를 정하지 못하거나 쓸 수 없으면 옮기지 않는다(로컬 사본을 지우기 전에 백업을 남겨야 하므로).
+     * If backup is on, determines the backup folder. If the folder is empty, asks the user to pick one and saves it to the settings.
+     * If the folder cannot be determined or written, nothing is moved (a backup must exist before the local copy is deleted).
      */
     private async prepareBackup(): Promise<Preparation> {
         const settings = adapter.backupSettings();
@@ -598,7 +598,7 @@ export class SetupWizard implements vscode.Disposable {
         return { move: true, options: { backupRoot: folder } };
     }
 
-    /** 대화 기록 묶음 하나를 원격 폴더로 옮긴다. 원격 확장 준비와 확인은 runFolder 가 끝냈다. */
+    /** Moves one conversation history group to the remote folder. runFolder has already finished the remote extension readiness check and confirmations. */
     private async runMove(input: ConversationInput, folder: WindowRemoteFolder, options: MoveOptions): Promise<void> {
         const id = input.id;
         this.started.set(id, input);
@@ -622,7 +622,7 @@ export class SetupWizard implements vscode.Disposable {
         await this.rescan();
     }
 
-    /** 바쁜 상태(busy)로 둔 묶음을 전 상태로 되돌린다. 그사이 상태가 바뀐 묶음은 그대로 둔다. */
+    /** Returns groups set to busy back to their previous state. Groups whose state changed in the meantime are left as is. */
     private restoreRuns(before: Map<string, ConversationRun | undefined>, busy: ConversationStatus): void {
         for (const [id, run] of before) {
             if (this.runs.get(id)?.status !== busy) {
@@ -637,7 +637,7 @@ export class SetupWizard implements vscode.Disposable {
         this.render();
     }
 
-    /** 묶음의 에이전트에 맞는 이전을 실행한다. */
+    /** Runs the move that matches the group's agent. */
     private async moveSource(input: ConversationInput, folder: WindowRemoteFolder, onProgress: (progress: MigrationProgress) => void, options: MoveOptions): Promise<MigrationResult> {
         if (input.agent === 'codex') {
             const item = this.codexFound.find((entry) => entry.conversations.id === input.id);
@@ -658,15 +658,15 @@ export class SetupWizard implements vscode.Disposable {
     }
 }
 
-/** 옮기기 전 확인 결과. 옮기지 않을 때 message 가 없으면 사용자가 취소한 것이다. */
+/** Result of the checks before moving. If message is absent when not moving, the user canceled. */
 type Preparation = { move: true; options: MoveOptions } | { move: false; message?: string };
 
-/** 옛 세션 정보의 원래 원격 폴더. 모르면 undefined. */
+/** Original remote folder of the old session info. undefined if unknown. */
 function originOf(session: LegacySession | undefined): RemoteFolder | undefined {
     return session ? { authority: session.remoteAuthority, path: session.remotePath } : undefined;
 }
 
-/** 이전 결과를 화면 상태로 바꾼다. */
+/** Converts a move result into view state. */
 function runOf(result: MigrationResult, chats: number, host: string): ConversationRun {
     if (result.failed.length > 0) {
         return { status: 'failed', message: `${result.failed.length} file(s) could not be moved and are still on this computer. Try again.` };

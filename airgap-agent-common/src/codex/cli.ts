@@ -1,23 +1,23 @@
 /*
- * 공식 Codex 확장의 CLI 위치 규칙. 로컬·원격 확장이 함께 쓴다. vscode 에 의존하지 않는 순수 함수만 둔다.
+ * Location rules for the CLI of the official Codex extension. Shared by the local and remote extensions. Contains only pure functions that do not depend on vscode.
  */
 
 import { posix } from 'node:path';
 
-/** 공식 Codex 확장 ID. */
+/** Official Codex extension ID. */
 export const CODEX_EXTENSION_ID = 'openai.chatgpt';
-/** 공식 Codex 확장의 설정 이름. 사용자가 CLI 를 직접 지정하면(`chatgpt.cliExecutable`) 확장은 그 CLI 를 실행한다. */
+/** Setting name of the official Codex extension. If the user sets the CLI directly (`chatgpt.cliExecutable`), the extension runs that CLI. */
 export const CODEX_CONFIG_SECTION = 'chatgpt';
 export const CLI_EXECUTABLE_KEY = 'cliExecutable';
 
-/** 공식 확장이 번들 CLI 폴더 이름에 쓰는 OS·CPU 이름(확장 코드 확인). */
+/** OS and CPU names the official extension uses for the bundled CLI folder name (verified from the extension code). */
 const CLI_OS: Record<string, string> = { aix: 'linux', android: 'linux', cygwin: 'linux', darwin: 'macos', freebsd: 'linux', haiku: 'linux', linux: 'linux', netbsd: 'linux', openbsd: 'linux', sunos: 'linux', win32: 'windows' };
 const CLI_ARCH: Record<string, string> = { arm64: 'aarch64', x64: 'x86_64' };
 const CLI_BIN_DIR = 'bin';
 const CLI_NAME = 'codex';
 const WINDOWS_EXECUTABLE_SUFFIX = '.exe';
 
-/** 공식 확장 폴더 안의 CLI 상대경로(`bin/<os>-<arch>/codex`). 지원하지 않는 아키텍처면 undefined. */
+/** CLI path relative to the official extension folder (`bin/<os>-<arch>/codex`). undefined for an unsupported architecture. */
 export function cliRelativePath(platform: string, arch: string): string | undefined {
     const os = CLI_OS[platform];
     const cpu = CLI_ARCH[arch];

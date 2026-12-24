@@ -1,10 +1,10 @@
 /**
- * Codex 대화 기록 이전 경계. PC 의 Codex 홈에 남은 옛 Airlock 대화를 찾고, 원격 창에서 원격 Codex 홈으로 옮긴다.
+ * Boundary for Codex conversation history migration. Finds old Airlock conversations left in the local Codex home and moves them from a remote window to the remote Codex home.
  *
- * 옮기는 순서: 대화마다 읽기 → (Windows 대화면) shadow 경로 값을 원격 경로로 바꾸기 → 원격 Codex 홈의 같은 상대경로에
- * 임시 이름으로 쓰고 이름 바꾸기 → 원격에서 다시 읽어 해시 비교. 그 뒤 원격 확장이 수정 시각을 되돌리고 원격 Codex 색인에 넣는다.
- * 원격 색인에서 확인했고 그사이 바뀌지 않은 대화만 PC 에서 지운다. 공식 확장은 대화 목록을 색인에서만 읽기 때문이다.
- * 원격에 다른 내용의 같은 대화가 있으면 덮어쓰지 않고 PC 에 남긴다. 실패한 대화는 남겨 두고 다시 시도하면 이어서 옮긴다.
+ * Order of the move: for each conversation, read → (for a Windows conversation) replace shadow path values with the remote path → write to the same relative path in the remote Codex home under
+ * a temporary name and rename → read back on the remote host and compare hashes. Then the remote extension restores modification times and puts the conversations into the remote Codex index.
+ * Only conversations confirmed in the remote index and unchanged in the meantime are deleted locally, because the official extension reads the conversation list only from the index.
+ * If a different conversation with the same ID exists remotely, it is not overwritten and the local copy stays. Failed conversations are kept, and retrying continues the move.
  */
 
 import * as path from 'node:path';
@@ -23,37 +23,37 @@ import * as adapter from './adapter';
 import type { CodexConversations, CodexThread, RolloutHeader } from './model';
 import { groupThreads, isCompressed, remoteRolloutPath, rewriteShadowPaths, rolloutVariants, threadFiles, threadIdFromFileName, uncompressedName } from './service';
 
-/** 끝난 이전 기록 파일. */
+/** Completion record file of finished moves. */
 const FINISHED_FILE = 'codex-migration.json';
 const NO_CODEX_MESSAGE = 'Codex is not installed on the remote host. Install the Codex extension there first; it is needed to list the moved chats. Then try again.';
 
-/** PC 에 남은 Codex 대화 묶음 하나와 상태. */
+/** One group of Codex conversations left locally and its state. */
 export interface FoundCodexConversations {
     conversations: CodexConversations;
-    /** 이미 끝난 이전에서 일부러 남긴 대화만 있다. 할 일로 보지 않는다. */
+    /** Only conversations intentionally kept by a finished move remain. Not counted as a pending task. */
     settled: boolean;
 }
 
-/** 대화 하나를 옮긴 결과. */
+/** Result of moving one conversation. */
 interface ThreadOutcome {
     thread: CodexThread;
     outcome: FileOutcome;
-    /** 읽기 직전의 상태. 지우기 직전에 다시 비교한다. */
+    /** State just before reading. Compared again just before deletion. */
     before?: MigrationFile;
-    /** 원격에 있는 파일의 Codex 홈 기준 상대경로. 이번에 올렸으면 uploaded 가 true. */
+    /** Path of the remote file relative to the Codex home. uploaded is true if it was uploaded this time. */
     remotePath?: string;
     uploaded?: boolean;
 }
 
-/** 옮긴 대화를 PC 에서 지울 때 로컬 Codex CLI 를 찾고 실행하는 데 필요한 값. */
+/** Values needed to find and run the local Codex CLI when deleting moved conversations locally. */
 export interface LocalCodexOptions {
-    /** 이 확장이 설치된 확장 설치 폴더. 원격 창에서는 여기서 로컬 공식 Codex 확장을 찾는다. */
+    /** Extensions install folder where this extension is installed. In a remote window the local official Codex extension is looked up here. */
     extensionsDir: string;
-    /** app-server 에 알릴 이 확장의 버전. */
+    /** Version of this extension reported to the app-server. */
     clientVersion: string;
 }
 
-/** 머리말 캐시 항목. 같은 크기·수정 시각이면 다시 읽지 않는다. */
+/** Header cache entry. If size and modification time are the same, it is not read again. */
 interface CachedHeader {
     size: number;
     mtimeMs: number;
@@ -65,7 +65,7 @@ export class CodexMigration {
 
     constructor(private readonly storageDir: string, private readonly sessions: () => Promise<LegacySession[]>, private readonly localCodex: LocalCodexOptions) {}
 
-    /** 모든 로컬 Codex 홈에서 옛 Airlock 대화를 찾아 원격 폴더별로 묶는다. */
+    /** Finds old Airlock conversations in all local Codex homes and groups them by remote folder. */
     async findLocal(): Promise<FoundCodexConversations[]> {
         const found: { codexHome: string; shadowKey: string; thread: CodexThread }[] = [];
         const seen = new Set<string>();
@@ -90,8 +90,8 @@ export class CodexMigration {
     }
 
     /**
-     * 대화 묶음 하나를 원격 폴더(folder: 이 창의 원격 워크스페이스 폴더 URI)의 원격 Codex 홈으로 옮긴다.
-     * 원격에 공식 Codex 확장이 없거나 다른 창이 같은 묶음을 옮기는 중이면 아무것도 옮기지 않고 예외를 던진다.
+     * Moves one conversation group to the remote Codex home of the remote folder (folder: URI of this window's remote workspace folder).
+     * If the remote host has no official Codex extension, or another window is moving the same group, nothing is moved and an exception is thrown.
      */
     async move(conversations: CodexConversations, folder: vscode.Uri, onProgress: (progress: MigrationProgress) => void, options: MoveOptions = {}): Promise<MigrationResult> {
         const log = logger();
@@ -127,7 +127,7 @@ export class CodexMigration {
         }
     }
 
-    /** 대화 파일 머리말. 크기·수정 시각이 같으면 앞서 읽은 결과를 쓴다. 읽지 못하면 옛 Airlock 대화가 아닌 것으로 본다. */
+    /** Conversation file header. If size and modification time are the same, the previously read result is used. If unreadable, it is treated as not an old Airlock conversation. */
     private async header(local: string, file: MigrationFile): Promise<RolloutHeader> {
         const cached = this.headers.get(local);
         if (cached && cached.size === file.size && cached.mtimeMs === file.mtimeMs) {
@@ -145,8 +145,8 @@ export class CodexMigration {
     }
 
     /**
-     * 대화 하나를 올리고 결과를 반환한다. 내용 비교는 압축을 푼 내용으로 한다(원격 Codex 가 이어 가면 압축을 풀어 다시 쓴다).
-     * shadow 경로를 바꿨으면 압축을 푼 채로, 아니면 원래 파일을 그대로 올린다.
+     * Uploads one conversation and returns the result. Content is compared in decompressed form (the remote Codex decompresses and rewrites the file when it resumes).
+     * If the shadow path was replaced, the file is uploaded decompressed; otherwise the original file is uploaded as is.
      */
     private async moveThread(conversations: CodexConversations, thread: CodexThread, folder: vscode.Uri, remoteHome: string): Promise<ThreadOutcome> {
         const log = logger();
@@ -185,7 +185,7 @@ export class CodexMigration {
         }
     }
 
-    /** 원격에 같은 대화 파일(압축한 것이나 푼 것)이 있으면 내용이 같은지 본다. 없으면 undefined. */
+    /** If the remote host has the same conversation file (compressed or decompressed), checks whether the content is the same. undefined if none. */
     private async findRemote(folder: vscode.Uri, remoteHome: string, relativePath: string, contentHash: string): Promise<Pick<ThreadOutcome, 'outcome' | 'remotePath'> | undefined> {
         for (const variant of rolloutVariants(relativePath)) {
             const existing = await shared.readRemoteFile(folder.with({ path: remoteRolloutPath(remoteHome, variant) }));
@@ -204,8 +204,8 @@ export class CodexMigration {
     }
 
     /**
-     * 원격에 있는 대화(moved, present)를 원격 Codex 색인에 넣는다. 색인에서 확인하지 못한 대화는 failed 로 바꿔 PC 에 남긴다.
-     * 원격에 같은 ID 의 다른 대화가 있어 색인하지 못했으면 이번에 올린 파일을 지우고 conflict 로 남긴다.
+     * Puts conversations present on the remote host (moved, present) into the remote Codex index. Conversations not confirmed in the index become failed and stay locally.
+     * If a different conversation with the same ID exists remotely so it could not be indexed, the file uploaded this time is deleted and it is left as conflict.
      */
     private async index(outcomes: ThreadOutcome[], folder: vscode.Uri, remoteHome: string): Promise<ThreadOutcome[]> {
         const targets: CodexIndexThread[] = outcomes.filter((item) => isSafeToDelete(item.outcome) && item.remotePath && item.before).map((item) => ({
@@ -240,9 +240,9 @@ export class CodexMigration {
     }
 
     /**
-     * 원격 색인에서 확인한 대화를 PC 에서 지운다. 읽은 뒤 바뀐 파일은 지우지 않고 changed 로 바꾼다.
-     * 로컬 Codex CLI 가 있으면 thread/delete 로 지워 로컬 Codex 색인과 이름 기록도 함께 정리한다. 파일만 지우면 로컬 Codex 목록에 열리지 않는 대화가 남는다.
-     * backupDir 가 있으면 지우기 전에 그 아래로 복사해 확인한다. 복사하지 못한 대화는 지우지 않고 failed 로 바꾼다.
+     * Deletes locally the conversations confirmed in the remote index. Files changed after reading are not deleted and become changed.
+     * If a local Codex CLI exists, it deletes with thread/delete so that the local Codex index and name records are cleaned up too. Deleting only the file leaves conversations in the local Codex list that cannot be opened.
+     * If backupDir is given, files are copied under it and verified before deletion. Conversations that could not be copied are not deleted and become failed.
      */
     private async deleteLocalCopies(codexHome: string, outcomes: ThreadOutcome[], backupDir: string | undefined): Promise<ThreadOutcome[]> {
         const log = logger();
@@ -283,7 +283,7 @@ export class CodexMigration {
         return result;
     }
 
-    /** 로컬 Codex app-server. CLI 가 없거나 시작하지 못하면 undefined 이고, 그때는 대화 파일만 지운다. */
+    /** Local Codex app-server. undefined if there is no CLI or it could not start, in which case only the conversation files are deleted. */
     private async openLocalCodex(codexHome: string): Promise<AppServerClient | undefined> {
         const log = logger();
         const cli = await adapter.findLocalCli(this.localCodex.extensionsDir);
@@ -302,8 +302,8 @@ export class CodexMigration {
     }
 
     /**
-     * 대화 하나를 PC 에서 지운다. 로컬 Codex 가 이 대화를 이 파일로 알고 있으면 Codex 가 파일과 색인을 지우게 하고, 로컬 Codex 목록에서 뺐으면 true 를 반환한다.
-     * thread/delete 는 Codex 가 아는 경로의 파일을 지우므로, 같은 ID 의 다른 파일(사용자가 복사해 둔 것 등)을 알고 있으면 쓰지 않는다. 파일이 남으면 직접 지운다.
+     * Deletes one conversation locally. If the local Codex knows this conversation by this file, Codex deletes the file and the index, and returns true if it was removed from the local Codex list.
+     * thread/delete deletes the file at the path Codex knows, so it is not used if Codex knows a different file with the same ID (such as a copy the user made). If the file remains it is deleted directly.
      */
     private async deleteThread(client: AppServerClient | undefined, local: string, threadId: string): Promise<boolean> {
         let unlisted = false;
@@ -321,7 +321,7 @@ export class CodexMigration {
         return unlisted;
     }
 
-    /** 로컬 Codex 가 이 대화를 이 파일로 알고 있는지. thread/read 는 색인에 없는 대화를 찾아 색인에 넣는다. */
+    /** Whether the local Codex knows this conversation by this file. thread/read finds a conversation missing from the index and adds it to the index. */
     private async isListedAt(client: AppServerClient, threadId: string, local: string): Promise<boolean> {
         try {
             const result = (await client.request('thread/read', { threadId, includeTurns: false })) as { thread?: { path?: unknown } } | undefined;

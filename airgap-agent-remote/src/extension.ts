@@ -1,7 +1,7 @@
 /**
- * AI Agent for Airgap Env 원격 확장 진입점. 원격 확장 호스트에서 실행되며 로컬 확장의 상태 확인, 대화 기록(Claude Code·Codex) 이전,
- * 옛 Airlock 원격 흔적 정리 요청을 처리한다.
- * 인터넷 중계의 원격 쪽(프록시와 터널 입구)도 맡는다. 원격 서버가 중계 설정으로 시작했으면 창이 열리자마자 프록시를 연다.
+ * Remote extension entry point for AI Agent for Airgap Env. Runs in the remote extension host and handles requests from the local extension:
+ * status checks, conversation history (Claude Code, Codex) migration, and cleanup of old Airlock leftovers on the remote host.
+ * It also owns the remote side of the internet relay (proxy and tunnel entrance). If the remote server started with the relay settings, the proxy opens as soon as the window opens.
  */
 
 import { CLAUDE_LOCATION_COMMAND, SET_MODIFIED_TIMES_COMMAND } from 'airgap-agent-common/claude-code';
@@ -23,8 +23,8 @@ export function activate(context: vscode.ExtensionContext): void {
     initLogger(context);
     const ping: RemotePing = { version: context.extension.packageJSON.version, protocolVersion: REMOTE_PROTOCOL_VERSION };
     logger().info(`remote extension ${ping.version} active platform=${process.platform}`);
-    // 확장 ID 별 상태 확인 명령을 가장 먼저 등록한다. 다른 ID 의 원격 확장이 공용 명령을 먼저 가져가도
-    // 로컬 확장이 이 명령으로 중복을 알아내 제거할 수 있다.
+    // Register the per-extension-ID status command first. Even if a remote extension with another ID takes the shared commands first,
+    // the local extension can still detect the duplicate through this command and remove it.
     const conflicts: string[] = [];
     const relay = new RelayServer(context.globalStorageUri.fsPath);
     context.subscriptions.push(relay);
@@ -51,7 +51,7 @@ export function activate(context: vscode.ExtensionContext): void {
         [RELAY_STOP_COMMAND, () => relay.stop()],
         [RELAY_RESTART_SERVER_COMMAND, () => relay.restartServer()],
     ];
-    // 공용 명령은 하나씩 등록한다. 다른 확장이 먼저 등록한 명령이 있어도 나머지와 상태 확인 명령은 동작해야 한다.
+    // Shared commands are registered one by one. Even if another extension already registered one, the rest and the status command must still work.
     for (const [command, handler] of shared) {
         try {
             context.subscriptions.push(vscode.commands.registerCommand(command, handler));

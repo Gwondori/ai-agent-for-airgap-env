@@ -34,7 +34,7 @@ describe('classifyServer', () => {
     it('trusts the pid file owner first', () => {
         expect(classifyServer(987238, false, 1)).toBe('orphaned');
         expect(classifyServer(987238, true, 987238)).toBe('inUse');
-        // pid 파일의 주인이 끝났으면 부모가 다른 프로세스로 바뀌었어도 주인 없는 서버다.
+        // If the owner of the pid file has exited, it is an ownerless server even if its parent changed to another process.
         expect(classifyServer(987238, false, 5000)).toBe('orphaned');
     });
 

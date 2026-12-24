@@ -1,8 +1,8 @@
 /**
- * 터널 연결 묶음(로컬 쪽 입출력). 원격 터널 입구(포트 전달된 로컬 주소)로 연결을 몇 개 미리 열어 둔다.
- * 원격 프록시가 연결 하나에 목적지를 보내면, 허용 목록을 이 PC 에서 다시 확인하고 목적지에 연결해 잇는다.
- * 쓰인 연결은 바로 새로 채운다. 원격이 보내는 목적지는 믿지 않는다. 허용 목록 밖이면 연결하지 않는다.
- * 터널은 이쪽에서 닫은 것을 원격에 전하지 않으므로 터널 연결은 먼저 닫지 않는다. 마지막 메시지(bye, opened false)를 쓰고 원격이 닫기를 기다린다.
+ * Pool of tunnel connections (local-side I/O). Opens a few connections in advance to the remote tunnel entrance (the port-forwarded local address).
+ * When the remote proxy sends a destination on one connection, the relay list is checked again on this local machine, then the destination is connected and joined to it.
+ * A used connection is refilled right away. Destinations sent by the remote host are not trusted. Nothing is connected when the destination is off the relay list.
+ * The tunnel does not tell the remote host about closes made on this side, so tunnel connections are not closed first. A last message (bye, opened false) is written and the remote host is waited on to close.
  */
 
 import type * as net from 'node:net';
@@ -16,14 +16,14 @@ import type { RelayEndpoint } from './model';
 
 const ENDPOINT_CONNECT_MS = 10_000;
 const READY_WAIT_MS = 10_000;
-/** 대기 연결을 이 시간마다 새로 연다. 오래 놀아 끊긴 연결을 쓰지 않으려는 것이다. */
+/** Reopens the idle connections at this interval, to avoid using connections that were cut after sitting idle for long. */
 const IDLE_RECYCLE_MS = 10 * 60_000;
-/** 목적지 연결 제한 시간. 원격이 답을 기다리는 시간(20초)보다 짧다. */
+/** Time limit for connecting to the destination. Shorter than the time the remote host waits for a reply (20 seconds). */
 const TARGET_CONNECT_MS = 15_000;
-/** 연결 실패가 이어질 때 다시 시도하는 간격(처음과 최대). */
+/** Retry interval (initial and maximum) while connection failures continue. */
 const RETRY_BASE_MS = 500;
 const RETRY_MAX_MS = 30_000;
-/** 연달아 이만큼 실패하면 터널 입구가 사라진 것으로 본다(원격 확장이 다시 시작함 등). */
+/** After this many failures in a row, the tunnel entrance is considered gone (the remote extension restarted, for example). */
 const LOST_AFTER_FAILURES = 3;
 
 export type RelayLog = Pick<vscode.LogOutputChannel, 'debug' | 'info' | 'warn' | 'error'>;
@@ -31,14 +31,14 @@ export type RelayLog = Pick<vscode.LogOutputChannel, 'debug' | 'info' | 'warn' |
 export interface RelayPoolOptions {
     endpoint: RelayEndpoint;
     token: string;
-    /** 열어 둘 대기 연결 수. */
+    /** Number of idle connections to keep open. */
     idleTarget: number;
-    /** 목적지가 허용 목록에 있는지. 설정이 바뀌어도 최신 목록을 보도록 함수로 받는다. */
+    /** Whether the destination is on the relay list. Taken as a function so the latest list is seen even if the setting changes. */
     isAllowed: (host: string, port: number) => boolean;
     log: RelayLog;
-    /** 터널 입구가 사라졌을 때 한 번 부른다. 묶음은 멈춘다. */
+    /** Called once when the tunnel entrance is gone. The pool stops. */
     onLost: () => void;
-    /** 이 PC 가 목적지에 연결하지 못했을 때 부른다. */
+    /** Called when this local machine could not connect to the destination. */
     onTargetFailed: (host: string, port: number, reason: string) => void;
 }
 
@@ -56,12 +56,12 @@ export class RelayPool {
         this.fill();
     }
 
-    /** 지금 잇고 있는 연결 수. */
+    /** Number of connections currently being joined. */
     activeConnections(): number {
         return this.active;
     }
 
-    /** 대기 연결을 정리하고 더 열지 않는다. 잇고 있는 연결은 끝날 때까지 둔다. */
+    /** Cleans up idle connections and opens no more. Connections being joined are left until they end. */
     stop(): void {
         this.stopped = true;
         clearTimeout(this.retryTimer);
@@ -133,14 +133,14 @@ export class RelayPool {
         }
     }
 
-    /** 대기 연결 하나가 목적지를 받기를 기다렸다가 잇는다. initial 은 준비 메시지와 함께 온 바이트다. */
+    /** Waits for one idle connection to receive its destination, then joins it. initial is the bytes that arrived with the ready message. */
     private async serve(socket: net.Socket, initial: Buffer): Promise<void> {
         const { isAllowed, log, onTargetFailed } = this.options;
         let request: { value: string; rest: Buffer };
         try {
             request = await readLine(socket, IDLE_RECYCLE_MS, initial);
         } catch {
-            // 오래 놀았거나 원격이 닫았다. 새로 채운다(원격이 사라졌으면 새로 여는 것이 실패해 알게 된다).
+            // The connection sat idle for long or the remote host closed it. Refill (if the remote host is gone, opening a new one fails and that tells us).
             this.idle.delete(socket);
             retire(socket);
             this.fill();
@@ -184,7 +184,7 @@ export class RelayPool {
     }
 }
 
-/** 놀던 터널 연결을 정리한다. bye 를 보내고 원격이 닫기를 기다린다(이쪽에서 닫으면 원격이 알지 못한다). */
+/** Cleans up an idle tunnel connection. Sends bye and waits for the remote host to close (if this side closes, the remote host does not know). */
 function retire(socket: net.Socket): void {
     if (!socket.destroyed && socket.writable) {
         socket.write(encodeRelayMessage({ bye: true }));

@@ -1,54 +1,54 @@
 /**
- * 원격 Claude Code 위치 확인 로직. 순수 함수로만 구성하여 vscode 없이 테스트한다.
+ * Remote Claude Code location lookup logic. Built only from pure functions so it can be tested without vscode.
  *
- * 원격에서 실행되는 공식 확장은 claudeCode.environmentVariables 를 CLI 환경에 더한다. 그래서 CLI 설정 디렉터리는
- * 그 설정의 CLAUDE_CONFIG_DIR, 원격 확장 호스트 환경의 CLAUDE_CONFIG_DIR, ~/.claude 순으로 정한다.
- * 원격은 Linux·macOS 만 대상으로 하므로 경로는 POSIX 로 다룬다.
+ * The official extension running on the remote host adds `claudeCode.environmentVariables` to the CLI environment, so the CLI config directory is decided in this order:
+ * `CLAUDE_CONFIG_DIR` in that setting, `CLAUDE_CONFIG_DIR` in the remote extension host environment, `~/.claude`.
+ * The remote host is assumed to be Linux or macOS only, so paths are handled as POSIX.
  */
 
 import { posix } from 'node:path';
 
 import type { ClaudeLocationRequest, ClaudeRetention, ClaudeRetentionSource, ModifiedTime, SetModifiedTimesRequest } from 'airgap-agent-common/claude-code';
 
-/** CLI 설정 디렉터리를 바꾸는 환경변수. */
+/** Environment variable that overrides the CLI config directory. */
 export const CLAUDE_CONFIG_ENV = 'CLAUDE_CONFIG_DIR';
-/** 환경변수가 없을 때 CLI 가 쓰는 홈 아래 설정 디렉터리 이름. */
+/** Name of the config directory under the home directory that the CLI uses when the environment variable is not set. */
 export const DEFAULT_CONFIG_DIR_NAME = '.claude';
-/** 설정 디렉터리 안의 대화 기록 폴더 이름. */
+/** Name of the conversation history folder inside the config directory. */
 export const PROJECTS_DIR = 'projects';
 
-/** 대화 보관 기간 설정 키와, 설정이 없을 때 CLI 가 쓰는 값(CLI 2.1.353 에서 확인). CLI 는 1 미만을 받지 않는다. */
+/** Retention period setting key, and the value the CLI uses when the setting is missing (verified with CLI 2.1.353). The CLI does not accept values below 1. */
 export const CLEANUP_PERIOD_KEY = 'cleanupPeriodDays';
 export const DEFAULT_CLEANUP_PERIOD_DAYS = 30;
 const MIN_CLEANUP_PERIOD_DAYS = 1;
-/** 사용자·프로젝트 설정 파일 이름과 프로젝트 설정 폴더. */
+/** User and project settings file name and the project settings folder. */
 export const SETTINGS_FILE = 'settings.json';
 export const LOCAL_SETTINGS_FILE = 'settings.local.json';
 export const PROJECT_SETTINGS_DIR = '.claude';
-/** 관리자 정책 파일과 추가 정책 폴더(사전순으로 합치며 뒤의 파일이 앞을 덮는다). */
+/** Managed policy file and the additional policy folder (merged in lexical order, later files override earlier ones). */
 export const MANAGED_SETTINGS_FILE = 'managed-settings.json';
 export const MANAGED_DROP_IN_DIR = 'managed-settings.d';
 const JSON_EXTENSION = '.json';
-/** 원격 OS 별 관리자 정책 폴더. CLI 실행 파일에 들어 있는 경로다. 원격은 Linux·macOS 만 대상으로 한다. */
+/** Managed policy folder per remote OS. These paths are embedded in the CLI executable. The remote host is assumed to be Linux or macOS only. */
 const MANAGED_SETTINGS_DIRS: Readonly<Record<string, string>> = {
     linux: '/etc/claude-code',
     darwin: '/Library/Application Support/ClaudeCode',
 };
 
-/** 보관 기간을 찾아볼 설정 파일 하나. */
+/** One settings file to check for the retention period. */
 export interface RetentionCandidate {
     source: ClaudeRetentionSource;
     file: string;
 }
 
-/** 원격 OS 의 관리자 정책 폴더. 대상이 아닌 OS 면 undefined. */
+/** Managed policy folder of the remote OS. undefined for an unsupported OS. */
 export function managedSettingsDir(platform: string): string | undefined {
     return MANAGED_SETTINGS_DIRS[platform];
 }
 
 /**
- * 보관 기간을 찾아볼 설정 파일을 우선순위가 높은 것부터 나열한다.
- * dropIns 는 관리자 추가 정책 폴더의 파일 이름이다. 사전순으로 뒤의 파일이 앞을 덮으므로 거꾸로 먼저 본다.
+ * Lists the settings files to check for the retention period, from highest to lowest priority.
+ * `dropIns` are the file names in the additional managed policy folder. Later files in lexical order override earlier ones, so they are checked in reverse.
  */
 export function retentionCandidates(configDir: string, projectPath: string, managedDir: string | undefined, dropIns: string[]): RetentionCandidate[] {
     const candidates: RetentionCandidate[] = [];
@@ -63,7 +63,7 @@ export function retentionCandidates(configDir: string, projectPath: string, mana
     return candidates;
 }
 
-/** 설정 파일 내용에서 보관 기간을 읽는다. 없거나 CLI 가 받지 않는 값이면 undefined. */
+/** Reads the retention period from settings file content. undefined if missing or a value the CLI does not accept. */
 export function cleanupPeriodOf(text: string): number | undefined {
     let value: unknown;
     try {
@@ -74,7 +74,7 @@ export function cleanupPeriodOf(text: string): number | undefined {
     return typeof value === 'number' && Number.isInteger(value) && value >= MIN_CLEANUP_PERIOD_DAYS ? value : undefined;
 }
 
-/** 우선순위 순 후보와 그 내용(읽지 못한 파일은 undefined)으로 실제 보관 기간을 정한다. */
+/** Decides the actual retention period from candidates in priority order and their content (undefined for files that could not be read). */
 export function resolveRetention(candidates: RetentionCandidate[], texts: (string | undefined)[], configDir: string): ClaudeRetention {
     const userSettingsFile = posix.join(configDir, SETTINGS_FILE);
     for (let index = 0; index < candidates.length; index++) {
@@ -91,7 +91,7 @@ function absolutePath(value: unknown): string | undefined {
     return typeof value === 'string' && posix.isAbsolute(value.trim()) ? posix.normalize(value.trim()) : undefined;
 }
 
-/** claudeCode.environmentVariables 설정 값에서 CLAUDE_CONFIG_DIR 를 찾는다. 형식이 다르거나 절대경로가 아니면 undefined. */
+/** Finds `CLAUDE_CONFIG_DIR` in the `claudeCode.environmentVariables` setting value. undefined if the shape differs or it is not an absolute path. */
 function configDirFromSetting(variables: unknown): string | undefined {
     if (!Array.isArray(variables)) {
         return undefined;
@@ -100,23 +100,23 @@ function configDirFromSetting(variables: unknown): string | undefined {
     return absolutePath(entry?.value);
 }
 
-/** 원격 CLI 설정 디렉터리. 공식 확장 설정, 환경변수, 홈 순으로 정한다. 로컬 경로(Windows 경로 등)가 넘어온 값은 쓰지 않는다. */
+/** Remote CLI config directory. Decided in this order: official extension setting, environment variable, home. Values that are local paths (such as Windows paths) are not used. */
 export function resolveClaudeConfigDir(settingVariables: unknown, envValue: string | undefined, home: string): string {
     return configDirFromSetting(settingVariables) ?? absolutePath(envValue) ?? posix.join(home, DEFAULT_CONFIG_DIR_NAME);
 }
 
-/** 대화 기록 폴더(`<설정 디렉터리>/projects`). */
+/** Conversation history folder (`<config directory>/projects`). */
 export function projectsDir(configDir: string): string {
     return posix.join(configDir, PROJECTS_DIR);
 }
 
-/** child 가 dir 아래(같은 경로 제외)에 있는지 확인한다. `..` 로 벗어나는 경로는 아래로 보지 않는다. */
+/** Checks whether `child` is under `dir` (the same path is excluded). Paths that escape with `..` are not treated as below. */
 export function isInsideDir(child: string, dir: string): boolean {
     const relative = posix.relative(dir, posix.normalize(child));
     return relative !== '' && !relative.startsWith('..') && !posix.isAbsolute(relative);
 }
 
-/** 위치 확인 요청을 검증한다. 형식이 다르면 undefined. */
+/** Validates a location lookup request. undefined if the shape differs. */
 export function parseLocationRequest(raw: unknown): ClaudeLocationRequest | undefined {
     const projectPath = absolutePath((raw as { projectPath?: unknown } | null)?.projectPath);
     return projectPath ? { projectPath } : undefined;
@@ -127,7 +127,7 @@ function isModifiedTime(value: unknown): value is ModifiedTime {
     return typeof item === 'object' && item !== null && typeof item.path === 'string' && posix.isAbsolute(item.path) && Number.isFinite(item.mtimeMs);
 }
 
-/** 수정 시각 지정 요청을 검증한다. 형식이 다른 항목이 하나라도 있으면 undefined. */
+/** Validates a modification time request. undefined if any entry has a different shape. */
 export function parseSetTimesRequest(raw: unknown): SetModifiedTimesRequest | undefined {
     const files = (raw as { files?: unknown } | null)?.files;
     if (!Array.isArray(files) || !files.every(isModifiedTime)) {

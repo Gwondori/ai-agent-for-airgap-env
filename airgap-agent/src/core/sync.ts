@@ -1,13 +1,13 @@
 /**
- * globalState 설정 동기화 등록. setKeysForSync 는 확장의 동기화 키 목록을 통째로 바꾸므로,
- * 여러 도메인이 각자 부르면 앞서 등록한 키가 빠진다. 이 모듈이 키를 모아 한 목록으로 등록한다.
+ * Registration of globalState settings sync. setKeysForSync replaces the extension's whole sync key list,
+ * so if each domain calls it on its own, keys registered earlier are lost. This module collects the keys and registers them as one list.
  */
 
 import type * as vscode from 'vscode';
 
 const syncedKeys = new Set<string>();
 
-/** keys 를 지금까지 등록한 키와 합쳐 설정 동기화에 넣는다. */
+/** Merges keys with the keys registered so far and adds them to settings sync. */
 export function syncGlobalState(context: vscode.ExtensionContext, keys: readonly string[]): void {
     for (const key of keys) {
         syncedKeys.add(key);

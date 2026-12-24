@@ -1,29 +1,29 @@
 /**
- * 인터넷 중계에서 로컬 확장과 원격 확장이 같이 쓰는 순수 함수. 허용 목록 판단과 터널 제어 메시지를 다룬다.
- * vscode 와 node 입출력에 의존하지 않는다.
+ * Pure functions the local extension and the remote extension share for the internet relay. Handles relay list decisions and tunnel control messages.
+ * Does not depend on vscode or node I/O.
  */
 
 import type { RelayAccepted, RelayBye, RelayFrame, RelayFrameKind, RelayHello, RelayOpen, RelayOpened, RelayReady, RelayTarget } from './model';
 import { RELAY_FRAME_HEADER_BYTES, RELAY_MAX_FRAME_BYTES, RELAY_MAX_LINE_BYTES } from './model';
 
-/** 포트를 적지 않은 규칙이 허용하는 포트(HTTPS, HTTP). */
+/** Ports allowed by a rule that gives no port (HTTPS, HTTP). */
 export const DEFAULT_RELAY_PORTS: readonly number[] = [443, 80];
 const WILDCARD_PREFIX = '*.';
 const MAX_PORT = 65535;
 const NEWLINE = 0x0a;
-/** 호스트 이름에 쓸 수 있는 글자(IPv4 포함). 국제 도메인은 punycode 로 적는다. */
+/** Characters allowed in a host name (including IPv4). International domains are written in punycode. */
 const HOST_NAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
-/** 끝에 붙은 `:포트`. */
+/** Trailing `:port`. */
 const PORT_SUFFIX = /^(.*):(\d{1,5})$/;
-/** 대괄호로 감싼 IPv6 와 포트. */
+/** IPv6 in brackets, and the port. */
 const BRACKETED = /^\[([0-9a-f:.]+)\](?::(\d{1,5}))?$/;
 const IPV6 = /^[0-9a-f:.]+$/;
 
 /**
- * 허용 목록 규칙 하나.
- * - `example.com`: 그 호스트만.
- * - `*.example.com`: 그 아래 모든 호스트(example.com 자신은 아님).
- * - 끝에 `:포트` 를 붙이면 그 포트만, 없으면 DEFAULT_RELAY_PORTS.
+ * One relay list rule.
+ * - `example.com`: that host only.
+ * - `*.example.com`: every host below it (not example.com itself).
+ * - With a trailing `:port`, only that port; without it, DEFAULT_RELAY_PORTS.
  */
 export interface RelayRule {
     host: string;
@@ -31,7 +31,7 @@ export interface RelayRule {
     ports: readonly number[];
 }
 
-/** 호스트 이름을 비교할 꼴로 바꾼다. 소문자, 끝의 점과 IPv6 대괄호를 뺀다. */
+/** Converts a host name to a form for comparison. Lowercase, with the trailing dot and IPv6 brackets removed. */
 export function normalizeHost(host: string): string {
     let value = host.trim().toLowerCase();
     if (value.startsWith('[') && value.endsWith(']')) {
@@ -52,7 +52,7 @@ function isHostName(host: string): boolean {
     return HOST_NAME.test(host) || (host.includes(':') && IPV6.test(host));
 }
 
-/** 규칙 글 하나를 읽는다. 읽을 수 없으면 undefined. */
+/** Reads one rule string. undefined if it cannot be read. */
 export function parseRelayRule(text: string): RelayRule | undefined {
     let value = text.trim().toLowerCase();
     let portText: string | undefined;
@@ -62,7 +62,7 @@ export function parseRelayRule(text: string): RelayRule | undefined {
         portText = bracketed[2];
     } else {
         const suffix = PORT_SUFFIX.exec(value);
-        // 콜론이 둘 이상이면 대괄호 없는 IPv6 로 보고 포트를 떼지 않는다.
+        // With two or more colons, it is treated as IPv6 without brackets and the port is not split off.
         if (suffix && !suffix[1].includes(':')) {
             value = suffix[1];
             portText = suffix[2];
@@ -80,7 +80,7 @@ export function parseRelayRule(text: string): RelayRule | undefined {
     return { host, subdomains, ports: port === undefined ? DEFAULT_RELAY_PORTS : [port] };
 }
 
-/** 규칙 글 목록을 읽는다. 읽지 못한 글은 invalid 에 모은다. */
+/** Reads a list of rule strings. Strings that cannot be read are collected in invalid. */
 export function parseRelayRules(texts: readonly unknown[]): { rules: RelayRule[]; invalid: string[] } {
     const rules: RelayRule[] = [];
     const invalid: string[] = [];
@@ -95,7 +95,7 @@ export function parseRelayRules(texts: readonly unknown[]): { rules: RelayRule[]
     return { rules, invalid };
 }
 
-/** 목적지가 규칙 중 하나에 맞으면 true. */
+/** true if the destination matches one of the rules. */
 export function isRelayAllowed(host: string, port: number, rules: readonly RelayRule[]): boolean {
     const target = normalizeHost(host);
     return rules.some((rule) => {
@@ -107,8 +107,8 @@ export function isRelayAllowed(host: string, port: number, rules: readonly Relay
 }
 
 /**
- * 원격에서 직접 연결해 볼 목적지. 와일드카드가 아닌 규칙을 앞에서부터 max 개 고르고, 포트는 규칙의 첫 포트를 쓴다.
- * 이 목적지에 모두 직접 닿지 않으면 그 원격은 중계가 필요한 곳으로 본다.
+ * Destinations to try connecting to directly from the remote host. Picks up to max non-wildcard rules from the front, using the first port of each rule.
+ * If none of these destinations can be reached directly, that remote host is treated as a place that needs the relay.
  */
 export function relayProbeTargets(rules: readonly RelayRule[], max: number): RelayTarget[] {
     const targets: RelayTarget[] = [];
@@ -123,14 +123,14 @@ export function relayProbeTargets(rules: readonly RelayRule[], max: number): Rel
     return targets;
 }
 
-/** 제어 메시지 한 줄을 만든다. */
+/** Builds one control message line. */
 export function encodeRelayMessage(message: RelayHello | RelayReady | RelayOpen | RelayAccepted | RelayOpened | RelayBye): string {
     return `${JSON.stringify(message)}\n`;
 }
 
 /**
- * 받은 바이트에서 첫 줄을 떼어 낸다. 줄이 아직 끝나지 않았으면 undefined.
- * 줄이 RELAY_MAX_LINE_BYTES 를 넘으면 tooLong. rest 는 줄 뒤에 이미 받은 바이트로, 그대로 다음 단계에 넘긴다.
+ * Takes the first line off the received bytes. undefined if the line is not finished yet.
+ * tooLong if the line exceeds RELAY_MAX_LINE_BYTES. rest is the bytes already received after the line, passed as is to the next stage.
  */
 export function takeRelayLine(buffer: Uint8Array): { line: string; rest: Uint8Array } | 'tooLong' | undefined {
     const end = buffer.indexOf(NEWLINE);
@@ -189,7 +189,7 @@ export function parseRelayBye(line: string): boolean {
 const FRAME_CODES: Record<RelayFrameKind, number> = { data: 0, end: 1, reset: 2 };
 const FRAME_KINDS: readonly RelayFrameKind[] = ['data', 'end', 'reset'];
 
-/** 틀 머리(종류 1바이트, 길이 4바이트 big-endian)를 만든다. data 가 아니면 length 는 0 이어야 한다. */
+/** Builds a frame header (1 byte kind, 4 bytes length big-endian). For anything other than data, length must be 0. */
 export function encodeRelayFrameHeader(kind: RelayFrameKind, length: number): Uint8Array {
     const header = new Uint8Array(RELAY_FRAME_HEADER_BYTES);
     const view = new DataView(header.buffer);
@@ -199,8 +199,8 @@ export function encodeRelayFrameHeader(kind: RelayFrameKind, length: number): Ui
 }
 
 /**
- * 받은 바이트를 데이터 틀로 나눈다. 틀이 여러 조각으로 나뉘어 와도 되고, 한 조각에 여러 틀이 와도 된다.
- * 모르는 종류, 너무 긴 길이, 내용이 붙은 end·reset 을 받으면 invalid 를 돌려주고 그 뒤로는 쓰지 않는다.
+ * Splits received bytes into data frames. A frame may arrive in several pieces, and one piece may contain several frames.
+ * On an unknown kind, an excessive length, or an end or reset with content, it returns invalid and the rest is not used afterwards.
  */
 export class RelayFrameDecoder {
     private buffer: Uint8Array = new Uint8Array(0);
@@ -229,7 +229,7 @@ export class RelayFrameDecoder {
             frames.push(kind === 'data' ? { kind, payload: this.buffer.subarray(offset + RELAY_FRAME_HEADER_BYTES, end) } : { kind });
             offset = end;
         }
-        // 남은 조각은 복사해 둔다. 돌려준 payload 가 가리키는 바이트를 다음 조각이 덮지 않게 한다.
+        // Copy the remaining piece, so the next piece does not overwrite the bytes the returned payload points to.
         this.buffer = offset === 0 ? this.buffer : this.buffer.slice(offset);
         return frames;
     }

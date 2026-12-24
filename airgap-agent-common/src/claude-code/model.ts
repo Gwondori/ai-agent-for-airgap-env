@@ -1,64 +1,64 @@
 /**
- * 로컬 확장과 원격 확장 사이의 Claude Code 전용 계약. 대화 기록 이전에 쓴다.
+ * Claude Code specific contract between the local and remote extensions. Used for moving conversation history.
  *
- * 로컬 확장은 원격 파일을 vscode.workspace.fs 로 직접 읽고 쓴다. 원격 확장 호스트에서만 알 수 있는 값(원격 CLI 설정 디렉터리,
- * 원격 경로의 실제 경로)과 VS Code 파일시스템 API 로는 할 수 없는 일(수정 시각 지정)만 이 명령들로 맡긴다.
- * 요청과 응답은 확장 호스트 사이에서 JSON 으로 직렬화되므로 직렬화 가능한 값만 둔다. 이 모듈은 vscode 에 의존하지 않는다.
+ * The local extension reads and writes remote files directly with `vscode.workspace.fs`. Only values that are known only in the remote extension host (the remote CLI config directory,
+ * the real path of the remote path) and things the VS Code file system API cannot do (setting modification times) are left to these commands.
+ * Requests and responses are serialized as JSON between extension hosts, so only serializable values are used. This module does not depend on vscode.
  */
 
-/** 공식 Claude Code 확장 ID. */
+/** Official Claude Code extension ID. */
 export const CLAUDE_CODE_EXTENSION_ID = 'anthropic.claude-code';
 
-/** 원격 Claude Code 위치 확인 명령. 요청은 ClaudeLocationRequest, 응답은 ClaudeLocation 이다. */
+/** Command that looks up the remote Claude Code location. The request is `ClaudeLocationRequest` and the response is `ClaudeLocation`. */
 export const CLAUDE_LOCATION_COMMAND = 'airgapAgentRemote.claudeLocation';
 
 export interface ClaudeLocationRequest {
-    /** 원격 프로젝트 폴더의 POSIX 절대경로. */
+    /** POSIX absolute path of the remote project folder. */
     projectPath: string;
 }
 
 export interface ClaudeLocation {
-    /** 원격 CLI 설정 디렉터리(CLAUDE_CONFIG_DIR, 없으면 ~/.claude)의 절대경로. 대화 기록은 그 아래 projects/ 에 있다. */
+    /** Absolute path of the remote CLI config directory (`CLAUDE_CONFIG_DIR`, or `~/.claude` if not set). Conversation history is under `projects/` in it. */
     configDir: string;
-    /** 프로젝트 폴더의 실제 경로. CLI 는 실제 경로(process.cwd())로 대화 기록 폴더 이름을 만든다. 확인하지 못하면 요청 경로 그대로다. */
+    /** Real path of the project folder. The CLI builds the conversation history folder name from the real path (`process.cwd()`). If it cannot be resolved, it is the requested path as is. */
     projectPath: string;
-    /** 원격 CLI 의 대화 보관 기간. 계약 버전 5 부터 있다. */
+    /** Conversation retention period of the remote CLI. Present since protocol version 5. */
     retention: ClaudeRetention;
 }
 
 /**
- * 보관 기간을 정한 설정의 종류. CLI 설정 우선순위가 높은 것부터 managed > local > project > user 이고, 아무 데도 없으면 default 다.
- * - managed: 관리자 정책 파일(managed-settings.json, managed-settings.d). 사용자가 바꿀 수 없다.
- * - local: 프로젝트의 .claude/settings.local.json
- * - project: 프로젝트의 .claude/settings.json
- * - user: CLI 설정 디렉터리의 settings.json
+ * Kind of setting that decided the retention period. In CLI settings priority order, highest first: managed > local > project > user, and `default` if none has it.
+ * - managed: managed policy files (`managed-settings.json`, `managed-settings.d`). The user cannot change them.
+ * - local: `.claude/settings.local.json` of the project
+ * - project: `.claude/settings.json` of the project
+ * - user: `settings.json` in the CLI config directory
  */
 export type ClaudeRetentionSource = 'managed' | 'local' | 'project' | 'user' | 'default';
 
 /**
- * 원격 CLI 가 대화 기록을 보관하는 기간(cleanupPeriodDays). CLI 는 시작할 때 이 기간 동안 쓰지 않은 대화를 지운다.
- * 이 확장은 이 설정을 바꾸지 않고 읽기만 한다. 서버에서 내려오는 관리 설정은 원격 확장이 볼 수 없으므로 반영하지 못한다.
+ * Period (`cleanupPeriodDays`) for which the remote CLI keeps conversation history. At startup the CLI deletes conversations not used within this period.
+ * This extension only reads this setting and does not change it. Managed settings delivered from a server cannot be seen by the remote extension, so they are not reflected.
  */
 export interface ClaudeRetention {
     days: number;
     source: ClaudeRetentionSource;
-    /** 값을 정한 설정 파일의 POSIX 절대경로. default 이면 없다. */
+    /** POSIX absolute path of the settings file that decided the value. Absent for `default`. */
     file?: string;
-    /** 사용자 설정 파일의 POSIX 절대경로. 사용자가 보관 기간을 바꿀 때 여는 파일이다. */
+    /** POSIX absolute path of the user settings file. This is the file to open when the user changes the retention period. */
     userSettingsFile: string;
 }
 
 /**
- * 원격 파일 수정 시각 지정 명령. 요청은 SetModifiedTimesRequest, 응답은 SetModifiedTimesResult 다.
- * 옮긴 대화 기록에 로컬 원본의 수정 시각을 남겨, 대화 목록이 옮긴 날짜가 아니라 원래 날짜로 보이게 한다.
- * 원격 확장은 원격 CLI 설정 디렉터리의 projects/ 아래 파일만 바꾼다.
+ * Command that sets modification times of remote files. The request is `SetModifiedTimesRequest` and the response is `SetModifiedTimesResult`.
+ * It keeps the local original's modification time on the moved conversation history, so the conversation list shows the original date instead of the move date.
+ * The remote extension only changes files under `projects/` of the remote CLI config directory.
  */
 export const SET_MODIFIED_TIMES_COMMAND = 'airgapAgentRemote.claudeSetModifiedTimes';
 
 export interface ModifiedTime {
-    /** 원격 파일의 POSIX 절대경로. */
+    /** POSIX absolute path of the remote file. */
     path: string;
-    /** 수정 시각(밀리초, Unix 시각). */
+    /** Modification time (milliseconds, Unix time). */
     mtimeMs: number;
 }
 
@@ -67,6 +67,6 @@ export interface SetModifiedTimesRequest {
 }
 
 export interface SetModifiedTimesResult {
-    /** 바꾸지 못한 파일 경로. */
+    /** Paths of files that could not be changed. */
     failed: string[];
 }

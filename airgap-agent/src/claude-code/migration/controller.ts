@@ -1,10 +1,10 @@
 /**
- * Claude Code 대화 기록 이전 경계. PC 에 남은 옛 대화 기록을 찾고, 원격 창에서 원격 CLI 의 대화 기록 위치로 옮긴다.
+ * Boundary for Claude Code conversation history migration. Finds old conversation history left on the local machine and moves it from a remote window to the history location of the remote CLI.
  *
- * 옮기는 순서: 파일마다 읽기 → cwd 값을 원격 경로로 바꾸기 → 원격에 임시 이름으로 쓰고 이름 바꾸기 → 원격에서 다시 읽어 해시 비교.
- * 모두 끝나면 원래 수정 시각을 원격에 지정하고, 원격에 같은 내용이 있다고 확인했고 그사이 바뀌지 않은 파일만 PC 에서 지운다.
- * 백업 폴더를 받으면 지우기 전에 그 아래로 복사해 확인하고, 복사하지 못한 파일은 지우지 않는다.
- * 원격에 다른 내용의 같은 파일이 있으면 덮어쓰지 않고 PC 에 남긴다. 실패한 파일은 남겨 두고 다시 시도하면 이어서 옮긴다.
+ * Order of the move: for each file, read → replace cwd values with the remote path → write to the remote host under a temporary name and rename → read back on the remote host and compare hashes.
+ * When all are done, the original modification times are set on the remote host, and only files confirmed to have the same content remotely and unchanged in the meantime are deleted locally.
+ * If a backup folder is given, files are copied under it and verified before deletion, and files that could not be copied are not deleted.
+ * If a different file with the same name exists remotely, it is not overwritten and the local copy stays. Failed files are kept, and retrying continues the move.
  */
 
 import * as path from 'node:path';
@@ -22,20 +22,20 @@ import * as adapter from './adapter';
 import type { LocalConversations, MigrationTarget, RetentionCheck } from './model';
 import { collectCwdValues, cwdValuesToRewrite, expiredConversationCount, legacyShadowKey, localProjectDirCandidates, PROJECTS_DIR, remoteFilePath, remoteProjectDir, rewriteCwdValues, summarizeConversations } from './service';
 
-/** 끝난 이전 기록 파일. */
+/** Completion record file of finished moves. */
 const FINISHED_FILE = 'claude-migration.json';
 
-/** PC 에 남은 대화 기록 하나와 상태. */
+/** One local conversation history and its state. */
 export interface FoundConversations {
     conversations: LocalConversations;
-    /** 이미 끝난 이전에서 일부러 남긴 파일만 있다. 할 일로 보지 않는다. */
+    /** Only files intentionally kept by a finished move remain. Not counted as a pending task. */
     settled: boolean;
 }
 
 export class ClaudeMigration {
     constructor(private readonly storageDir: string, private readonly sessions: () => Promise<LegacySession[]>) {}
 
-    /** 모든 로컬 CLI 설정 디렉터리에서 옛 shadow 의 대화 기록 폴더를 찾는다. 빈 폴더는 뺀다. */
+    /** Finds the conversation history folders of old shadows in all local CLI config directories. Empty folders are excluded. */
     async findLocal(): Promise<FoundConversations[]> {
         const sessions = await this.sessions();
         const sessionByKey = new Map(sessions.map((session) => [session.dirName, session]));
@@ -63,15 +63,15 @@ export class ClaudeMigration {
         return found;
     }
 
-    /** 옮길 대화를 원격 CLI 의 보관 기간과 견준다. 원격 확장이 준비된 뒤에 부른다. */
+    /** Compares the conversations to move with the retention period of the remote CLI. Call it after the remote extension is ready. */
     async checkRetention(conversations: LocalConversations, folder: vscode.Uri): Promise<RetentionCheck> {
         const { retention } = await adapter.remoteClaudeLocation(folder.path);
         return { retention, expired: expiredConversationCount(conversations.files, retention.days, Date.now()), total: conversations.conversationCount };
     }
 
     /**
-     * 대화 기록 폴더 하나를 원격 폴더(folder: 이 창의 원격 워크스페이스 폴더 URI)의 원격 CLI 위치로 옮긴다.
-     * 다른 창이 같은 폴더를 옮기는 중이면 예외를 던진다.
+     * Moves one conversation history folder to the remote CLI location of the remote folder (folder: URI of this window's remote workspace folder).
+     * Throws if another window is moving the same folder.
      */
     async move(conversations: LocalConversations, folder: vscode.Uri, onProgress: (progress: MigrationProgress) => void, options: MoveOptions = {}): Promise<MigrationResult> {
         const log = logger();
@@ -110,7 +110,7 @@ export class ClaudeMigration {
         }
     }
 
-    /** 파일 하나를 옮기고 결과를 반환한다. before 는 읽기 직전의 상태로, 지우기 직전에 다시 비교한다. */
+    /** Moves one file and returns the result. before is the state just before reading, and is compared again just before deletion. */
     private async moveFile(conversations: LocalConversations, file: MigrationFile, folder: vscode.Uri, target: MigrationTarget): Promise<{ outcome: FileOutcome; before?: MigrationFile }> {
         const log = logger();
         const local = adapter.localPath(conversations.localDir, file.relativePath);
@@ -145,7 +145,7 @@ export class ClaudeMigration {
         }
     }
 
-    /** 옮긴 파일에 원래 수정 시각을 지정한다. 실패해도 이전은 끝난 것으로 본다(대화 목록의 날짜만 달라진다). */
+    /** Sets the original modification times on the moved files. A failure does not make the move fail (only the dates in the conversation list differ). */
     private async restoreTimes(times: ModifiedTime[]): Promise<void> {
         if (times.length === 0) {
             return;
@@ -161,9 +161,9 @@ export class ClaudeMigration {
     }
 
     /**
-     * 원격에 같은 내용이 있다고 확인한 파일을 PC 에서 지운다. 읽은 뒤 바뀐 파일은 지우지 않고 changed 로 바꾼다.
-     * backupDir 가 있으면 지우기 전에 그 아래로 복사해 확인한다. 복사하지 못한 파일은 지우지 않고 failed 로 바꾼다.
-     * 빈 폴더도 정리한다. 바뀐 결과 목록을 반환한다.
+     * Deletes locally the files confirmed to have the same content remotely. Files changed after reading are not deleted and become changed.
+     * If backupDir is given, files are copied under it and verified before deletion. Files that could not be copied are not deleted and become failed.
+     * Empty folders are also cleaned up. Returns the list of changed results.
      */
     private async deleteLocalCopies(localDir: string, outcomes: { file: MigrationFile; outcome: FileOutcome; before?: MigrationFile }[], backupDir: string | undefined): Promise<{ file: MigrationFile; outcome: FileOutcome }[]> {
         const log = logger();

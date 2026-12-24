@@ -1,6 +1,6 @@
 /**
- * 인터넷 중계(로컬 쪽) vscode 어댑터. Remote-SSH 프록시 설정, 허용 목록 설정, 켠 호스트 기록과 제거 정리 기록, 원격 확장 명령,
- * 원격 서버 다시 시작을 다룬다.
+ * vscode adapter for the internet relay (local side). Handles the Remote-SSH proxy setting, the relay list setting, the relay host record and cleanup record, remote extension commands,
+ * and restarting the remote server.
  */
 
 import { logger } from 'airgap-agent-common/logger';
@@ -15,25 +15,25 @@ import { isSetupReopenRequest, parseEvents, parsePrepareResult, parseRelayHosts,
 import { recordCleanupEntries } from './uninstall';
 
 export { SSH_HTTP_PROXY_SETTING, SSH_HTTPS_PROXY_SETTING } from './service';
-/** 사용자가 더하는 허용 목록 설정. package.json 의 contributes.configuration 과 맞춘다. */
+/** Relay list setting that the user adds to. Kept in line with contributes.configuration in package.json. */
 export const RELAY_SECTION = 'airgapAgent.relay';
 const ADDITIONAL_DOMAINS_KEY = 'additionalDomains';
 export const ADDITIONAL_DOMAINS_SETTING = `${RELAY_SECTION}.${ADDITIONAL_DOMAINS_KEY}`;
-/** 켠 호스트 기록, 중계를 쓰지 않기로 한 호스트(둘 다 설정 동기화), 알린 도메인, 알림 끄기. */
+/** Relay host record, hosts for which the user chose not to use the relay (both synced by settings sync), reported domains, and the mute for notifications. */
 const HOSTS_STATE = 'airgapAgent.relay.hosts';
 const DECLINED_STATE = 'airgapAgent.relay.declined';
 const NOTIFIED_STATE = 'airgapAgent.relay.notified';
 const QUIET_STATE = 'airgapAgent.relay.quiet';
-/** 원격 서버를 다시 시작한 뒤 마법사를 다시 열어 달라는 요청({ host, at }). */
+/** Request to reopen the setup page after the remote server is restarted ({ host, at }). */
 const REOPEN_STATE = 'airgapAgent.relay.reopenSetup';
-/** 남겨 둘 알린 도메인 수. */
+/** Number of reported domains to keep. */
 const MAX_NOTIFIED = 500;
-/** 원격 서버가 꺼지기를 기다렸다가 창을 다시 로드한다. 원격 확장은 응답하고 0.5초 뒤에 끈다. */
+/** Waits for the remote server to stop, then reloads the window. The remote extension replies and stops the server 0.5 seconds later. */
 const SERVER_STOP_WAIT_MS = 2000;
 const RELOAD_WINDOW_COMMAND = 'workbench.action.reloadWindow';
 const OPEN_SETTINGS_COMMAND = 'workbench.action.openSettings';
 
-/** 이 창의 원격 authority. 원격 폴더나 원격 워크스페이스 파일로 알아낸다. 폴더를 열지 않은 창이면 undefined. */
+/** Remote authority of this window. Found from the remote folder or remote workspace file. undefined for a window with no folder open. */
 export function windowAuthority(): string | undefined {
     const folder = (vscode.workspace.workspaceFolders ?? []).find((item) => item.uri.scheme === REMOTE_SCHEME);
     if (folder) {
@@ -51,18 +51,18 @@ export function onDidChangeSettings(listener: (event: vscode.ConfigurationChange
     return vscode.workspace.onDidChangeConfiguration(listener);
 }
 
-/** 다른 PC 에서도 같은 호스트를 같게 보도록 켠 호스트와 쓰지 않기로 한 호스트 기록을 설정 동기화에 넣는다. */
+/** Puts the relay host record and the record of hosts that opted out into settings sync, so that other machines see the same host the same way. */
 export function syncRelayState(context: vscode.ExtensionContext): void {
     syncGlobalState(context, [HOSTS_STATE, DECLINED_STATE]);
 }
 
-/** Remote-SSH 가 실제로 쓰는 프록시 설정 값(모든 범위를 합친 값). */
+/** Proxy setting value Remote-SSH actually uses (merged from all scopes). */
 export function sshProxySettings(): { http: unknown; https: unknown } {
     const config = vscode.workspace.getConfiguration(SSH_SECTION);
     return { http: config.get<unknown>(SSH_HTTP_PROXY_KEY), https: config.get<unknown>(SSH_HTTPS_PROXY_KEY) };
 }
 
-/** 사용자 설정에 적힌 프록시 값. 이 확장은 사용자 설정만 고친다. */
+/** Proxy value written in the user settings. This extension edits only the user settings. */
 export function userSshProxySettings(): { http: unknown; https: unknown } {
     const config = vscode.workspace.getConfiguration(SSH_SECTION);
     return { http: config.inspect<unknown>(SSH_HTTP_PROXY_KEY)?.globalValue, https: config.inspect<unknown>(SSH_HTTPS_PROXY_KEY)?.globalValue };
@@ -74,13 +74,13 @@ export async function writeUserSshProxySettings(http: unknown, https: unknown): 
     await config.update(SSH_HTTPS_PROXY_KEY, https, vscode.ConfigurationTarget.Global);
 }
 
-/** 사용자가 더한 도메인 설정 값. 배열이 아니면 빈 목록이다. 항목 검사는 부르는 쪽이 한다. */
+/** Value of the setting for domains the user added. An empty list if it is not an array. The caller validates the entries. */
 export function additionalDomains(): unknown[] {
     const value = vscode.workspace.getConfiguration(RELAY_SECTION).get<unknown>(ADDITIONAL_DOMAINS_KEY);
     return Array.isArray(value) ? value : [];
 }
 
-/** 사용자가 더한 도메인 설정에 하나를 붙인다(사용자 설정). 이미 있으면 그대로 둔다. */
+/** Appends one entry to the setting for domains the user added (user settings). Left as is if it is already there. */
 export async function addAdditionalDomain(domain: string): Promise<void> {
     const current = additionalDomains();
     if (!current.includes(domain)) {
@@ -92,16 +92,16 @@ export function relayHosts(context: vscode.ExtensionContext): RelayHosts {
     return parseRelayHosts(context.globalState.get<unknown>(HOSTS_STATE));
 }
 
-/** 켠 호스트 기록을 저장하고 제거 정리 기록에도 더한다. 프록시 설정을 쓰기 전에 부른다. */
+/** Saves the relay host record and also adds it to the cleanup record. Called before writing the proxy setting. */
 export async function saveRelayHosts(context: vscode.ExtensionContext, hosts: RelayHosts): Promise<void> {
     await context.globalState.update(HOSTS_STATE, hosts);
     await updateCleanupRecord(context);
 }
 
 /**
- * 켠 호스트를 확장 설치 폴더의 제거 정리 기록에 더한다. 확장을 지우면 VS Code 가 다음 시작 때 제거 훅(src/uninstall.ts)을 실행해
- * 이 값만 사용자 설정에서 지운다. 실패해도 중계는 계속한다(로그만 남긴다).
- * 업데이트한 뒤 원격 창을 열기 전에 지울 수도 있으므로 로컬 창에서도 활성화될 때 부른다.
+ * Adds the turned-on host to the cleanup record in the extension install folder. When the extension is removed, VS Code runs the uninstall hook (src/uninstall.ts) at the next start,
+ * and the hook removes only these values from the user settings. The relay continues even if this fails (only a log is written).
+ * The values may also have to be removed after an update and before a remote window is opened, so this is also called when activated in a local window.
  */
 export async function updateCleanupRecord(context: vscode.ExtensionContext): Promise<void> {
     const userDir = userDirFromGlobalStorage(context.globalStorageUri.fsPath);
@@ -127,7 +127,7 @@ export function isDeclined(context: vscode.ExtensionContext, host: string): bool
     return stringList(context, DECLINED_STATE).includes(host);
 }
 
-/** 그 호스트를 중계를 쓰지 않기로 한 호스트로 기록하거나(declined) 기록에서 뺀다. */
+/** Records the host as one where the user chose not to use the relay (declined), or removes it from the record. */
 export async function setDeclined(context: vscode.ExtensionContext, host: string, declined: boolean): Promise<void> {
     const hosts = stringList(context, DECLINED_STATE);
     if (declined && !hosts.includes(host)) {
@@ -137,7 +137,7 @@ export async function setDeclined(context: vscode.ExtensionContext, host: string
     }
 }
 
-/** keys 중 아직 알리지 않은 것을 기록하고 돌려준다. 알림을 껐으면 빈 목록이다. */
+/** Records the keys in keys that have not been reported yet and returns them. An empty list if notifications are muted. */
 export async function claimNotifications(context: vscode.ExtensionContext, keys: readonly string[]): Promise<string[]> {
     if (context.globalState.get<boolean>(QUIET_STATE) === true) {
         return [];
@@ -154,12 +154,12 @@ export async function silenceNotifications(context: vscode.ExtensionContext): Pr
     await context.globalState.update(QUIET_STATE, true);
 }
 
-/** 다시 연결된 뒤 마법사를 다시 열도록 남긴다. host 가 없으면 요청을 지운다. */
+/** Leaves a request to reopen the setup page after reconnecting. Clears the request if host is missing. */
 export async function requestSetupReopen(context: vscode.ExtensionContext, host: string | undefined): Promise<void> {
     await context.globalState.update(REOPEN_STATE, host ? { host, at: Date.now() } : undefined);
 }
 
-/** 이 호스트의 마법사 다시 열기 요청이 maxAgeMs 안에 있으면 지우고 true. 다른 호스트의 요청은 남긴다. */
+/** If this host's request to reopen the setup page is within maxAgeMs, clears it and returns true. Requests of other hosts are kept. */
 export async function takeSetupReopen(context: vscode.ExtensionContext, host: string, maxAgeMs: number): Promise<boolean> {
     const value = context.globalState.get<unknown>(REOPEN_STATE);
     if (!isSetupReopenRequest(value, host, Date.now(), maxAgeMs)) {
@@ -182,7 +182,7 @@ export function remotePrepare(renew: boolean): Promise<RelayPrepareResult> {
     return remoteCall(RELAY_PREPARE_COMMAND, { renew }, parsePrepareResult);
 }
 
-/** 원격 중계 상태. probe 의 목적지에 원격에서 직접 연결해 본 결과도 받는다(비면 확인하지 않는다). */
+/** Remote relay state. Also receives the result of trying direct connections from the remote host to the destinations in probe (not checked if empty). */
 export function remoteStatus(probe: RelayTarget[]): Promise<RelayRemoteStatus> {
     return remoteCall(RELAY_STATUS_COMMAND, { probe }, parseRemoteStatus);
 }
@@ -200,8 +200,8 @@ export async function remoteStop(): Promise<void> {
 }
 
 /**
- * 원격 확장이 이 창의 원격 서버를 끄게 하고, 꺼지기를 기다렸다가 창을 다시 로드한다. 다시 연결할 때 Remote-SSH 가 새 프록시 설정으로 서버를 시작한다.
- * 같은 서버를 쓰는 다른 창도 연결이 끊겼다가 다시 연결된다. 원격 확장이 서버를 찾지 못하면 예외를 던지고 다시 로드하지 않는다.
+ * Has the remote extension stop this window's remote server, waits for it to stop, then reloads the window. On reconnecting, Remote-SSH starts the server with the new proxy setting.
+ * Other windows that use the same server are also disconnected and reconnect. If the remote extension cannot find the server, it throws and the window is not reloaded.
  */
 export async function restartRemoteServer(): Promise<void> {
     await vscode.commands.executeCommand(RELAY_RESTART_SERVER_COMMAND);
@@ -209,7 +209,7 @@ export async function restartRemoteServer(): Promise<void> {
     await vscode.commands.executeCommand(RELOAD_WINDOW_COMMAND);
 }
 
-/** 설정 화면에서 사용자가 더하는 허용 목록 설정을 연다. */
+/** Opens the relay list setting that the user adds to, in the settings view. */
 export async function openAdditionalDomainsSetting(): Promise<void> {
     await vscode.commands.executeCommand(OPEN_SETTINGS_COMMAND, ADDITIONAL_DOMAINS_SETTING);
 }
@@ -218,7 +218,7 @@ export async function confirm(message: string, detail: string, action: string): 
     return (await vscode.window.showWarningMessage(message, { modal: true, detail }, action)) === action;
 }
 
-/** 원격에서 직접 연결하지 못한 도메인을 알린다. 고른 동작을 돌려준다. */
+/** Reports domains the remote host could not connect to directly. Returns the chosen action. */
 export function showBlockedDomains(message: string, actions: string[]): Thenable<string | undefined> {
     return vscode.window.showWarningMessage(message, ...actions);
 }

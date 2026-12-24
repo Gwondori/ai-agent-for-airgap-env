@@ -1,5 +1,5 @@
 /**
- * 원격 중계 입출력. 소켓 읽기와 잇기, /proc 읽기, 포트 확인, 포트 전달, 원격 기록 파일, 직접 연결 확인을 다룬다.
+ * Remote relay I/O. Handles socket reading and piping, /proc reading, port checks, port forwarding, the remote record file, and direct connection checks.
  */
 
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -22,10 +22,10 @@ const EPHEMERAL_RANGE_FILE = '/proc/sys/net/ipv4/ip_local_port_range';
 const RECORD_FILE = 'relay.json';
 const TEXT_ENCODING = 'utf8';
 const ADDRESS_IN_USE = 'EADDRINUSE';
-/** 상태 확인 응답을 읽을 최대 크기. */
+/** Maximum size of a status check response to read. */
 const STATUS_MAX_BYTES = 4096;
 
-/** 루프백 서버를 연다. 포트를 이미 누가 쓰면 inUse. */
+/** Opens a loopback server. `inUse` if someone else already uses the port. */
 export function listenLoopback(server: net.Server, port: number): Promise<'listening' | 'inUse'> {
     return new Promise((resolve, reject) => {
         const onError = (err: NodeJS.ErrnoException): void => {
@@ -46,7 +46,7 @@ export function listenLoopback(server: net.Server, port: number): Promise<'liste
     });
 }
 
-/** 루프백 포트를 지금 열 수 있으면 true. */
+/** True if the loopback port can be opened now. */
 export async function isPortFree(port: number): Promise<boolean> {
     const server = net.createServer();
     try {
@@ -58,7 +58,7 @@ export async function isPortFree(port: number): Promise<boolean> {
     }
 }
 
-/** 열린 서버의 포트. */
+/** Port of the opened server. */
 export function serverPort(server: net.Server): number {
     const address = server.address();
     if (typeof address !== 'object' || address === null) {
@@ -71,7 +71,7 @@ export function closeServer(server: net.Server): Promise<void> {
     return new Promise((resolve) => server.close(() => resolve()));
 }
 
-/** 그 포트를 이 확장의 같은 사용자 프록시가 쓰고 있으면 true. 다른 프로그램이거나 다른 사용자면 false. */
+/** True if the port is used by this extension's proxy of the same user. False if it is another program or another user. */
 export function probeStatus(port: number, timeoutMs: number): Promise<boolean> {
     return new Promise((resolve) => {
         const socket = net.connect({ host: LOOPBACK, port });
@@ -103,8 +103,8 @@ export function probeStatus(port: number, timeoutMs: number): Promise<boolean> {
 }
 
 /**
- * 루프백 연결을 연 쪽의 uid. Linux 에서 /proc/net/tcp(·tcp6)로 찾는다.
- * 표를 읽을 수 없는 OS 면 unsupported, 표는 읽었지만 연결이 없으면 undefined.
+ * uid of the side that opened the loopback connection. Found through /proc/net/tcp (and tcp6) on Linux.
+ * `unsupported` on an OS where the table cannot be read; undefined if the table was read but there is no such connection.
  */
 export async function socketOwnerUid(clientPort: number, serverPort: number): Promise<number | 'unsupported' | undefined> {
     let read = false;
@@ -124,7 +124,7 @@ export async function socketOwnerUid(clientPort: number, serverPort: number): Pr
     return read ? undefined : 'unsupported';
 }
 
-/** Linux 임시 포트 구간 파일 내용. 없으면 undefined. */
+/** Content of the Linux ephemeral port range file. undefined if missing. */
 export async function ephemeralPortRange(): Promise<string | undefined> {
     try {
         return await readFile(EPHEMERAL_RANGE_FILE, TEXT_ENCODING);
@@ -133,12 +133,12 @@ export async function ephemeralPortRange(): Promise<string | undefined> {
     }
 }
 
-/** 원격 포트로 들어오는 포트 전달을 만들고, 로컬 확장이 연결할 주소를 돌려준다. */
+/** Creates port forwarding for the remote port and returns the address the local extension connects to. */
 export async function externalUri(port: number): Promise<string> {
     return (await vscode.env.asExternalUri(vscode.Uri.parse(`http://${LOOPBACK}:${port}`))).toString(true);
 }
 
-/** 원격 확장 저장소(같은 원격 서버의 모든 창이 같이 씀)의 중계 기록. 없거나 읽을 수 없으면 빈 기록. */
+/** Relay record in the remote extension storage (shared by all windows of the same remote server). Empty record if missing or unreadable. */
 export async function readRecord(storageDir: string): Promise<RelayRecord> {
     try {
         return parseRelayRecord(await readFile(path.join(storageDir, RECORD_FILE), TEXT_ENCODING));
@@ -147,7 +147,7 @@ export async function readRecord(storageDir: string): Promise<RelayRecord> {
     }
 }
 
-/** 중계 기록을 쓴다. 두 값이 모두 없으면 파일을 지운다. */
+/** Writes the relay record. Deletes the file if both values are missing. */
 export async function writeRecord(storageDir: string, record: RelayRecord): Promise<void> {
     const file = path.join(storageDir, RECORD_FILE);
     if (record.port === undefined && record.off === undefined) {
@@ -158,7 +158,7 @@ export async function writeRecord(storageDir: string, record: RelayRecord): Prom
     await writeFile(file, `${JSON.stringify(record, undefined, 4)}\n`, TEXT_ENCODING);
 }
 
-/** 원격에서 그 목적지에 직접 TCP 연결이 되면 true. 연결되면 바로 닫는다. */
+/** True if a direct TCP connection from the remote host to the destination succeeds. Closes it right away on success. */
 export async function canConnect(host: string, port: number, timeoutMs: number): Promise<boolean> {
     try {
         const socket = await connectDirect(host, port, timeoutMs);

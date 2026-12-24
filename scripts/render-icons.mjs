@@ -1,7 +1,7 @@
-// 확장 아이콘 원본(media/icon.svg)을 마켓플레이스·확장 보기용 PNG(media/icon.png)로 변환한다. 저장소 루트에서 실행한다.
+// Converts the extension icon source (`media/icon.svg`) to a PNG (`media/icon.png`) for the Marketplace and the Extensions view. Run from the repository root.
 //
-// 사용법: npm run icons
-// VS Code 확장 아이콘은 PNG 만 허용되며 최소 128px 이다. 고해상도 화면을 위해 256px 로 만든다.
+// Usage: `npm run icons`
+// VS Code extension icons must be PNG and at least 128px. A 256px image is made for high-resolution screens.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';

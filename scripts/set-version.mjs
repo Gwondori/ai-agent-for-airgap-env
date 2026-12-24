@@ -1,9 +1,9 @@
-// 저장소의 릴리스 버전을 한 번에 맞춘다. 저장소 루트에서 실행한다.
+// Sets the release version of the repository in one go. Run from the repository root.
 //
-// 사용법: npm run set-version -- 0.1.3   (인자 없이 실행하면 현재 버전만 보여준다)
-// 버전은 확장 manifest 2개와 루트 package-lock.json(2곳)에 박혀 있다.
-// airgap-agent-common 은 패키징되지 않는 내부 패키지라 대상에서 뺀다.
-// 로컬 확장 패키지의 resources/remote.json 은 scripts/bundle.mjs 가 manifest 에서 읽어 만들므로 손대지 않는다.
+// Usage: `npm run set-version -- 0.1.3` (without arguments it only shows the current version)
+// The version is embedded in the 2 extension manifests and in the root `package-lock.json` (2 places).
+// `airgap-agent-common` is an internal package that is not packaged, so it is excluded.
+// `resources/remote.json` of the local extension package is created by `scripts/bundle.mjs` from the manifest, so it is left alone.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,8 +12,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 /**
- * 버전이 박힌 위치. pattern 의 두 번째 그룹이 버전 문자열이고, 파일 안에서 정확히 한 번만 맞아야 한다.
- * 한 번이 아니면 파일 구조가 바뀐 것이므로 아무것도 고치지 않고 멈춘다.
+ * Locations where the version is embedded. The second group of `pattern` is the version string, and it must match exactly once in the file.
+ * If it does not match exactly once, the file structure has changed, so it stops without changing anything.
  */
 const TARGETS = [
     { label: 'airgap-agent', file: 'airgap-agent/package.json', pattern: /("version":\s*")([^"]+)(")/ },
@@ -22,18 +22,18 @@ const TARGETS = [
     { label: 'airgap-agent-remote (npm lock)', file: 'package-lock.json', pattern: /("airgap-agent-remote":\s*\{\s*"name":\s*"[^"]+",\s*"version":\s*")([^"]+)(")/ },
 ];
 
-/** 대상 파일을 읽어 버전 부분을 찾는다. 맞는 곳이 하나가 아니면 오류를 낸다. */
+/** Reads the target file and finds the version part. Throws an error if it does not match exactly once. */
 function readTarget(target) {
     const path = join(ROOT, target.file);
     const text = readFileSync(path, 'utf8');
     const hits = text.match(new RegExp(target.pattern.source, `${target.pattern.flags}g`)) ?? [];
     if (hits.length !== 1) {
-        fail(`${target.file}: ${target.label} 버전을 ${hits.length}곳에서 찾았다 (1곳이어야 한다)`);
+        fail(`${target.file}: found ${target.label} version in ${hits.length} places (expected exactly 1)`);
     }
     return { path, text, current: target.pattern.exec(text)[2] };
 }
 
-/** 메시지를 표준 오류로 내고 종료한다. */
+/** Writes the message to standard error and exits. */
 function fail(message) {
     process.stderr.write(`set-version: ${message}\n`);
     process.exit(1);
@@ -45,9 +45,9 @@ function report(label, file, text) {
 
 const [input, ...rest] = process.argv.slice(2);
 if (rest.length > 0) {
-    fail(`인자가 너무 많다: ${rest.join(' ')}`);
+    fail(`too many arguments: ${rest.join(' ')}`);
 }
-// 인자가 없으면 현재 버전만 보여준다. 어디에 박혀 있는지 확인하는 용도다.
+// Without arguments it only shows the current version. This is for checking where it is embedded.
 if (input === undefined) {
     for (const target of TARGETS) {
         report(target.label, target.file, readTarget(target).current);
@@ -55,25 +55,25 @@ if (input === undefined) {
     process.exit(0);
 }
 if (!VERSION_PATTERN.test(input)) {
-    fail(`버전 형식이 아니다: ${input} (<major>.<minor>.<patch> 형식)`);
+    fail(`not a version: ${input} (expected <major>.<minor>.<patch>)`);
 }
 
-// 한 곳이라도 고칠 수 없으면 파일을 쓰기 전에 멈추도록, 먼저 전부 읽어 확인한다.
+// Everything is read and checked first, so that it stops before writing any file if even one place cannot be changed.
 const plans = TARGETS.map((target) => ({ target, ...readTarget(target) }));
 let changed = 0;
 for (const plan of plans) {
     if (plan.current === input) {
-        report(plan.target.label, plan.target.file, `${input} (그대로)`);
+        report(plan.target.label, plan.target.file, `${input} (unchanged)`);
         continue;
     }
-    // 같은 파일을 두 번 고치는 경우(package-lock.json)가 있으므로 디스크에서 다시 읽는다.
+    // The same file may be changed twice (`package-lock.json`), so it is read again from disk.
     const text = readFileSync(plan.path, 'utf8');
     writeFileSync(plan.path, text.replace(plan.target.pattern, `$1${input}$3`));
     report(plan.target.label, plan.target.file, `${plan.current} -> ${input}`);
     changed += 1;
 }
 if (changed === 0) {
-    process.stdout.write('바뀐 파일 없음\n');
+    process.stdout.write('no files changed\n');
     process.exit(0);
 }
-process.stdout.write(`${changed}곳을 ${input} 로 바꿨다. npm run package 로 다시 묶어야 배포물에 반영된다.\n`);
+process.stdout.write(`changed ${changed} places to ${input}. Run npm run package again to include it in the release package.\n`);

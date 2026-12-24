@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { InstallRun, OfficialAgent } from './model';
-import { installedVersion, officialExtension, officialItems, withNotUsed } from './service';
+import { installedVersion, missingAgents, officialExtension, officialItems, withNotUsed } from './service';
 
 const INSTALLED = [{ id: 'Anthropic.Claude-Code', version: '2.1.357' }, { id: 'ms-python.python', version: '1.0.0' }];
 
@@ -9,6 +9,14 @@ describe('installedVersion', () => {
     it('finds the version whatever the case of the ID', () => {
         expect(installedVersion(INSTALLED, 'anthropic.claude-code')).toBe('2.1.357');
         expect(installedVersion(INSTALLED, 'openai.chatgpt')).toBeUndefined();
+    });
+});
+
+describe('missingAgents', () => {
+    it('lists the given agents whose extension is not on the remote host', () => {
+        expect(missingAgents(INSTALLED, ['claude', 'codex'])).toEqual(['codex']);
+        expect(missingAgents(INSTALLED, ['claude'])).toEqual([]);
+        expect(missingAgents([], ['codex'])).toEqual(['codex']);
     });
 });
 

@@ -27,9 +27,9 @@ import type { OfficialExtensions } from '../official/controller';
 import { waitForRemoteExtension } from '../setup/controller';
 import * as adapter from './adapter';
 import type { WindowRemoteFolder } from './adapter';
-import type { ConversationInput, ConversationRun, ConversationStatus, RelayAction, WizardInput, WizardView } from './model';
+import type { AgentKind, ConversationInput, ConversationRun, ConversationStatus, RelayAction, WizardInput, WizardView } from './model';
 import { renderWizardPage } from './page';
-import { buildWizardView, folderHere, folderOnThisHost, hasWorkOnlyHere, isNewRun, isOpenInput, matchPendingMove, needsAttention, parseWizardRequest, retentionWarning, sameFolderOtherHost, shouldResetShownMarker, statusSummary } from './service';
+import { agentsWaitingForExtension, buildWizardView, folderHere, folderOnThisHost, hasWorkOnlyHere, isNewRun, isOpenInput, matchPendingMove, needsAttention, parseWizardRequest, retentionWarning, sameFolderOtherHost, shouldResetShownMarker, statusSummary } from './service';
 
 /** Command that opens the setup page. Also declared in package.json. */
 export const OPEN_SETUP_COMMAND = 'airgapAgent.openSetup';
@@ -59,6 +59,7 @@ const STATUS_WARNING_BACKGROUND = 'statusBarItem.warningBackground';
 const MOVE_ACTION = 'Move';
 const MOVE_ANYWAY_ACTION = 'Move Anyway';
 const GONE_MESSAGE = 'These chats are no longer on this computer.';
+const REMOTE_NOT_READY_MESSAGE = 'The remote extension did not respond. Reload the window and try again.';
 const OPEN_CLAUDE_SETTINGS_ACTION = 'Open Claude Code Settings';
 const PICK_BACKUP_TITLE = 'Choose a folder on this computer for backup copies of the moved chats';
 const PICK_BACKUP_LABEL = 'Use This Folder';
@@ -223,20 +224,21 @@ export class SetupWizard implements vscode.Disposable {
 
     /**
      * Waits for the remote extension to be ready, then checks whether the official extensions are installed on the remote host and whether old Airlock leftovers remain.
-     * The host name comes from the remote folder opened in this window. A remote window with no folder opened is not checked.
+     * The host name comes from the remote folder opened in this window. Old Airlock leftovers are checked only when a remote folder is open.
+     * If the remote extension does not become ready, the install step shows the reason, and the state is asked again when the window gains focus or the page opens.
      */
     private async inspectRemote(): Promise<void> {
         const authority = adapter.remoteFolders()[0]?.authority;
-        if (!authority) {
-            return;
-        }
+        const host = authority ? hostLabel(authority) : undefined;
         const readiness = await waitForRemoteExtension(this.context);
         if (!readiness.ready || !readiness.inventory) {
-            // The remote extension is not ready yet. It is checked again when the window is reloaded.
+            this.official.unavailable(host, readiness.reason ?? REMOTE_NOT_READY_MESSAGE);
             return;
         }
-        this.official.update(hostLabel(authority), readiness.inventory.official);
-        await this.legacy.inspectRemote(hostLabel(authority), readiness.inventory.legacy);
+        this.official.update(host, readiness.inventory.official);
+        if (host) {
+            await this.legacy.inspectRemote(host, readiness.inventory.legacy);
+        }
         await this.maybeAutoOpen();
     }
 
@@ -495,12 +497,21 @@ export class SetupWizard implements vscode.Disposable {
             this.render();
             return;
         }
-        for (const input of inputs) {
+        // Groups that wait for their official extension on this host go back to their previous state; the setup page asks to install it first.
+        const waiting = inputs.filter((input) => prepared.waiting.includes(input.agent));
+        if (waiting.length > 0) {
+            logger().info(`not moving ${waiting.map((input) => input.agent).join(', ')} chats for ${folder.authority}:${folder.path} until the official extension is installed there`);
+            this.restoreRuns(new Map(waiting.map((input) => [input.id, before.get(input.id)])), 'moving');
+        }
+        for (const input of inputs.filter((item) => !waiting.includes(item))) {
             await this.runMove(input, folder, prepared.options);
         }
     }
 
-    /** Before moving, checks in turn the remote folder, remote extension, Claude Code retention period, and backup folder. */
+    /**
+     * Before moving, checks in turn the remote folder, remote extension, official extensions the move needs, Claude Code retention period, and backup folder.
+     * waiting in the result lists agents whose groups are not moved because their official extension is missing on this host.
+     */
     private async prepareMove(inputs: ConversationInput[], folder: WindowRemoteFolder): Promise<Preparation> {
         if (!(await this.confirmMissingFolder(folder))) {
             return { move: false, message: `${folder.path} was not found on ${hostLabel(folder.authority)}. The chats stay on this computer until you move them.` };
@@ -509,11 +520,17 @@ export class SetupWizard implements vscode.Disposable {
         if (!readiness.ready) {
             return { move: false, message: readiness.reason };
         }
+        const waiting = readiness.inventory ? agentsWaitingForExtension(readiness.inventory.official) : [];
+        if (inputs.every((input) => waiting.includes(input.agent))) {
+            logger().info(`not moving chats for ${folder.authority}:${folder.path} until the official extension is installed there`);
+            return { move: false };
+        }
         const claude = inputs.find((input) => input.agent === 'claude');
         if (claude && !(await this.confirmRetention(claude, folder))) {
             return { move: false };
         }
-        return this.prepareBackup();
+        const backup = await this.prepareBackup();
+        return backup.move ? { ...backup, waiting } : backup;
     }
 
     /**
@@ -574,7 +591,7 @@ export class SetupWizard implements vscode.Disposable {
      * If backup is on, determines the backup folder. If the folder is empty, asks the user to pick one and saves it to the settings.
      * If the folder cannot be determined or written, nothing is moved (a backup must exist before the local copy is deleted).
      */
-    private async prepareBackup(): Promise<Preparation> {
+    private async prepareBackup(): Promise<BackupPreparation> {
         const settings = adapter.backupSettings();
         if (!settings.enabled) {
             return { move: true, options: {} };
@@ -659,7 +676,10 @@ export class SetupWizard implements vscode.Disposable {
 }
 
 /** Result of the checks before moving. If message is absent when not moving, the user canceled. */
-type Preparation = { move: true; options: MoveOptions } | { move: false; message?: string };
+/** A check that stopped the move. Without message, the groups go back to their previous state (for example the user canceled). */
+type PreparationStop = { move: false; message?: string };
+type BackupPreparation = { move: true; options: MoveOptions } | PreparationStop;
+type Preparation = { move: true; options: MoveOptions; waiting: AgentKind[] } | PreparationStop;
 
 /** Original remote folder of the old session info. undefined if unknown. */
 function originOf(session: LegacySession | undefined): RemoteFolder | undefined {

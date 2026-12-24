@@ -158,6 +158,12 @@ const SCRIPT = `
         if (view.blocked) {
             add(body, 'p', 'muted', 'Finish the steps above first.');
         }
+        if (view.checking) {
+            add(body, 'p', 'muted', 'Checking whether they are installed on ' + where + '\u2026');
+        }
+        if (view.message) {
+            add(body, 'p', 'warning-text', view.message);
+        }
         view.items.forEach(function (item) {
             var row = add(body, 'div', 'official-row');
             add(row, 'span', 'official-name', item.name);
@@ -359,7 +365,7 @@ const SCRIPT = `
         renderLegacy(view.legacy, next());
         renderSettings(view.settings, next());
         renderReload(view.reload, next());
-        if (view.official) { renderOfficial(view.official, next()); }
+        renderOfficial(view.official, next());
         renderConversations(view.conversations, next());
         if (view.remoteLegacy) { renderRemoteLegacy(view.remoteLegacy, next()); }
         if (view.relay) { renderRelay(view.relay, next()); }

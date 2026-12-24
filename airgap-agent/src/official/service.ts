@@ -25,6 +25,14 @@ export function installedVersion(installed: readonly RemoteExtensionInfo[], id: 
     return installed.find((info) => info.id.toLowerCase() === wanted)?.version;
 }
 
+/** Agents among the given ones whose official extension is not enabled on the remote host. */
+export function missingAgents(installed: readonly RemoteExtensionInfo[], agents: readonly OfficialAgent[]): OfficialAgent[] {
+    return agents.filter((agent) => {
+        const extension = officialExtension(agent);
+        return extension !== undefined && installedVersion(installed, extension.id) === undefined;
+    });
+}
+
 /**
  * Builds the state of each official extension from the remote state, install attempts in this window, and the IDs marked as unused.
  * If it is currently installed, past failures are not shown. Extension IDs are case-insensitive.

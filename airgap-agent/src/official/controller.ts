@@ -35,13 +35,15 @@ export class OfficialExtensions implements vscode.Disposable {
     private installed: RemoteExtensionInfo[] = [];
     private known = false;
     private host: string | undefined;
+    /** Reason the first check failed. Cleared once the state is received. */
+    private checkError: string | undefined;
 
     constructor(private readonly context: vscode.ExtensionContext) {
         adapter.syncOfficialState(context);
     }
 
     status(): OfficialStatus {
-        return { known: this.known, host: this.host, items: officialItems(this.installed, this.runs, adapter.notUsedExtensions(this.context)) };
+        return { known: this.known, host: this.host, error: this.known ? undefined : this.checkError, items: officialItems(this.installed, this.runs, adapter.notUsedExtensions(this.context)) };
     }
 
     /** Records that the user does not use that extension. It is not treated as a pending task on any host. Pressing [Install] removes it from the record. */
@@ -54,27 +56,44 @@ export class OfficialExtensions implements vscode.Disposable {
         this.changed.fire();
     }
 
-    /** Sets the state from the list received after the remote extension is ready. */
-    update(host: string, installed: RemoteExtensionInfo[]): void {
+    /** Sets the state from the list received after the remote extension is ready. host is undefined if the window has no remote folder. */
+    update(host: string | undefined, installed: RemoteExtensionInfo[]): void {
         this.host = host;
         this.known = true;
-        this.log.info(`official extensions on ${host}: ${installed.length > 0 ? installed.map((info) => `${info.id} ${info.version}`).join(', ') : '<none>'}`);
+        this.checkError = undefined;
+        this.log.info(`official extensions on ${host ?? THE_REMOTE_HOST}: ${installed.length > 0 ? installed.map((info) => `${info.id} ${info.version}`).join(', ') : '<none>'}`);
         this.installed = installed;
         this.changed.fire();
     }
 
-    /** Asks for the remote state again. Does not ask if the remote extension is not ready yet (before the first state was received). */
+    /** Records that the remote state could not be received. The setup page shows the reason, and the next refresh asks again. */
+    unavailable(host: string | undefined, reason: string): void {
+        this.host = host;
+        this.checkError = reason;
+        this.log.warn(`could not check the official extensions on ${host ?? THE_REMOTE_HOST}: ${reason}`);
+        this.changed.fire();
+    }
+
+    /**
+     * Asks for the remote state again. Does nothing while the first check is still running.
+     * After a failed first check, a response sets the state, so a remote extension that became ready later is picked up.
+     */
     async refresh(): Promise<void> {
-        if (!this.known) {
+        if (!this.known && this.checkError === undefined) {
             return;
         }
         try {
             const inventory = await currentInventory(this.context);
-            if (inventory) {
+            if (!inventory) {
+                return;
+            }
+            if (this.known) {
                 this.set(inventory.official);
+            } else {
+                this.update(this.host, inventory.official);
             }
         } catch (err) {
-            this.log.warn(`could not check the official extensions on ${this.host}: ${err}`);
+            this.log.warn(`could not check the official extensions on ${this.host ?? THE_REMOTE_HOST}: ${err}`);
         }
     }
 

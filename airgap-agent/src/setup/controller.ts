@@ -22,6 +22,9 @@ const BUNDLED_REMOTE_INFO = 'remote.json';
 /** Number of retries and the interval, for when the remote extension host has just started and the command is not registered yet. */
 const PING_ATTEMPTS = 3;
 const PING_RETRY_MS = 2000;
+/** Number of retries and the interval for checking until a newly installed remote extension answers to its own ID. */
+const INVENTORY_ATTEMPTS = 10;
+const INVENTORY_RETRY_MS = 1000;
 /** Maximum time to wait for the remote extension before using remote features. Waits for the remote extension install (including file transfer) to finish. */
 const REMOTE_READY_TIMEOUT_MS = 150_000;
 const RELOAD_ACTION = 'Reload Window';
@@ -116,12 +119,15 @@ export async function ensureRemoteExtension(context: vscode.ExtensionContext): P
     if (status.inventory && (await removeDuplicateRemotes(status.inventory))) {
         return;
     }
-    const installed = status.ping;
+    // Only an answer to this extension's own ID counts. The shared ping can be answered by a remote extension with another ID (for example a build
+    // from before the publisher changed). That one is a duplicate: this extension's remote part is installed, and the duplicate is removed once it reports it.
+    const installed = status.inventory;
     if (!needsRemoteInstall(installed, bundled.version)) {
         log.info(`remote extension ${installed?.version} is up to date`);
         return;
     }
-    log.info(`installing remote extension ${bundled.version} (installed: ${installed ? `${installed.version} protocol ${installed.protocolVersion}` : '<none>'})`);
+    const other = !installed && status.ping ? `; another remote extension answers: ${status.ping.version} protocol ${status.ping.protocolVersion}` : '';
+    log.info(`installing remote extension ${bundled.version} (installed: ${installed ? `${installed.version} protocol ${installed.protocolVersion}` : '<none>'}${other})`);
     // VS Code's install command shows the install-complete notification, and the notification shown when replacing a running older version requires a reload.
     // VS Code processes extension installs in turn, so if another extension's auto-update is stuck, the install waits behind it (observed on an air-gapped remote host).
     // The install is not failing but finishing late, so the user is told to wait.
@@ -132,8 +138,28 @@ export async function ensureRemoteExtension(context: vscode.ExtensionContext): P
         void vscode.window.showWarningMessage(`${MESSAGE_PREFIX} installing the remote extension is taking long. VS Code installs extensions one at a time and may be waiting for other extension updates. It usually finishes on its own; if it does not, reload the window.`);
         return;
     }
-    const after = (await remoteStatus(bundled.id)).ping;
+    const after = await waitForInventory(bundled.id);
+    if (after && (await removeDuplicateRemotes(after))) {
+        return;
+    }
     log.info(needsRemoteInstall(after, bundled.version) ? `remote extension ${bundled.version} installed; reload the window to activate it (running: ${after?.version ?? '<none>'})` : `remote extension ${after?.version} is active`);
+}
+
+/**
+ * After an install, waits briefly until the remote extension answers to its own ID. undefined if it does not.
+ * A newly added extension starts in the running remote extension host. One that replaced a running older version answers with the older version until the window is reloaded.
+ */
+async function waitForInventory(extensionId: string): Promise<RemoteInventory | undefined> {
+    for (let attempt = 1; attempt <= INVENTORY_ATTEMPTS; attempt++) {
+        const inventory = await adapter.inspectRemote(extensionId);
+        if (inventory) {
+            return inventory;
+        }
+        if (attempt < INVENTORY_ATTEMPTS) {
+            await delay(INVENTORY_RETRY_MS);
+        }
+    }
+    return undefined;
 }
 
 /**
@@ -157,15 +183,20 @@ export interface RemoteReadiness {
  * Waits until the remote extension responds with the same protocol version as this extension. Call before using remote features (conversation history move, etc.).
  * It waits for the install started when the window opened (ensureRemoteExtension) to finish, so it does not install here.
  * If an older version is running, a newly installed version takes effect only after reloading the window.
+ * Only an answer to this extension's own ID counts, so a remote extension with another ID that answers the shared ping is not taken as ready (see ensureRemoteExtension).
+ * The shared ping is used only when the extension package has no remote extension info.
  */
 export async function waitForRemoteExtension(context: vscode.ExtensionContext): Promise<RemoteReadiness> {
     const id = (await bundledRemote(context))?.id;
     const deadline = Date.now() + REMOTE_READY_TIMEOUT_MS;
     let last: RemotePing | undefined;
+    let other: RemotePing | undefined;
     for (;;) {
         const status: RemoteStatus = id ? await probeRemote(id) : { ping: await adapter.pingRemote() };
-        last = status.ping ?? last;
-        if (last && last.protocolVersion >= REMOTE_PROTOCOL_VERSION) {
+        const own = id ? status.inventory : status.ping;
+        last = own ?? last;
+        other = own ? undefined : (status.ping ?? other);
+        if (own && own.protocolVersion >= REMOTE_PROTOCOL_VERSION) {
             return { ready: true, inventory: status.inventory };
         }
         if (Date.now() >= deadline) {
@@ -173,6 +204,12 @@ export async function waitForRemoteExtension(context: vscode.ExtensionContext): 
         }
         await delay(PING_RETRY_MS);
     }
-    logger().warn(`remote extension not ready (running: ${last ? `${last.version} protocol ${last.protocolVersion}` : '<none>'})`);
-    return last ? { ready: false, reason: 'An older remote extension is still running on the remote host. Reload the window and try again.' } : { ready: false, reason: 'The remote extension is not installed on the remote host yet. Wait for the installation to finish, or reload the window, and try again.' };
+    logger().warn(`remote extension not ready (running: ${last ? `${last.version} protocol ${last.protocolVersion}` : '<none>'}${other ? `; another remote extension answers: ${other.version}` : ''})`);
+    if (last) {
+        return { ready: false, reason: 'An older remote extension is still running on the remote host. Reload the window and try again.' };
+    }
+    if (other) {
+        return { ready: false, reason: 'Another copy of the remote extension is running on the remote host. Reload the window and try again.' };
+    }
+    return { ready: false, reason: 'The remote extension is not installed on the remote host yet. Wait for the installation to finish, or reload the window, and try again.' };
 }

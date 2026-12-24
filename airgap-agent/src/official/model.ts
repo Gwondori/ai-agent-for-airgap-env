@@ -40,5 +40,7 @@ export interface OfficialStatus {
     known: boolean;
     /** Remote host name. undefined if unknown. */
     host: string | undefined;
+    /** Reason the remote state could not be checked. undefined while checking and once the state is known. */
+    error: string | undefined;
     items: OfficialItem[];
 }

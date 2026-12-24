@@ -77,6 +77,10 @@ export interface OfficialStepView {
     host: string | undefined;
     /** Cannot install because steps (1)-(3) are not finished. */
     blocked: boolean;
+    /** The remote state has not been received yet. items is empty. */
+    checking: boolean;
+    /** Reason the remote state could not be checked. undefined if none. */
+    message: string | undefined;
     items: OfficialRowView[];
 }
 
@@ -109,6 +113,8 @@ export interface AgentConversationsView {
     message: string | undefined;
     /** Can be moved to this window's remote host, but that host lacks this agent's official extension. */
     missingExtension: boolean;
+    /** missingExtension, and the move needs that extension (Codex lists the moved chats with its CLI). Not moved until it is installed. */
+    waitsForExtension: boolean;
 }
 
 /** (5) Conversation history from one remote folder. The button moves the folder's remaining groups in turn, regardless of agent. */
@@ -188,8 +194,8 @@ export interface WizardView {
     legacy: LegacyStepView;
     settings: SettingsStepView;
     reload: ReloadStepView;
-    /** undefined if the remote state is not known yet. */
-    official: OfficialStepView | undefined;
+    /** Always shown, so that the user can see whether Claude Code and Codex are on the remote host. checking while the remote state is not known yet. */
+    official: OfficialStepView;
     conversations: ConversationsStepView;
     /** undefined if this is not a remote window or nothing is left on the remote host. */
     remoteLegacy: RemoteLegacyStepView | undefined;

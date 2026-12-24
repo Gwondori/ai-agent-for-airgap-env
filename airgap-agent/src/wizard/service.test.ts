@@ -7,7 +7,7 @@ import { officialItems } from '../official/service';
 import type { RelayStatus } from '../relay/model';
 
 import type { ConversationInput, WizardInput } from './model';
-import { buildWizardView, folderLabel, formatBytes, formatDate, groupByFolder, hasWorkOnlyHere, isNewRun, isOpenInput, matchPendingMove, needsAttention, parsePendingMove, parseWizardRequest, pendingChats, retentionWarning, shouldResetShownMarker, statusSummary } from './service';
+import { agentsWaitingForExtension, buildWizardView, folderLabel, formatBytes, formatDate, groupByFolder, hasWorkOnlyHere, isNewRun, isOpenInput, matchPendingMove, needsAttention, parsePendingMove, parseWizardRequest, pendingChats, retentionWarning, shouldResetShownMarker, statusSummary } from './service';
 
 const CLEAN: LegacyStatus = {
     installed: [],
@@ -43,12 +43,15 @@ function relayStatus(overrides: Partial<RelayStatus> = {}): RelayStatus {
     return { ...NO_RELAY, host: 'cm3588-local', ...overrides };
 }
 
-const UNKNOWN_OFFICIAL: OfficialStatus = { known: false, host: undefined, items: [] };
+const UNKNOWN_OFFICIAL: OfficialStatus = { known: false, host: undefined, error: undefined, items: [] };
 
 /** Official extensions installed on the remote host (ID -> version) and the remote state built from install attempts in this window. */
 function officialStatus(installed: Record<string, string>, runs: [OfficialAgent, InstallRun][] = [], notUsed: string[] = []): OfficialStatus {
-    return { known: true, host: 'cm3588-local', items: officialItems(Object.entries(installed).map(([id, version]) => ({ id, version })), new Map(runs), notUsed) };
+    return { known: true, host: 'cm3588-local', error: undefined, items: officialItems(Object.entries(installed).map(([id, version]) => ({ id, version })), new Map(runs), notUsed) };
 }
+
+/** Both official extensions on the remote host, as in a finished setup. */
+const BOTH_INSTALLED = officialStatus({ 'anthropic.claude-code': '2.1.357', 'openai.chatgpt': '26.1218.51550' });
 
 function input(overrides: Partial<WizardInput> = {}): WizardInput {
     return { legacy: CLEAN, legacyWorkspace: undefined, remoteFolders: [], conversations: [], official: UNKNOWN_OFFICIAL, relay: NO_RELAY, ...overrides };
@@ -97,7 +100,7 @@ describe('buildWizardView', () => {
         const view = buildWizardView(input({ remoteFolders: [{ authority: 'ssh-remote+CM3588-local', path: ORIGIN.path }], conversations: [conversation()] }));
         expect(view.conversations.state).toBe('action');
         expect(view.conversations.items[0]).toMatchObject({ id: FOLDER, host: 'cm3588-local', remotePath: ORIGIN.path, actions: ['moveHere'] });
-        expect(view.conversations.items[0].sources).toEqual([{ id: '/l/a', agent: 'claude', chats: 3, size: '2.0 KB', lastUsed: '2026-11-01', status: 'pending', percent: undefined, message: undefined, missingExtension: false }]);
+        expect(view.conversations.items[0].sources).toEqual([{ id: '/l/a', agent: 'claude', chats: 3, size: '2.0 KB', lastUsed: '2026-11-01', status: 'pending', percent: undefined, message: undefined, missingExtension: false, waitsForExtension: false }]);
     });
 
     it('offers to open the folder in this window from a local window or another host, or to use another alias of the same path', () => {
@@ -137,7 +140,7 @@ describe('buildWizardView', () => {
         expect(failed.conversations.state).toBe('warning');
         expect(failed.conversations.items[0].actions).toEqual(['moveHere']);
         expect(failed.conversations.items[0].sources[0].message).toBe('boom');
-        const moved = buildWizardView(input({ conversations: [conversation({ run: { status: 'moved', percent: 100 } })] }));
+        const moved = buildWizardView(input({ conversations: [conversation({ run: { status: 'moved', percent: 100 } })], official: BOTH_INSTALLED }));
         expect(moved.conversations.state).toBe('done');
         expect(moved.complete).toBe(true);
     });
@@ -204,8 +207,15 @@ describe('installing Claude Code and Codex on the remote host', () => {
     const CLAUDE_ONLY = { 'anthropic.claude-code': '2.1.357' };
     const BOTH = { ...CLAUDE_ONLY, 'openai.chatgpt': '26.1218.51550' };
 
-    it('stays hidden until the remote host answers', () => {
-        expect(buildWizardView(input()).official).toBeUndefined();
+    it('is always shown: checking until the remote host answers, then why a check failed', () => {
+        const checking = buildWizardView(input());
+        expect(checking.official).toEqual({ state: 'waiting', host: undefined, blocked: false, checking: true, message: undefined, items: [] });
+        expect(checking.complete).toBe(false);
+        expect(needsAttention(checking)).toBe(false);
+        expect(statusSummary(checking)).toBeUndefined();
+        const failed = buildWizardView(input({ official: { ...UNKNOWN_OFFICIAL, host: 'cm3588-local', error: 'Reload the window.' } }));
+        expect(failed.official).toMatchObject({ state: 'warning', host: 'cm3588-local', checking: false, message: 'Reload the window.', items: [] });
+        expect(failed.complete).toBe(false);
     });
 
     it('asks to install what is missing, opens the page and shows it in the status bar', () => {
@@ -239,8 +249,30 @@ describe('installing Claude Code and Codex on the remote host', () => {
         const view = buildWizardView(input({ remoteFolders: [ORIGIN], conversations: [conversation(), codexChats()], official: officialStatus(CLAUDE_ONLY, [], ['openai.chatgpt']) }));
         expect(view.official?.state).toBe('action');
         expect(view.official?.items[1]).toMatchObject({ chatsWaiting: true, needed: true, canInstall: true, canDecline: false });
-        expect(view.conversations.items[0].sources.map((source) => [source.agent, source.missingExtension])).toEqual([['claude', false], ['codex', true]]);
+        expect(view.conversations.items[0].sources.map((source) => [source.agent, source.missingExtension, source.waitsForExtension])).toEqual([['claude', false, false], ['codex', true, true]]);
         expect(view.conversations.items[0].actions).toEqual(['moveHere']);
+    });
+
+    it('offers no move while only Codex chats remain and Codex is missing on this host', () => {
+        const stopped = codexChats({ run: { status: 'failed', message: 'Codex is not installed on the remote host.' } });
+        for (const folders of [[ORIGIN], [{ authority: ORIGIN.authority, path: '/other' }], [{ authority: 'ssh-remote+cm3588-ext', path: ORIGIN.path }]]) {
+            const view = buildWizardView(input({ remoteFolders: folders, conversations: [conversation({ run: { status: 'moved', percent: 100 } }), stopped], official: officialStatus(CLAUDE_ONLY) }));
+            const codex = view.conversations.items[0].sources[1];
+            expect(codex).toMatchObject({ status: 'failed', missingExtension: true, waitsForExtension: true, message: undefined });
+            expect(view.conversations.items[0].actions.filter((action) => action !== 'openAndMove')).toEqual([]);
+            expect(view.official.items[1]).toMatchObject({ chatsWaiting: true, needed: true, canInstall: true });
+            expect(statusSummary(view)?.text).toBe('$(extensions) Install Codex');
+            expect(needsAttention(view)).toBe(true);
+            expect(hasWorkOnlyHere(view)).toBe(true);
+        }
+        const installed = buildWizardView(input({ remoteFolders: [ORIGIN], conversations: [stopped], official: officialStatus(BOTH) }));
+        expect(installed.conversations.items[0].sources[0]).toMatchObject({ missingExtension: false, waitsForExtension: false, message: 'Codex is not installed on the remote host.' });
+        expect(installed.conversations.items[0].actions).toEqual(['moveHere']);
+    });
+
+    it('lists the agents whose chats wait for their extension', () => {
+        expect(agentsWaitingForExtension([])).toEqual(['codex']);
+        expect(agentsWaitingForExtension([{ id: 'OpenAI.ChatGPT', version: '26.1218.51550' }])).toEqual([]);
     });
 
     it('does not mark chats that have to be moved from another window or are already moved', () => {
@@ -307,7 +339,7 @@ describe('cleaning up the old Airlock on the remote host', () => {
 
     it('shows the result after cleaning up in this window', () => {
         const cleaned: RemoteLegacyStatus = { ...REMOTE_LEFTOVERS, extensions: [], data: { ...REMOTE_LEFTOVERS.data!, exists: false, bytes: 0, orphaned: 0 }, cleaned: true };
-        const view = buildWizardView(input({ legacy: { ...CLEAN, remote: cleaned } }));
+        const view = buildWizardView(input({ legacy: { ...CLEAN, remote: cleaned }, official: BOTH_INSTALLED }));
         expect(view.remoteLegacy).toMatchObject({ state: 'done', dataPath: undefined, extensions: [] });
         expect(view.complete).toBe(true);
         const failed: RemoteLegacyStatus = { ...REMOTE_LEFTOVERS, error: 'Could not stop an old Codex server (process 7).' };
@@ -335,7 +367,7 @@ describe('status bar and attention', () => {
     });
 
     it('stays quiet when nothing is left', () => {
-        const view = buildWizardView(input());
+        const view = buildWizardView(input({ official: BOTH_INSTALLED }));
         expect(statusSummary(view)).toBeUndefined();
         expect(needsAttention(view)).toBe(false);
         expect(view.complete).toBe(true);
@@ -444,7 +476,7 @@ describe('internet relay step', () => {
 
     it('keeps the relay optional when it is not needed or declined', () => {
         for (const relay of [relayStatus({ state: 'off', internet: 'direct' }), relayStatus({ state: 'off', internet: 'proxy' }), relayStatus({ state: 'off' }), relayStatus({ state: 'off', internet: 'blocked', declined: true })]) {
-            const view = buildWizardView(input({ relay }));
+            const view = buildWizardView(input({ relay, official: BOTH_INSTALLED }));
             expect(view.relay).toMatchObject({ state: 'optional', pending: false, actions: ['turnOn'] });
             expect(needsAttention(view)).toBe(false);
             expect(view.complete).toBe(true);

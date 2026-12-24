@@ -6,11 +6,14 @@
  * If there is something only that window can do (conversations to move to that remote folder, old Airlock cleanup on that remote host), the page is shown once more in that window.
  */
 
+import type { RemoteExtensionInfo } from 'airgap-agent-common/remote';
+
 import type { RetentionCheck } from '../claude-code/migration/model';
 import { hostLabel, sameRemoteFolder, sameRemoteHost } from '../core/remote';
 import type { RemoteFolder } from '../core/remote';
 import { legacyShadowDirName } from '../legacy/service';
 import type { OfficialStatus } from '../official/model';
+import { missingAgents } from '../official/service';
 import type { RelayState, RelayStatus } from '../relay/model';
 import { BUILT_IN_RELAY_DOMAINS } from '../relay/service';
 
@@ -28,6 +31,11 @@ const BUSY_STATUSES: readonly ConversationStatus[] = ['opening', 'moving'];
 const AGENT_ORDER: readonly AgentKind[] = ['claude', 'codex'];
 /** Agent names accepted from webview requests. */
 const AGENT_NAMES: readonly AgentKind[] = ['claude', 'codex'];
+/**
+ * Agents whose conversations can be moved only after their official extension is on the remote host: Codex lists the moved chats with the CLI in its extension.
+ * Claude Code conversations are plain files and can be moved first.
+ */
+const MOVE_NEEDS_EXTENSION: readonly AgentKind[] = ['codex'];
 const KEPT_MESSAGE = 'Some files stayed on this computer because the remote host already has different files with the same names.';
 /** Example value suggested when telling the user to extend the retention period. Same as the value that tells the CLI to keep conversations long (about 10 years). */
 const SUGGESTED_RETENTION_DAYS = 3650;
@@ -147,12 +155,21 @@ export function isOpenInput(item: ConversationInput): boolean {
     return OPEN_STATUSES.includes(inputStatus(item));
 }
 
-/** reachable means the group can be moved to this window's remote host; missingHere is an agent whose official extension is missing on that host. */
+/**
+ * reachable means the group can be moved to this window's remote host; missingHere is an agent whose official extension is missing on that host.
+ * A group that waits for its extension shows only the install hint, not the message of an earlier attempt that stopped for the same reason.
+ */
 function sourceView(item: ConversationInput, reachable: boolean, missingHere: readonly AgentKind[]): AgentConversationsView {
     const status = inputStatus(item);
-    const message = item.run?.message ?? (status === 'kept' ? KEPT_MESSAGE : undefined);
     const missingExtension = reachable && OPEN_STATUSES.includes(status) && missingHere.includes(item.agent);
-    return { id: item.id, agent: item.agent, chats: item.chats, size: formatBytes(item.bytes), lastUsed: formatDate(item.lastModifiedMs), status, percent: item.run?.percent, message, missingExtension };
+    const waitsForExtension = missingExtension && MOVE_NEEDS_EXTENSION.includes(item.agent);
+    const message = waitsForExtension ? undefined : (item.run?.message ?? (status === 'kept' ? KEPT_MESSAGE : undefined));
+    return { id: item.id, agent: item.agent, chats: item.chats, size: formatBytes(item.bytes), lastUsed: formatDate(item.lastModifiedMs), status, percent: item.run?.percent, message, missingExtension, waitsForExtension };
+}
+
+/** Agents whose conversations wait for their official extension, given the official extensions enabled on the remote host. */
+export function agentsWaitingForExtension(installed: readonly RemoteExtensionInfo[]): AgentKind[] {
+    return missingAgents(installed, MOVE_NEEDS_EXTENSION);
 }
 
 /**
@@ -171,13 +188,19 @@ function conversationView(shadowKey: string, items: ConversationInput[], folders
     const actions: ConversationAction[] = [];
     const open = sources.some((source) => OPEN_STATUSES.includes(source.status));
     const busy = sources.some((source) => BUSY_STATUSES.includes(source.status));
+    // If every remaining group waits for its official extension on this host, a move from here would do nothing, so the button appears once it is installed.
+    const movable = sources.some((source) => OPEN_STATUSES.includes(source.status) && !source.waitsForExtension);
     if (!blocked && open && !busy) {
         if (here) {
-            actions.push('moveHere');
+            if (movable) {
+                actions.push('moveHere');
+            }
         } else if (onThisHost) {
-            actions.push('moveOnThisHost');
+            if (movable) {
+                actions.push('moveOnThisHost');
+            }
         } else {
-            if (other) {
+            if (other && movable) {
                 actions.push('moveToThisHost');
             }
             if (target.origin && !windowBusy) {
@@ -235,13 +258,14 @@ function missingOnThisHost(status: OfficialStatus): AgentKind[] {
 }
 
 /**
- * (4) Install Claude Code and Codex on the remote host. undefined if the remote state is unknown.
+ * (4) Install Claude Code and Codex on the remote host. Always shown in a remote window.
+ * While the remote state is unknown, it shows that it is checking, or why the check failed.
  * An extension missing on the remote host is a pending task (the setup page is shown automatically). An extension the user marked as unused is optional.
  * However, if a conversation to move from this window to this remote host is waiting for that extension, it is a pending task even if marked as unused.
  */
-export function officialStep(status: OfficialStatus, blocked: boolean, conversations: ConversationsStepView): OfficialStepView | undefined {
+export function officialStep(status: OfficialStatus, blocked: boolean, conversations: ConversationsStepView): OfficialStepView {
     if (!status.known) {
-        return undefined;
+        return { state: status.error === undefined ? 'waiting' : 'warning', host: status.host, blocked, checking: status.error === undefined, message: status.error, items: [] };
     }
     const waiting = new Set(conversations.items.flatMap((item) => item.sources.filter((source) => source.missingExtension).map((source) => source.agent)));
     const items: OfficialRowView[] = status.items.map((item) => {
@@ -274,7 +298,7 @@ export function officialStep(status: OfficialStatus, blocked: boolean, conversat
     } else {
         state = 'optional';
     }
-    return { state, host: status.host, blocked, items };
+    return { state, host: status.host, blocked, checking: false, message: undefined, items };
 }
 
 function remoteLegacyStep(input: WizardInput): RemoteLegacyStepView | undefined {
@@ -335,7 +359,7 @@ export function buildWizardView(input: WizardInput): WizardView {
     const official = officialStep(input.official, blocked, conversations);
     const remoteLegacy = remoteLegacyStep(input);
     const relay = relayStep(input.relay);
-    const officialSettled = official === undefined || official.state === 'done' || official.state === 'optional';
+    const officialSettled = official.state === 'done' || official.state === 'optional';
     const complete = legacy.state === 'done' && settings.state === 'done' && reload.state === 'done' && officialSettled && conversations.state === 'done' && (remoteLegacy === undefined || remoteLegacy.state === 'done') && relay?.pending !== true;
     return { legacy, settings, reload, official, conversations, remoteLegacy, relay, complete };
 }
@@ -345,6 +369,11 @@ export function pendingChats(view: WizardView): number {
     return allSources(view).filter((source) => OPEN_STATUSES.includes(source.status)).reduce((sum, source) => sum + source.chats, 0);
 }
 
+/** Number of remaining conversations that can be moved now, without those waiting for an official extension. */
+function movableChats(view: WizardView): number {
+    return allSources(view).filter((source) => OPEN_STATUSES.includes(source.status) && !source.waitsForExtension).reduce((sum, source) => sum + source.chats, 0);
+}
+
 /** Whether there is something to tell the user. Used when showing the setup page automatically. */
 export function needsAttention(view: WizardView): boolean {
     return view.legacy.state === 'action' || allSources(view).some((source) => OPEN_STATUSES.includes(source.status)) || officialNeeded(view).length > 0 || view.remoteLegacy?.state === 'action' || view.relay?.pending === true;
@@ -352,7 +381,7 @@ export function needsAttention(view: WizardView): boolean {
 
 /** Names of the official extensions that need to be installed on the remote host. */
 function officialNeeded(view: WizardView): string[] {
-    return view.official?.items.filter((item) => item.needed).map((item) => item.name) ?? [];
+    return view.official.items.filter((item) => item.needed).map((item) => item.name);
 }
 
 /**
@@ -376,12 +405,13 @@ export function statusSummary(view: WizardView): StatusSummary | undefined {
     if (allSources(view).some((source) => source.status === 'moving')) {
         return { text: '$(sync~spin) Moving chats', tooltip: 'Moving conversations to the remote host. Click to open the setup.', warning: false };
     }
-    const installing = view.official?.items.filter((item) => item.installing).map((item) => item.name) ?? [];
+    const installing = view.official.items.filter((item) => item.installing).map((item) => item.name);
     if (installing.length > 0) {
-        const where = view.official?.host ?? 'the remote host';
+        const where = view.official.host ?? 'the remote host';
         return { text: `$(sync~spin) Installing ${installing.join(', ')}`, tooltip: `Installing ${installing.join(' and ')} on ${where}. Click to open the setup.`, warning: false };
     }
-    const chats = pendingChats(view);
+    // Conversations that wait for an official extension are reported as the install below.
+    const chats = movableChats(view);
     if (chats > 0) {
         return { text: `$(cloud-upload) ${chats} ${chats === 1 ? 'chat' : 'chats'} to move`, tooltip: 'Conversations from the old Airlock are still on this computer. Click to move them to the remote host.', warning: false };
     }
@@ -394,7 +424,7 @@ export function statusSummary(view: WizardView): StatusSummary | undefined {
     const needed = officialNeeded(view);
     if (needed.length > 0 && view.relay?.pending !== true) {
         const names = needed.join(' and ');
-        return { text: `$(extensions) Install ${names}`, tooltip: `${names} ${needed.length === 1 ? 'is' : 'are'} not installed on ${view.official?.host ?? 'the remote host'}. Click to open the setup.`, warning: true };
+        return { text: `$(extensions) Install ${names}`, tooltip: `${names} ${needed.length === 1 ? 'is' : 'are'} not installed on ${view.official.host ?? 'the remote host'}. Click to open the setup.`, warning: true };
     }
     return relaySummary(view.relay);
 }

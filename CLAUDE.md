@@ -13,7 +13,7 @@ Its predecessor is Airlock (`local.airlock`). Airlock ran the official extension
 - 0.1.8 (2026-12-23): relay tunnel wire protocol 2 (fixes login timeouts), the built-in relay list kept in the extension plus a user setting for additions (`airgapAgent.relay.additionalDomains`), a grouped notification for unreachable domains and a list in the setup page. The user confirmed Claude and Codex login and conversations through the relay.
 - 0.1.9 (2026-12-24): a setup page step that installs Claude Code and Codex on the remote host ([Install] / [Don't Use] per extension). On a remote host simulating an air-gapped network, the user clicked through and confirmed install and update, the setup page's install, [Don't Use], and automatic opening.
 - 0.1.10 (2026-12-24): an uninstall hook (`vscode:uninstall`) that removes the Remote-SSH proxy settings this extension wrote when the extension is uninstalled. The user clicked through and confirmed it in an isolated instance: uninstall → restart (settings cleaned up) → reinstall → [Turn On] (without restart).
-- Marketplace release preparation (2026-12-24): publisher `gwondori`, the first public version is 0.1.10 with the Preview badge (`"preview": true`), categories and keywords in the manifest, and a Marketplace README and CHANGELOG in `airgap-agent/` (written for Remote-SSH users who see the extension for the first time). Repository links will point to the GitHub mirror (user decision; the URL is still to be given).
+- Marketplace release preparation (2026-12-24): publisher `gwondori`, the first public version is 0.1.10 with the Preview badge (`"preview": true`), categories and keywords in the manifest, and a Marketplace README and CHANGELOG in `airgap-agent/` (written for Remote-SSH users who see the extension for the first time). The manifests' `repository`, `bugs` and `homepage` point to the GitHub mirror `https://github.com/Gwondori/ai-agent-for-airgap-env` (user decision), so packaging no longer needs `--allow-missing-repository`.
 - For remaining work, see "Next steps".
 - Comments and documents are now written in English. They were translated all at once on 2026-12-24, before the Marketplace release, per the user's decision of 2026-12-20.
 
@@ -58,7 +58,7 @@ Its predecessor is Airlock (`local.airlock`). Airlock ran the official extension
 | Display name | "AI Agent for Airgap Env" (remote: "AI Agent for Airgap Env (Remote)") |
 | Extension ID | `gwondori.ai-agent-for-airgap-env`, `gwondori.ai-agent-for-airgap-env-remote` (`local.*` until 0.1.10 development builds) |
 | Command prefix | `airgapAgent.*`, `airgapAgentRemote.*` (Command Palette category "Airgap Agent") |
-| Repository | Gitea `Public/ai-agent-for-airgap-env` (URLs of the old names `airlock-for-ai-agent` and `airlock-for-claude-code` redirect), mirrored to GitHub. The Marketplace links (`repository`, `bugs`, `homepage`) point to the GitHub mirror. |
+| Repository | Gitea `Public/ai-agent-for-airgap-env` (URLs of the old names `airlock-for-ai-agent` and `airlock-for-claude-code` redirect), mirrored to GitHub (`https://github.com/Gwondori/ai-agent-for-airgap-env`). The Marketplace links (`repository`, `bugs`, `homepage`) point to the GitHub mirror. |
 
 - It will be published on the VS Code Marketplace under the publisher `gwondori` (decided 2026-12-24; `local` cannot be used there). The ID is read from the manifests at build and run time; besides the two `publisher` fields, only the remote manifest's `<ID>.inventory` command name (two places) contains it.
 - Changing the publisher changes the extension ID, so a `local.*` development build stays installed beside the new one. Uninstall it by hand in test instances (its uninstall hook removes the relay proxy settings). The new local extension removes a leftover `local.*` remote extension on the remote host as a duplicate (same name, different ID).
@@ -360,7 +360,7 @@ Isolated instance → `cm3588-local` (server installed separately with `serverIn
 3. Test continuing moved conversations (Claude and Codex; needs an account, so together with the user). Remote login was confirmed on 2026-12-23.
 4. Check path replacement and local list cleanup with real old Codex conversations on the company Windows PC (including whether the inode comparison works on Windows).
 5. Whether the official CLI runs on the company's Ubuntu 14.04 (glibc 2.19).
-6. Before publishing: put the GitHub mirror URL in `repository`, `bugs` and `homepage`; merge `remote-cli` into `main` (the mirror's default branch still has the Airlock README); then run the postponed tests (items 1 and 3, and the setup page buttons not clicked yet: remote cleanup [Try Again], cancelling [Open Here and Move] with unsaved files) on the release build, and publish if they pass.
+6. Before publishing: merge `remote-cli` into `main` (the mirror's default branch still has the Airlock README); then run the postponed tests (items 1 and 3, and the setup page buttons not clicked yet: remote cleanup [Try Again], cancelling [Open Here and Move] with unsaved files) on the release build, and publish if they pass.
 
 ## Development notes
 

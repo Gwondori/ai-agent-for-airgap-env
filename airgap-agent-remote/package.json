@@ -5,6 +5,14 @@
     "publisher": "gwondori",
     "version": "0.1.10",
     "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/Gwondori/ai-agent-for-airgap-env.git"
+    },
+    "bugs": {
+        "url": "https://github.com/Gwondori/ai-agent-for-airgap-env/issues"
+    },
+    "homepage": "https://github.com/Gwondori/ai-agent-for-airgap-env#readme",
     "icon": "media/icon.png",
     "engines": {
         "vscode": "^1.94.0"
@@ -155,7 +163,7 @@
         "watch": "node ../scripts/build-extension.mjs --watch",
         "typecheck": "tsc --noEmit -p .",
         "test": "vitest run",
-        "package": "npm run build && vsce package --no-dependencies --skip-license --allow-missing-repository --out ai-agent-for-airgap-env-remote.vsix"
+        "package": "npm run build && vsce package --no-dependencies --skip-license --out ai-agent-for-airgap-env-remote.vsix"
     },
     "dependencies": {
         "airgap-agent-common": "*"

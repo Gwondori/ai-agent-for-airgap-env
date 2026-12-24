@@ -4,7 +4,7 @@ Use the official **Claude Code** and **Codex** extensions on a remote host that 
 
 The official extensions and their CLIs run on the remote host, unchanged, exactly as they would on a connected server. When the remote host cannot reach the internet, this extension relays the connections they need through your local machine, limited to a list of allowed domains. Everything else stays on the remote host.
 
-> **Preview.** This extension is new. Please report problems on the issue tracker.
+> **Preview.** This extension is new. Please report problems on the [issue tracker](https://github.com/Gwondori/ai-agent-for-airgap-env/issues).
 
 ## Features
 

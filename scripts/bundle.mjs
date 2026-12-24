@@ -41,7 +41,7 @@ copyFileSync(join(REMOTE, `${remote.name}.vsix`), join(RESOURCES, BUNDLED_REMOTE
 writeFileSync(join(RESOURCES, BUNDLED_REMOTE_INFO), `${JSON.stringify({ version: remote.version, id: `${remote.publisher}.${remote.name}` }, null, 4)}\n`);
 
 run('npm run build', LOCAL);
-run(`npx vsce package --no-dependencies --skip-license --allow-missing-repository --out ${local.name}.vsix`, LOCAL);
+run(`npx vsce package --no-dependencies --skip-license --out ${local.name}.vsix`, LOCAL);
 mkdirSync(RELEASE, { recursive: true });
 const released = join(RELEASE, `${local.name}-${local.version}.vsix`);
 copyFileSync(join(LOCAL, `${local.name}.vsix`), released);

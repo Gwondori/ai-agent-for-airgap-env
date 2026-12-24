@@ -6,7 +6,7 @@ Its predecessor is Airlock (`local.airlock`). Airlock ran the official extension
 
 ## Status
 
-- Transition work is done on the `remote-cli` branch. `main` is still Airlock 0.1.x.
+- Transition work was done on the `remote-cli` branch and merged into `main` on 2026-12-24 (fast-forward, so the GitHub mirror's default branch shows the new extension).
 - What exists now: the extension skeleton under the new name, the forced check for the old Airlock and settings cleanup, automatic installation of the remote extension, the first-run setup page, Claude and Codex conversation history migration, and cleanup of old Airlock leftovers on the remote host. The user confirmed the setup page by clicking through it in a real window (2026-12-20). Codex migration was verified automatically in an isolated VS Code instance (2026-12-20).
 - 0.1.6 (2026-12-21): works only in remote windows, Claude retention period warning before moving, local backup option. Not click-tested yet.
 - 0.1.7 (2026-12-22): internet relay (air-gapped network detection, turning on and off, remote server restart). The user confirmed it in an isolated instance by clicking turn on → turn off → reload window → turn on again.
@@ -364,7 +364,7 @@ Isolated instance → `cm3588-local` (server installed separately with `serverIn
 
 ## Next steps
 
-1. Before publishing: merge `remote-cli` into `main` (the mirror's default branch still has the Airlock README), then publish 0.1.10. The deferred tests passed on 2026-12-24 (see Status). Small checks still open: the guidance in a local window, cancelling [Open Here and Move] with unsaved files, and sending a message in a moved Claude and Codex conversation (the moved Claude conversation already opened in the remote panel).
+1. Publish 0.1.10 to the Marketplace. The deferred tests passed on 2026-12-24 (see Status), including continuing moved Claude and Codex conversations and the guidance in a local window. No publisher login is stored on the development PC, so the user uploads the vsix (Marketplace publisher management page, or `vsce login gwondori` in their own terminal first). Not clicked yet: cancelling [Open Here and Move] with unsaved files, and the missing-folder card ([Move Anyway], [Keep on This Computer]; unit tests only).
 2. Remaining internet relay work (the remaining work in the "Internet relay" section). The company PC does not use `HTTPS_PROXY` or `http.proxy` (confirmed by the user 2026-12-24). So following an upstream proxy is done when it becomes necessary.
 3. Check path replacement and local list cleanup with real old Codex conversations on the company Windows PC (including whether the inode comparison works on Windows).
 4. Whether the official CLI runs on the company's Ubuntu 14.04 (glibc 2.19).
@@ -416,5 +416,5 @@ Isolated instance → `cm3588-local` (server installed separately with `serverIn
 
 ## Commits
 
-- Claude may commit and push at its own discretion (allowed by the user on 2026-10-19). Commit in units of work. Push transition work to the `remote-cli` branch. The remote is `origin` (`https://git.gwondori.org/Public/ai-agent-for-airgap-env.git`).
+- Claude may commit and push at its own discretion (allowed by the user on 2026-10-19). Commit in units of work. `remote-cli` was merged into `main` on 2026-12-24; ask the user which branch further work goes to. The remote is `origin` (`https://git.gwondori.org/Public/ai-agent-for-airgap-env.git`).
 - Write commit messages in English, `<type>: <Subject>` plus one or two lines of detail (user decision 2026-12-24; earlier commits are in Korean). Get approval for force pushes and history rewrites.

@@ -16,7 +16,7 @@ import { logger } from 'airgap-agent-common/logger';
 import { listProcesses, readProcess } from '../core/process/adapter';
 import type { ProcessEntry } from '../core/process/model';
 import { isRunningState, parsePid } from '../core/process/service';
-import { classifyServer, isLegacyExecServer, legacyAirlockDir, legacyCodexDir, legacyRunDir, ownerPidOf } from './service';
+import { classifyServer, deleteFailureReason, isLegacyExecServer, legacyAirlockDir, legacyCodexDir, legacyRunDir, ownerPidOf } from './service';
 import type { ServerState } from './service';
 
 const LINUX_PLATFORM = 'linux';
@@ -178,7 +178,8 @@ export async function cleanLegacyRemoteData(): Promise<LegacyRemoteCleanup> {
         await rm(dir, { recursive: true, force: true });
     } catch (err) {
         log.warn(`could not delete ${dir}: ${err}`);
-        return { removed: false, stopped, reason: `Could not delete ${dir}: ${err instanceof Error ? err.message : String(err)}` };
+        const code = (err as NodeJS.ErrnoException | null)?.code;
+        return { removed: false, stopped, reason: deleteFailureReason(dir, typeof code === 'string' ? code : undefined, err instanceof Error ? err.message : String(err)) };
     }
     // Nothing is deleted if other things remain in `~/.airlock`.
     await rmdir(legacyAirlockDir(home)).catch(() => undefined);

@@ -18,6 +18,8 @@ const PID_FILE_EXTENSION = '.pid';
 const EXEC_SERVER_ARGUMENT = 'exec-server';
 /** pid of init, which adopts orphaned processes. */
 const INIT_PID = 1;
+/** Error codes of a delete refused because of file permissions or ownership. */
+const PERMISSION_ERROR_CODES: readonly string[] = ['EACCES', 'EPERM'];
 
 /** Old Airlock directory (`~/.airlock`). Removed after the Codex directory is removed if it is empty. */
 export function legacyAirlockDir(home: string): string {
@@ -57,4 +59,15 @@ export function classifyServer(fileOwnerPid: number | undefined, fileOwnerAlive:
         return fileOwnerAlive ? 'inUse' : 'orphaned';
     }
     return parentPid === INIT_PID ? 'orphaned' : 'inUse';
+}
+
+/**
+ * Reason shown on the setup page when the old Codex directory could not be deleted.
+ * A permission error gets a plain explanation: the files are no longer used, so leaving them is harmless.
+ */
+export function deleteFailureReason(dir: string, code: string | undefined, message: string): string {
+    if (code !== undefined && PERMISSION_ERROR_CODES.includes(code)) {
+        return `Some files in ${dir} could not be deleted because of their permissions. Nothing uses them any more, so you can leave them, or delete the folder yourself and click Try Again.`;
+    }
+    return `Could not delete ${dir}: ${message}`;
 }

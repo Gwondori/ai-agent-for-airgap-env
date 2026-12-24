@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { classifyServer, isLegacyExecServer, legacyAirlockDir, legacyCodexDir, legacyRunDir, ownerPidOf } from './service';
+import { classifyServer, deleteFailureReason, isLegacyExecServer, legacyAirlockDir, legacyCodexDir, legacyRunDir, ownerPidOf } from './service';
 
 describe('legacy remote paths', () => {
     it('puts the old Codex data under ~/.airlock/codex', () => {
@@ -42,5 +42,22 @@ describe('classifyServer', () => {
         expect(classifyServer(undefined, false, 1)).toBe('orphaned');
         expect(classifyServer(undefined, false, 4321)).toBe('inUse');
         expect(classifyServer(undefined, false, undefined)).toBe('inUse');
+    });
+});
+
+describe('deleteFailureReason', () => {
+    const DIR = '/home/u/.airlock/codex';
+
+    it('explains a permission error in plain words', () => {
+        for (const code of ['EACCES', 'EPERM']) {
+            const reason = deleteFailureReason(DIR, code, `${code}: permission denied, unlink '${DIR}/x'`);
+            expect(reason).toContain(`Some files in ${DIR} could not be deleted because of their permissions.`);
+            expect(reason).not.toContain(code);
+        }
+    });
+
+    it('keeps the error text for other failures', () => {
+        expect(deleteFailureReason(DIR, 'EBUSY', 'EBUSY: resource busy')).toBe(`Could not delete ${DIR}: EBUSY: resource busy`);
+        expect(deleteFailureReason(DIR, undefined, 'boom')).toBe(`Could not delete ${DIR}: boom`);
     });
 });

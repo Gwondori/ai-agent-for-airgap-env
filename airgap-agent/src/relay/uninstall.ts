@@ -8,18 +8,17 @@
  * Why the record is in the install folder: the hook is not given the user data folder location and only knows its own location. The extension storage (globalStorage) is deleted after the hook finishes.
  */
 
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { readTextFile, writeJsonFile } from '../core/files';
+import { userSettingsFiles, writeSettingsFile } from '../core/settings/adapter';
 import type { RelayCleanupRecord, RelayHosts } from './model';
 import { isExtensionVersionFolder, mergeCleanupEntries, parseCleanupRecord, withCleanupEntries, withoutRelayProxies } from './service';
 
 /** Record file in the install folder. */
 export const CLEANUP_RECORD_FILE = 'relay-cleanup.json';
 const MANIFEST_FILE = 'package.json';
-const SETTINGS_FILE = 'settings.json';
-const PROFILES_FOLDER = 'profiles';
 const TEXT_ENCODING = 'utf8';
 
 export interface CleanupLog {
@@ -77,13 +76,6 @@ async function recordFolders(extensionDir: string): Promise<string[]> {
     return [extensionDir, ...others];
 }
 
-/** Settings files in the user settings folder: the default profile and other profiles. The Remote-SSH proxy setting is stored separately for each profile. */
-async function settingsFiles(userDir: string): Promise<string[]> {
-    const profiles = await readdir(path.join(userDir, PROFILES_FOLDER), { withFileTypes: true }).catch(() => []);
-    const profileFiles = profiles.filter((entry) => entry.isDirectory()).map((entry) => path.join(userDir, PROFILES_FOLDER, entry.name, SETTINGS_FILE));
-    return [path.join(userDir, SETTINGS_FILE), ...profileFiles];
-}
-
 /** Body of the uninstall hook. Removes from the settings of all profiles in that user settings folder the Remote-SSH proxy entries identical to the values in the record. */
 export async function cleanUpRelaySettings(extensionDir: string, log: CleanupLog): Promise<void> {
     const records = await Promise.all((await recordFolders(extensionDir)).map(readRecord));
@@ -94,7 +86,8 @@ export async function cleanUpRelaySettings(extensionDir: string, log: CleanupLog
     }
     for (const userDir of new Set(entries.map((entry) => entry.userDir))) {
         const own = entries.filter((entry) => entry.userDir === userDir);
-        for (const file of await settingsFiles(userDir)) {
+        // The Remote-SSH proxy setting is stored separately for each profile.
+        for (const file of await userSettingsFiles(userDir)) {
             const text = await readTextFile(file);
             if (text === undefined) {
                 continue;
@@ -104,8 +97,7 @@ export async function cleanUpRelaySettings(extensionDir: string, log: CleanupLog
                 continue;
             }
             try {
-                // Write in place. Writing by rename would turn a settings file that is a symbolic link into a regular file.
-                await writeFile(file, result.text, TEXT_ENCODING);
+                await writeSettingsFile(file, result.text);
                 log.info(`removed ${result.removed.join(', ')} from ${file}`);
             } catch (err) {
                 log.warn(`could not update ${file}: ${err}`);

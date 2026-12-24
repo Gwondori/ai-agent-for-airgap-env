@@ -17,9 +17,12 @@ import type { RemoteExtensionInfo } from 'airgap-agent-common/remote';
 import * as vscode from 'vscode';
 
 import { uninstallExtension } from '../core/extensions';
+import { readTextFile } from '../core/files';
+import { userSettingsFiles, writeSettingsFile } from '../core/settings/adapter';
+import { editSettings, parseSettings, userDirFromGlobalStorage } from '../core/settings/service';
 import * as adapter from './adapter';
-import type { AgentSettings, LegacyExtension, LegacySession, LegacyStatus, RemoteLegacyStatus, SettingsCleanup, SettingsStatus } from './model';
-import { isLegacyWrapper, LEGACY_CODEX_WRAPPER_STEM, legacyCodexConfigPath, legacyShadowsDir, legacyStorageRoots, mergeLegacySessions, needsSettingsCleanup, planSettingsCleanup } from './service';
+import type { LegacyExtension, LegacySession, LegacyStatus, RemoteLegacyStatus, SettingsStatus } from './model';
+import { AGENT_SETTINGS, agentSettingsFrom, isLegacyWrapper, LEGACY_CODEX_WRAPPER_STEM, legacyCodexConfigPath, legacyShadowsDir, legacyStorageRoots, mergeLegacySessions, needsSettingsCleanup, planSettingsCleanup, settingsCleanupEdits, settingsCleanupNames } from './service';
 
 /** Old session list file copied into this extension's storage. */
 const SAVED_SESSIONS_FILE = 'legacy-sessions.json';
@@ -44,9 +47,9 @@ export class LegacyGuard implements vscode.Disposable {
     private failedSettings: string[] = [];
     private cleanedInThisWindow = false;
     private cameBack = false;
-    /** Names of settings cleaned up in this window. If such a setting has an old value again, an old extension in another window or profile reverted it. */
+    /** Settings cleaned up in this window, as `cleanedKey` values. If such a setting has an old value again, an old extension in another window or profile reverted it. */
     private readonly cleanedNames = new Set<string>();
-    /** Settings this window failed to write, with the value it tried to write. The same value is not written again. */
+    /** Settings files this window failed to write, with the content it read. The same content is not written again. */
     private readonly failedWrites = new Map<string, string>();
     /** Settings cleanup in progress. A change made by the cleanup fires the change event again, so runs are queued to avoid overlapping. */
     private cleaning: Promise<void> = Promise.resolve();
@@ -212,7 +215,7 @@ export class LegacyGuard implements vscode.Disposable {
     }
 
     private onConfigurationChanged(event: vscode.ConfigurationChangeEvent): void {
-        if (this.blocked || !adapter.WATCHED_SETTINGS.some((setting) => event.affectsConfiguration(setting))) {
+        if (this.blocked || !AGENT_SETTINGS.some((setting) => event.affectsConfiguration(setting))) {
             return;
         }
         void this.cleanSettings();
@@ -224,51 +227,74 @@ export class LegacyGuard implements vscode.Disposable {
         return this.cleaning;
     }
 
-    /** Reads the settings once and cleans them up. Does nothing if there is nothing to clear. */
+    /**
+     * Reads the local user settings files (default profile and other profiles) once and cleans them up. Does nothing if there is nothing to clear.
+     * The files are edited directly: in a remote window, the configuration API writes the machine-scoped Claude Code settings to the remote machine settings,
+     * so the local value stays and the official extension keeps failing after every reload (confirmed 2026-12-24).
+     */
     private async cleanSettingsOnce(): Promise<void> {
         const log = logger();
-        const settings = adapter.readAgentSettings();
-        const codexCliPath = settings.codexExecutable !== undefined && isLegacyWrapper(settings.codexExecutable, LEGACY_CODEX_WRAPPER_STEM, this.windows) ? await adapter.readLegacyCodexCliPath(legacyCodexConfigPath(settings.codexExecutable, this.windows)) : undefined;
-        const plan = planSettingsCleanup(settings, codexCliPath, this.windows);
-        if (!needsSettingsCleanup(plan)) {
+        const userDir = userDirFromGlobalStorage(this.context.globalStorageUri.fsPath);
+        if (!userDir) {
+            log.warn(`could not find the user settings folder from ${this.context.globalStorageUri.fsPath}`);
             return;
-        }
-        const steps = settingSteps(settings, plan);
-        if (!this.cameBack && steps.some((step) => this.cleanedNames.has(step.name))) {
-            // A setting cleared in this window has an old value again. This profile has no old extension, so an old extension in another window or profile reverted it.
-            this.cameBack = true;
-            log.warn('the old wrapper settings came back after they were removed');
         }
         const cleaned: string[] = [];
         const failed: string[] = [];
+        const previousCliPaths: string[] = [];
         let attempted = false;
-        for (const step of steps) {
-            if (this.failedWrites.get(step.name) === step.value) {
-                // Already failed with the same value. Trying again gives the same result.
-                failed.push(step.name);
+        for (const file of await userSettingsFiles(userDir)) {
+            const text = await readTextFile(file);
+            const settings = text === undefined ? undefined : parseSettings(text);
+            if (text === undefined || !settings) {
+                continue;
+            }
+            const agent = agentSettingsFrom(settings);
+            const codexCliPath = agent.codexExecutable !== undefined && isLegacyWrapper(agent.codexExecutable, LEGACY_CODEX_WRAPPER_STEM, this.windows) ? await adapter.readLegacyCodexCliPath(legacyCodexConfigPath(agent.codexExecutable, this.windows)) : undefined;
+            const plan = planSettingsCleanup(agent, codexCliPath, this.windows);
+            if (!needsSettingsCleanup(plan)) {
+                continue;
+            }
+            const names = settingsCleanupNames(plan);
+            if (!this.cameBack && names.some((name) => this.cleanedNames.has(cleanedKey(file, name)))) {
+                // A setting cleared in this window has an old value again. This profile has no old extension, so an old extension in another window or profile reverted it.
+                this.cameBack = true;
+                log.warn('the old wrapper settings came back after they were removed');
+            }
+            if (this.failedWrites.get(file) === text) {
+                // Already failed with the same content. Trying again gives the same result.
+                failed.push(...names);
                 continue;
             }
             attempted = true;
+            previousCliPaths.push(...plan.previousCliPaths);
             try {
-                await step.apply();
-                cleaned.push(step.name);
-                this.cleanedNames.add(step.name);
-                this.failedWrites.delete(step.name);
-                log.info(`removed the old wrapper from ${step.name}`);
+                await writeSettingsFile(file, editSettings(text, settingsCleanupEdits(settings, plan)));
+                cleaned.push(...names);
+                for (const name of names) {
+                    this.cleanedNames.add(cleanedKey(file, name));
+                }
+                this.failedWrites.delete(file);
+                log.info(`removed the old wrapper from ${names.join(', ')} in ${file}`);
             } catch (err) {
-                failed.push(step.name);
-                this.failedWrites.set(step.name, step.value);
-                log.warn(`could not update ${step.name}: ${err}`);
+                failed.push(...names);
+                this.failedWrites.set(file, text);
+                log.warn(`could not update ${file}: ${err}`);
             }
         }
-        this.failedSettings = failed;
+        const failedNames = [...new Set(failed)];
+        const failedChanged = JSON.stringify(failedNames) !== JSON.stringify(this.failedSettings);
+        this.failedSettings = failedNames;
         if (!attempted) {
+            if (failedChanged) {
+                this.changed.fire();
+            }
             return;
         }
         this.cleanedInThisWindow = this.cleanedInThisWindow || cleaned.length > 0;
         const previous = this.context.globalState.get<SettingsReport>(SETTINGS_REPORT_KEY);
         const knownPaths = previous?.previousCliPaths ?? [];
-        const newPaths = plan.previousCliPaths.filter((cliPath) => !knownPaths.includes(cliPath));
+        const newPaths = [...new Set(previousCliPaths)].filter((cliPath) => !knownPaths.includes(cliPath));
         if (newPaths.length > 0) {
             log.info(`not restored (local paths break remote windows): ${newPaths.join(', ')}`);
         }
@@ -313,25 +339,7 @@ function describe(extensions: LegacyExtension[]): string {
     return extensions.map((extension) => `${extension.id} ${extension.version}`).join(', ');
 }
 
-/** One settings cleanup step: setting name, current value (used to compare whether it failed with the same value), and the apply function. */
-interface SettingStep {
-    name: string;
-    value: string;
-    apply: () => Promise<void>;
-}
-
-/** Picks only the steps from the cleanup plan that will actually be used. */
-function settingSteps(settings: AgentSettings, plan: SettingsCleanup): SettingStep[] {
-    const steps: SettingStep[] = [];
-    if (plan.clearClaudeWrapper) {
-        steps.push({ name: 'claudeCode.claudeProcessWrapper', value: JSON.stringify(settings.claudeWrapper), apply: () => adapter.clearClaudeWrapper() });
-    }
-    if (plan.claudeEnvironment !== undefined) {
-        const environment = plan.claudeEnvironment;
-        steps.push({ name: 'claudeCode.environmentVariables', value: JSON.stringify(settings.claudeEnvironment), apply: () => adapter.writeClaudeEnvironment(environment) });
-    }
-    if (plan.clearCodexExecutable) {
-        steps.push({ name: 'chatgpt.cliExecutable', value: JSON.stringify(settings.codexExecutable), apply: () => adapter.clearCodexExecutable() });
-    }
-    return steps;
+/** Key of a setting cleaned up in this window: the settings file and the setting name. */
+function cleanedKey(file: string, name: string): string {
+    return `${file}\n${name}`;
 }

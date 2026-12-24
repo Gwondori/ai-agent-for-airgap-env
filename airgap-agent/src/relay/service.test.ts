@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import * as path from 'node:path';
 
-import { blockedNotice, blockedTarget, BUILT_IN_RELAY_DOMAINS, effectiveHostProxy, isExtensionVersionFolder, isSetupReopenRequest, mergeCleanupEntries, mergeRelayDomains, parseCleanupRecord, parseEndpoint, parseEvents, parsePrepareResult, parseRelayHosts, parseRemoteStatus, parseStartResult, relayConfigState, relayProxyUrl, sshProxyKey, userDirFromGlobalStorage, withBlocked, withCleanupEntries, withHostProxy, withoutHostProxy, withoutRelayProxies } from './service';
+import { blockedNotice, blockedTarget, BUILT_IN_RELAY_DOMAINS, effectiveHostProxy, isExtensionVersionFolder, isSetupReopenRequest, mergeCleanupEntries, mergeRelayDomains, parseCleanupRecord, parseEndpoint, parseEvents, parsePrepareResult, parseRelayHosts, parseRemoteStatus, parseStartResult, relayConfigState, relayProxyUrl, sshProxyKey, withBlocked, withCleanupEntries, withHostProxy, withoutHostProxy, withoutRelayProxies } from './service';
 
 const hex = (text: string) => Buffer.from(text).toString('hex');
 
@@ -124,11 +124,6 @@ describe('unreachable domains', () => {
 describe('cleanup when the extension is removed', () => {
     const url = relayProxyUrl(21001);
     const userDir = path.join('/Users/me/Library/Application Support/Code', 'User');
-
-    it('finds the user settings folder from the global storage folder', () => {
-        expect(userDirFromGlobalStorage(path.join(userDir, 'globalStorage', 'local.ai-agent-for-airgap-env'))).toBe(userDir);
-        expect(userDirFromGlobalStorage(path.join('/tmp', 'storage', 'local.ai-agent-for-airgap-env'))).toBeUndefined();
-    });
 
     it('adds turned-on hosts to the record and keeps the others', () => {
         const record = { entries: [{ userDir: 'other', host: 'x', url }] };

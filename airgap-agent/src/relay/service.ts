@@ -2,13 +2,12 @@
  * Pure functions for the internet relay (local side). Handles Remote-SSH proxy setting values, checking remote responses, and cleaning up settings when the extension is removed.
  */
 
-import * as path from 'node:path';
-
 import type { RelayEvent, RelayEvents, RelayInternet, RelayPrepareResult, RelayProxyState, RelayRemoteStatus, RelayStartResult } from 'airgap-agent-common/relay';
 import { DEFAULT_RELAY_PORTS, isRelayAllowed, normalizeHost, parseRelayRules } from 'airgap-agent-common/relay-service';
-import { applyEdits, modify, parse } from 'jsonc-parser';
-import type { JSONPath, ParseError } from 'jsonc-parser';
+import type { JSONPath } from 'jsonc-parser';
 
+import { editSettings, parseSettings } from '../core/settings/service';
+import type { SettingsEdit } from '../core/settings/service';
 import type { RelayBlocked, RelayCleanupEntry, RelayCleanupRecord, RelayConfigState, RelayEndpoint, RelayHostRecord, RelayHosts } from './model';
 
 const AUTHORITY_SEPARATOR = '+';
@@ -30,15 +29,8 @@ const PROXY_STATES: readonly RelayProxyState[] = ['serving', 'standby', 'conflic
 const INTERNET_STATES: readonly RelayInternet[] = ['direct', 'blocked', 'proxy', 'unknown'];
 /** Number of names listed when reporting unreachable domains. Only the count is given for the rest. */
 const NOTICE_NAMES = 3;
-/** Parent folder name of the extension storage folder (`<user data>/User/globalStorage`). */
-const GLOBAL_STORAGE_FOLDER = 'globalStorage';
 /** First character of the version that follows the ID in an extension install folder name. */
 const VERSION_START = /^\d/;
-/** Format used when editing the settings file. Entries are only removed, so the indentation is not used. */
-const SETTINGS_TAB_SIZE = 4;
-const CRLF = '\r\n';
-const LF = '\n';
-const JSONC_OPTIONS = { allowTrailingComma: true };
 
 /**
  * Domains that are always relayed. Claude Code and Codex use them for login, conversations, connectors (MCP), and downloading default plugins (confirmed in the remote tests of 2026-12-21 and 2026-12-23).
@@ -295,15 +287,6 @@ export function blockedNotice(domains: readonly string[], where: string): string
     return `${domains.length} domains could not be reached from ${where}: ${names}${more}. They are not on the relay list, so the remote host tried to connect to them directly.`;
 }
 
-/**
- * Gets the VS Code user settings folder from the extension storage folder (`globalStorageUri`). The storage of the local extension host is
- * `<user data>/User/globalStorage/<extension ID>` of the default profile regardless of the profile (VS Code 1.151). undefined if it is not of that form.
- */
-export function userDirFromGlobalStorage(storageDir: string): string | undefined {
-    const parent = path.dirname(storageDir);
-    return path.basename(parent) === GLOBAL_STORAGE_FOLDER ? path.dirname(parent) : undefined;
-}
-
 function isCleanupEntry(value: unknown): value is RelayCleanupEntry {
     if (typeof value !== 'object' || value === null) {
         return false;
@@ -361,16 +344,14 @@ export function isExtensionVersionFolder(name: string, extensionId: string): boo
  * If no hosts remain, the setting itself is removed. Values the user changed and other hosts are left, and undefined is returned when the file cannot be read or nothing changes.
  */
 export function withoutRelayProxies(text: string, entries: readonly { host: string; url: string }[]): { text: string; removed: string[] } | undefined {
-    const errors: ParseError[] = [];
-    const root: unknown = parse(text, errors, JSONC_OPTIONS);
-    if (errors.length > 0 || typeof root !== 'object' || root === null || Array.isArray(root)) {
+    const root = parseSettings(text);
+    if (!root) {
         return undefined;
     }
-    const options = { formattingOptions: { insertSpaces: true, tabSize: SETTINGS_TAB_SIZE, eol: text.includes(CRLF) ? CRLF : LF } };
-    let result = text;
+    const edits: SettingsEdit[] = [];
     const removed: string[] = [];
     for (const setting of [SSH_HTTP_PROXY_SETTING, SSH_HTTPS_PROXY_SETTING]) {
-        const value: unknown = (parse(result, [], JSONC_OPTIONS) as Record<string, unknown>)[setting];
+        const value = root[setting];
         if (!isStringMap(value)) {
             continue;
         }
@@ -379,10 +360,8 @@ export function withoutRelayProxies(text: string, entries: readonly { host: stri
             continue;
         }
         const targets: JSONPath[] = hosts.length === Object.keys(value).length ? [[setting]] : hosts.map((host) => [setting, host]);
-        for (const target of targets) {
-            result = applyEdits(result, modify(result, target, undefined, options));
-        }
+        edits.push(...targets.map((target) => ({ path: target, value: undefined })));
         removed.push(...hosts.map((host) => `${setting} (${host})`));
     }
-    return removed.length > 0 ? { text: result, removed } : undefined;
+    return removed.length > 0 ? { text: editSettings(text, edits), removed } : undefined;
 }

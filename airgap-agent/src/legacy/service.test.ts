@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import { editSettings, parseSettings } from '../core/settings/service';
 import type { AgentSettings } from './model';
-import { findLegacyExtensions, isLegacyWrapper, legacyCodexConfigPath, legacySessionDirNames, legacyShadowDirName, legacyShadowPath, legacyStorageRoots, legacyWorkspaceRemote, legacyWrapperDirs, localDataDir, mergeLegacySessions, needsSettingsCleanup, parseEnvironmentVariables, parseLegacyCodexCliPath, parseLegacyRemoteCleanup, parseLegacyRemoteData, parseLegacySession, parseLegacySessionList, planSettingsCleanup } from './service';
+import { agentSettingsFrom, findLegacyExtensions, isLegacyWrapper, legacyCodexConfigPath, legacySessionDirNames, legacyShadowDirName, legacyShadowPath, legacyStorageRoots, legacyWorkspaceRemote, legacyWrapperDirs, localDataDir, mergeLegacySessions, needsSettingsCleanup, parseEnvironmentVariables, parseLegacyCodexCliPath, parseLegacyRemoteCleanup, parseLegacyRemoteData, parseLegacySession, parseLegacySessionList, planSettingsCleanup, settingsCleanupEdits, settingsCleanupNames } from './service';
 
 const SHADOW = '/Users/u/Library/Application Support/Code/User/globalStorage/local.airlock/shadows/dce23cdc646c2e1e';
 const REMOTE = '/home/user/works/clearfog-bsp';
@@ -64,6 +65,48 @@ describe('planSettingsCleanup', () => {
         const plan = planSettingsCleanup({ claudeWrapper: undefined, claudeEnvironment: [{ name: 'AIRLOCK_LOG_LEVEL', value: 'debug' }], codexExecutable: undefined }, undefined, false);
         expect(plan.claudeEnvironment).toEqual([]);
         expect(needsSettingsCleanup(plan)).toBe(true);
+    });
+});
+
+describe('cleaning the user settings file', () => {
+    const FILE = [
+        '{',
+        '    // my settings',
+        '    "editor.tabSize": 4,',
+        '    "claudeCode.claudeProcessWrapper": "/Users/u/Library/Application Support/airlock/bin/airlock-wrapper",',
+        '    "claudeCode.environmentVariables": [',
+        '        { "name": "AIRLOCK_CLI_PATH", "value": "/usr/local/bin/claude" },',
+        '        { "name": "HTTPS_PROXY", "value": "http://proxy:8080" },',
+        '        { "name": "ODD", "value": 1 },',
+        '    ],',
+        '    "chatgpt.cliExecutable": "/Users/u/Library/Application Support/airlock/bin/airlock-codex-wrapper",',
+        '}',
+        '',
+    ].join('\n');
+
+    it('reads the settings from the file content', () => {
+        const settings = agentSettingsFrom(parseSettings(FILE) ?? {});
+        expect(settings.claudeWrapper).toContain('airlock-wrapper');
+        expect(settings.claudeEnvironment.map((variable) => variable.name)).toEqual(['AIRLOCK_CLI_PATH', 'HTTPS_PROXY']);
+        expect(settings.codexExecutable).toContain('airlock-codex-wrapper');
+    });
+
+    it('removes only what the old Airlock made and keeps comments and other entries', () => {
+        const settings = parseSettings(FILE) ?? {};
+        const plan = planSettingsCleanup(agentSettingsFrom(settings), undefined, false);
+        expect(settingsCleanupNames(plan)).toEqual(['claudeCode.claudeProcessWrapper', 'claudeCode.environmentVariables', 'chatgpt.cliExecutable']);
+        const result = editSettings(FILE, settingsCleanupEdits(settings, plan));
+        expect(result).toContain('// my settings');
+        expect(parseSettings(result)).toEqual({
+            'editor.tabSize': 4,
+            'claudeCode.environmentVariables': [{ name: 'HTTPS_PROXY', value: 'http://proxy:8080' }, { name: 'ODD', value: 1 }],
+        });
+    });
+
+    it('removes the environment setting when only old entries were in it', () => {
+        const settings = { 'claudeCode.environmentVariables': [{ name: 'AIRLOCK_LOG_LEVEL', value: 'debug' }] };
+        const plan = planSettingsCleanup(agentSettingsFrom(settings), undefined, false);
+        expect(settingsCleanupEdits(settings, plan)).toEqual([{ path: ['claudeCode.environmentVariables'], value: undefined }]);
     });
 });
 

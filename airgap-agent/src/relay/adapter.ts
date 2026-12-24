@@ -9,9 +9,10 @@ import type { RelayEvents, RelayPrepareResult, RelayRemoteStatus, RelayStartResu
 import * as vscode from 'vscode';
 
 import { REMOTE_SCHEME } from '../core/remote';
+import { userDirFromGlobalStorage } from '../core/settings/service';
 import { syncGlobalState } from '../core/sync';
 import type { RelayHosts } from './model';
-import { isSetupReopenRequest, parseEvents, parsePrepareResult, parseRelayHosts, parseRemoteStatus, parseStartResult, SSH_HTTP_PROXY_KEY, SSH_HTTPS_PROXY_KEY, SSH_SECTION, userDirFromGlobalStorage } from './service';
+import { isSetupReopenRequest, parseEvents, parsePrepareResult, parseRelayHosts, parseRemoteStatus, parseStartResult, SSH_HTTP_PROXY_KEY, SSH_HTTPS_PROXY_KEY, SSH_SECTION } from './service';
 import { recordCleanupEntries } from './uninstall';
 
 export { SSH_HTTP_PROXY_SETTING, SSH_HTTPS_PROXY_SETTING } from './service';

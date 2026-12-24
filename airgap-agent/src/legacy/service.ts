@@ -16,6 +16,7 @@ import type { LegacyRemoteCleanup, LegacyRemoteData } from 'airgap-agent-common/
 
 import { REMOTE_SCHEME } from '../core/remote';
 import type { RemoteFolder } from '../core/remote';
+import type { SettingsEdit } from '../core/settings/service';
 
 import type { AgentSettings, EnvironmentVariable, ExtensionEntry, LegacyExtension, LegacySession, SettingsCleanup } from './model';
 
@@ -27,6 +28,11 @@ export const LEGACY_DEFAULT_EXTENSION_ID = 'local.airlock';
 export const LEGACY_CLAUDE_WRAPPER_STEM = 'airlock-wrapper';
 /** Executable name of the old Codex wrapper (without extension). */
 export const LEGACY_CODEX_WRAPPER_STEM = 'airlock-codex-wrapper';
+/** Official extension settings that old Airlock changed, as keys of the user settings file. */
+export const CLAUDE_WRAPPER_SETTING = 'claudeCode.claudeProcessWrapper';
+export const CLAUDE_ENVIRONMENT_SETTING = 'claudeCode.environmentVariables';
+export const CODEX_EXECUTABLE_SETTING = 'chatgpt.cliExecutable';
+export const AGENT_SETTINGS: readonly string[] = [CLAUDE_WRAPPER_SETTING, CLAUDE_ENVIRONMENT_SETTING, CODEX_EXECUTABLE_SETTING];
 /** claudeCode.environmentVariables entries that only the old wrapper read. */
 export const LEGACY_ENVIRONMENT_NAMES: readonly string[] = ['AIRLOCK_CLI_PATH', 'AIRLOCK_LOG_DIR', 'AIRLOCK_LOG_LEVEL'];
 
@@ -114,6 +120,57 @@ export function planSettingsCleanup(settings: AgentSettings, codexCliPath: strin
 /** Checks whether there are settings to clean up. */
 export function needsSettingsCleanup(plan: SettingsCleanup): boolean {
     return plan.clearClaudeWrapper || plan.clearCodexExecutable || plan.claudeEnvironment !== undefined;
+}
+
+/** Reads the official extension settings that old Airlock may have changed from the parsed content of one user settings file. */
+export function agentSettingsFrom(settings: Record<string, unknown>): AgentSettings {
+    const wrapper = settings[CLAUDE_WRAPPER_SETTING];
+    const executable = settings[CODEX_EXECUTABLE_SETTING];
+    return {
+        claudeWrapper: typeof wrapper === 'string' ? wrapper : undefined,
+        claudeEnvironment: parseEnvironmentVariables(settings[CLAUDE_ENVIRONMENT_SETTING]),
+        codexExecutable: typeof executable === 'string' ? executable : undefined,
+    };
+}
+
+/** Names of the settings the plan changes, in the order of the edits. */
+export function settingsCleanupNames(plan: SettingsCleanup): string[] {
+    const names: string[] = [];
+    if (plan.clearClaudeWrapper) {
+        names.push(CLAUDE_WRAPPER_SETTING);
+    }
+    if (plan.claudeEnvironment !== undefined) {
+        names.push(CLAUDE_ENVIRONMENT_SETTING);
+    }
+    if (plan.clearCodexExecutable) {
+        names.push(CODEX_EXECUTABLE_SETTING);
+    }
+    return names;
+}
+
+/**
+ * Edits of one user settings file that carry out the cleanup plan. The environment variable list is filtered from the value in the file,
+ * so entries this extension does not understand are kept as they are. An empty list removes the setting.
+ */
+export function settingsCleanupEdits(settings: Record<string, unknown>, plan: SettingsCleanup): SettingsEdit[] {
+    const edits: SettingsEdit[] = [];
+    if (plan.clearClaudeWrapper) {
+        edits.push({ path: [CLAUDE_WRAPPER_SETTING], value: undefined });
+    }
+    if (plan.claudeEnvironment !== undefined) {
+        const value = settings[CLAUDE_ENVIRONMENT_SETTING];
+        const kept = Array.isArray(value) ? value.filter((item) => !isLegacyEnvironmentEntry(item)) : [];
+        edits.push({ path: [CLAUDE_ENVIRONMENT_SETTING], value: kept.length > 0 ? kept : undefined });
+    }
+    if (plan.clearCodexExecutable) {
+        edits.push({ path: [CODEX_EXECUTABLE_SETTING], value: undefined });
+    }
+    return edits;
+}
+
+function isLegacyEnvironmentEntry(item: unknown): boolean {
+    const name = typeof item === 'object' && item !== null ? (item as { name?: unknown }).name : undefined;
+    return typeof name === 'string' && LEGACY_ENVIRONMENT_NAMES.includes(name);
 }
 
 /** Path of the old Codex wrapper config file. It is `airlock-codex-wrapper.json` next to the executable. */

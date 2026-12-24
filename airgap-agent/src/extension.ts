@@ -7,6 +7,7 @@
  * 3) 원격 확장을 설치·업데이트한다.
  * 4) 인터넷 중계: 이 창의 Remote-SSH 호스트에서 켜져 있으면 원격 확장에 붙어 허용한 도메인을 이 PC 로 넘긴다.
  * 5) 공식 확장(Claude Code, Codex)이 원격에 없으면 마법사에서 설치를 돕는다(사용자가 누를 때만).
+ * 중계를 켠 호스트는 로컬 창에서도 제거 정리 기록에 남긴다. 확장을 지우면 제거 훅(uninstall.ts)이 그 프록시 설정을 지운다.
  */
 
 import * as path from 'node:path';
@@ -18,6 +19,7 @@ import { ClaudeMigration } from './claude-code/migration/controller';
 import { CodexMigration } from './codex/migration/controller';
 import { LegacyGuard } from './legacy/controller';
 import { OfficialExtensions } from './official/controller';
+import { updateCleanupRecord } from './relay/adapter';
 import { RelayController } from './relay/controller';
 import { ensureRemoteExtension } from './setup/controller';
 import { OPEN_SETUP_COMMAND, SetupWizard } from './wizard/controller';
@@ -27,6 +29,7 @@ const LOCAL_WINDOW_MESSAGE = 'Airgap Agent works in remote windows. Open a remot
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
     initLogger(context);
     logger().info(`activated version=${context.extension.packageJSON.version} remote=${vscode.env.remoteName ?? '<local>'}`);
+    void updateCleanupRecord(context);
     if (!vscode.env.remoteName) {
         context.subscriptions.push(vscode.commands.registerCommand(OPEN_SETUP_COMMAND, () => vscode.window.showInformationMessage(LOCAL_WINDOW_MESSAGE)));
         return;

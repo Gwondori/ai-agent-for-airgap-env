@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { blockedNotice, blockedTarget, BUILT_IN_RELAY_DOMAINS, effectiveHostProxy, isSetupReopenRequest, mergeRelayDomains, parseEndpoint, parseEvents, parsePrepareResult, parseRelayHosts, parseRemoteStatus, parseStartResult, relayConfigState, relayProxyUrl, sshProxyKey, withBlocked, withHostProxy, withoutHostProxy } from './service';
+import * as path from 'node:path';
+
+import { blockedNotice, blockedTarget, BUILT_IN_RELAY_DOMAINS, effectiveHostProxy, isExtensionVersionFolder, isSetupReopenRequest, mergeCleanupEntries, mergeRelayDomains, parseCleanupRecord, parseEndpoint, parseEvents, parsePrepareResult, parseRelayHosts, parseRemoteStatus, parseStartResult, relayConfigState, relayProxyUrl, sshProxyKey, userDirFromGlobalStorage, withBlocked, withCleanupEntries, withHostProxy, withoutHostProxy, withoutRelayProxies } from './service';
 
 const hex = (text: string) => Buffer.from(text).toString('hex');
 
@@ -45,7 +47,9 @@ describe('Remote-SSH proxy settings', () => {
         expect(relayConfigState(undefined, { a: url }, { a: url }, 'a')).toBe('off');
         expect(relayConfigState({ port: 21000 }, { a: url }, { a: url }, 'a')).toBe('on');
         expect(relayConfigState({ port: 21000 }, { a: url }, { a: 'http://mine' }, 'a')).toBe('overridden');
-        expect(relayConfigState({ port: 21000 }, undefined, undefined, 'a')).toBe('overridden');
+        expect(relayConfigState({ port: 21000 }, undefined, undefined, 'a')).toBe('off');
+        expect(relayConfigState({ port: 21000 }, { b: url }, { b: url }, 'a')).toBe('off');
+        expect(relayConfigState({ port: 21000 }, { a: url }, undefined, 'a')).toBe('overridden');
     });
 });
 
@@ -114,5 +118,77 @@ describe('unreachable domains', () => {
         expect(blockedNotice(['a.com'], 'cm3588')).toBe('a.com could not be reached from cm3588. It is not on the relay list, so the remote host tried to connect to it directly.');
         expect(blockedNotice(['a.com', 'b.com'], 'cm3588')).toBe('2 domains could not be reached from cm3588: a.com, b.com. They are not on the relay list, so the remote host tried to connect to them directly.');
         expect(blockedNotice(['a.com', 'b.com', 'c.com', 'd.com', 'e.com'], 'cm3588')).toContain(': a.com, b.com, c.com and 2 more.');
+    });
+});
+
+describe('cleanup when the extension is removed', () => {
+    const url = relayProxyUrl(21001);
+    const userDir = path.join('/Users/me/Library/Application Support/Code', 'User');
+
+    it('finds the user settings folder from the global storage folder', () => {
+        expect(userDirFromGlobalStorage(path.join(userDir, 'globalStorage', 'local.ai-agent-for-airgap-env'))).toBe(userDir);
+        expect(userDirFromGlobalStorage(path.join('/tmp', 'storage', 'local.ai-agent-for-airgap-env'))).toBeUndefined();
+    });
+
+    it('adds turned-on hosts to the record and keeps the others', () => {
+        const record = { entries: [{ userDir: 'other', host: 'x', url }] };
+        const next = withCleanupEntries(record, userDir, { a: { port: 21001 }, b: { port: 21002 } });
+        expect(next?.entries).toEqual([
+            { userDir: 'other', host: 'x', url },
+            { userDir, host: 'a', url },
+            { userDir, host: 'b', url: relayProxyUrl(21002) },
+        ]);
+        expect(next && withCleanupEntries(next, userDir, { a: { port: 21001 } })).toBeUndefined();
+        expect(withCleanupEntries({ entries: [] }, userDir, {})).toBeUndefined();
+    });
+
+    it('reads records and merges version folders', () => {
+        const entry = { userDir, host: 'a', url };
+        expect(parseCleanupRecord({ entries: [entry, { userDir, host: '' }, 3] })).toEqual({ entries: [entry] });
+        expect(parseCleanupRecord('broken')).toEqual({ entries: [] });
+        expect(mergeCleanupEntries([{ entries: [entry] }, { entries: [entry, { ...entry, host: 'b' }] }])).toEqual([entry, { ...entry, host: 'b' }]);
+    });
+
+    it('matches only version folders of the same extension', () => {
+        const id = 'local.ai-agent-for-airgap-env';
+        expect(isExtensionVersionFolder('local.ai-agent-for-airgap-env-0.1.10', id)).toBe(true);
+        expect(isExtensionVersionFolder('Local.AI-Agent-for-Airgap-Env-1.0.0-darwin-arm64', id)).toBe(true);
+        expect(isExtensionVersionFolder('local.ai-agent-for-airgap-env-remote-0.1.10', id)).toBe(false);
+        expect(isExtensionVersionFolder('local.ai-agent-for-airgap-env', id)).toBe(false);
+        expect(isExtensionVersionFolder('.obsolete', id)).toBe(false);
+    });
+
+    it('removes only its own proxy entries and keeps comments', () => {
+        const text = [
+            '{',
+            '    // my proxies',
+            '    "editor.tabSize": 4,',
+            `    "remote.SSH.httpProxy": { "*": "http://corp:3128", "a": "${url}", "c": "${url}" },`,
+            `    "remote.SSH.httpsProxy": { "a": "${url}" },`,
+            '}',
+        ].join('\n');
+        const result = withoutRelayProxies(text, [{ host: 'a', url }]);
+        expect(result?.removed).toEqual(['remote.SSH.httpProxy (a)', 'remote.SSH.httpsProxy (a)']);
+        expect(result?.text).toContain('// my proxies');
+        expect(result?.text).toContain('"editor.tabSize": 4');
+        expect(result?.text).not.toContain('remote.SSH.httpsProxy');
+        expect(JSON.parse((result?.text ?? '').replace('// my proxies', '').replace(/,\s*}/g, '}'))).toEqual({
+            'editor.tabSize': 4,
+            'remote.SSH.httpProxy': { '*': 'http://corp:3128', c: url },
+        });
+    });
+
+    it('leaves values the user changed and files it cannot read', () => {
+        const changed = `{ "remote.SSH.httpProxy": { "a": "http://mine:8080" }, "remote.SSH.httpsProxy": "${url}" }`;
+        expect(withoutRelayProxies(changed, [{ host: 'a', url }])).toBeUndefined();
+        expect(withoutRelayProxies(`{ "remote.SSH.httpProxy": { "a": "${url}" `, [{ host: 'a', url }])).toBeUndefined();
+        expect(withoutRelayProxies('[]', [{ host: 'a', url }])).toBeUndefined();
+    });
+
+    it('keeps Windows line endings', () => {
+        const text = `{\r\n    "remote.SSH.httpProxy": {\r\n        "a": "${url}",\r\n        "b": "http://x"\r\n    }\r\n}\r\n`;
+        const result = withoutRelayProxies(text, [{ host: 'a', url }]);
+        expect(result?.text).not.toMatch(/[^\r]\n/);
+        expect(JSON.parse(result?.text ?? '')).toEqual({ 'remote.SSH.httpProxy': { b: 'http://x' } });
     });
 });

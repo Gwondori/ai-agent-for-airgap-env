@@ -1,7 +1,9 @@
 /**
- * 인터넷 중계(로컬 쪽) vscode 어댑터. Remote-SSH 프록시 설정, 허용 목록 설정, 켠 호스트 기록, 원격 확장 명령, 원격 서버 다시 시작을 다룬다.
+ * 인터넷 중계(로컬 쪽) vscode 어댑터. Remote-SSH 프록시 설정, 허용 목록 설정, 켠 호스트 기록과 제거 정리 기록, 원격 확장 명령,
+ * 원격 서버 다시 시작을 다룬다.
  */
 
+import { logger } from 'airgap-agent-common/logger';
 import { RELAY_EVENTS_COMMAND, RELAY_PREPARE_COMMAND, RELAY_RESTART_SERVER_COMMAND, RELAY_START_COMMAND, RELAY_STATUS_COMMAND, RELAY_STOP_COMMAND } from 'airgap-agent-common/relay';
 import type { RelayEvents, RelayPrepareResult, RelayRemoteStatus, RelayStartResult, RelayTarget } from 'airgap-agent-common/relay';
 import * as vscode from 'vscode';
@@ -9,17 +11,14 @@ import * as vscode from 'vscode';
 import { REMOTE_SCHEME } from '../core/remote';
 import { syncGlobalState } from '../core/sync';
 import type { RelayHosts } from './model';
-import { isSetupReopenRequest, parseEvents, parsePrepareResult, parseRelayHosts, parseRemoteStatus, parseStartResult } from './service';
+import { isSetupReopenRequest, parseEvents, parsePrepareResult, parseRelayHosts, parseRemoteStatus, parseStartResult, SSH_HTTP_PROXY_KEY, SSH_HTTPS_PROXY_KEY, SSH_SECTION, userDirFromGlobalStorage } from './service';
+import { recordCleanupEntries } from './uninstall';
 
-const SSH_SECTION = 'remote.SSH';
-const HTTP_PROXY_KEY = 'httpProxy';
-const HTTPS_PROXY_KEY = 'httpsProxy';
+export { SSH_HTTP_PROXY_SETTING, SSH_HTTPS_PROXY_SETTING } from './service';
 /** 사용자가 더하는 허용 목록 설정. package.json 의 contributes.configuration 과 맞춘다. */
 export const RELAY_SECTION = 'airgapAgent.relay';
 const ADDITIONAL_DOMAINS_KEY = 'additionalDomains';
 export const ADDITIONAL_DOMAINS_SETTING = `${RELAY_SECTION}.${ADDITIONAL_DOMAINS_KEY}`;
-export const SSH_HTTP_PROXY_SETTING = `${SSH_SECTION}.${HTTP_PROXY_KEY}`;
-export const SSH_HTTPS_PROXY_SETTING = `${SSH_SECTION}.${HTTPS_PROXY_KEY}`;
 /** 켠 호스트 기록, 중계를 쓰지 않기로 한 호스트(둘 다 설정 동기화), 알린 도메인, 알림 끄기. */
 const HOSTS_STATE = 'airgapAgent.relay.hosts';
 const DECLINED_STATE = 'airgapAgent.relay.declined';
@@ -60,19 +59,19 @@ export function syncRelayState(context: vscode.ExtensionContext): void {
 /** Remote-SSH 가 실제로 쓰는 프록시 설정 값(모든 범위를 합친 값). */
 export function sshProxySettings(): { http: unknown; https: unknown } {
     const config = vscode.workspace.getConfiguration(SSH_SECTION);
-    return { http: config.get<unknown>(HTTP_PROXY_KEY), https: config.get<unknown>(HTTPS_PROXY_KEY) };
+    return { http: config.get<unknown>(SSH_HTTP_PROXY_KEY), https: config.get<unknown>(SSH_HTTPS_PROXY_KEY) };
 }
 
 /** 사용자 설정에 적힌 프록시 값. 이 확장은 사용자 설정만 고친다. */
 export function userSshProxySettings(): { http: unknown; https: unknown } {
     const config = vscode.workspace.getConfiguration(SSH_SECTION);
-    return { http: config.inspect<unknown>(HTTP_PROXY_KEY)?.globalValue, https: config.inspect<unknown>(HTTPS_PROXY_KEY)?.globalValue };
+    return { http: config.inspect<unknown>(SSH_HTTP_PROXY_KEY)?.globalValue, https: config.inspect<unknown>(SSH_HTTPS_PROXY_KEY)?.globalValue };
 }
 
 export async function writeUserSshProxySettings(http: unknown, https: unknown): Promise<void> {
     const config = vscode.workspace.getConfiguration(SSH_SECTION);
-    await config.update(HTTP_PROXY_KEY, http, vscode.ConfigurationTarget.Global);
-    await config.update(HTTPS_PROXY_KEY, https, vscode.ConfigurationTarget.Global);
+    await config.update(SSH_HTTP_PROXY_KEY, http, vscode.ConfigurationTarget.Global);
+    await config.update(SSH_HTTPS_PROXY_KEY, https, vscode.ConfigurationTarget.Global);
 }
 
 /** 사용자가 더한 도메인 설정 값. 배열이 아니면 빈 목록이다. 항목 검사는 부르는 쪽이 한다. */
@@ -93,8 +92,30 @@ export function relayHosts(context: vscode.ExtensionContext): RelayHosts {
     return parseRelayHosts(context.globalState.get<unknown>(HOSTS_STATE));
 }
 
+/** 켠 호스트 기록을 저장하고 제거 정리 기록에도 더한다. 프록시 설정을 쓰기 전에 부른다. */
 export async function saveRelayHosts(context: vscode.ExtensionContext, hosts: RelayHosts): Promise<void> {
     await context.globalState.update(HOSTS_STATE, hosts);
+    await updateCleanupRecord(context);
+}
+
+/**
+ * 켠 호스트를 확장 설치 폴더의 제거 정리 기록에 더한다. 확장을 지우면 VS Code 가 다음 시작 때 제거 훅(src/uninstall.ts)을 실행해
+ * 이 값만 사용자 설정에서 지운다. 실패해도 중계는 계속한다(로그만 남긴다).
+ * 업데이트한 뒤 원격 창을 열기 전에 지울 수도 있으므로 로컬 창에서도 활성화될 때 부른다.
+ */
+export async function updateCleanupRecord(context: vscode.ExtensionContext): Promise<void> {
+    const userDir = userDirFromGlobalStorage(context.globalStorageUri.fsPath);
+    if (!userDir) {
+        logger().warn(`relay: cannot find the user settings folder from ${context.globalStorageUri.fsPath}; the relay settings will stay if this extension is removed`);
+        return;
+    }
+    try {
+        if (await recordCleanupEntries(context.extensionPath, userDir, relayHosts(context))) {
+            logger().info('relay: updated the cleanup record for removal');
+        }
+    } catch (err) {
+        logger().warn(`relay: could not update the cleanup record in ${context.extensionPath}: ${err}`);
+    }
 }
 
 function stringList(context: vscode.ExtensionContext, key: string): string[] {

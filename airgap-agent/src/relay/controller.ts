@@ -140,7 +140,8 @@ export class RelayController implements vscode.Disposable {
         const sameHost = host === this.current.host;
         const internet = sameHost ? this.current.internet : 'unknown';
         const blocked = sameHost ? this.current.blocked : [];
-        if (config === 'overridden' || !record) {
+        // 기록이 남아 있어도 설정이 없으면(제거 정리 뒤 다시 설치 등) 꺼진 것으로 본다. 붙으면 설정 없이 중계하게 된다.
+        if (config !== 'on' || !record) {
             this.set({ state: config === 'overridden' ? 'overridden' : 'off', host, port: record?.port, proxy: undefined, message: config === 'overridden' ? OVERRIDDEN_MESSAGE : undefined, internet, declined, blocked });
             if (config === 'off') {
                 await this.checkInternet(generation);

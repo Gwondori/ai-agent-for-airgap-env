@@ -3,7 +3,9 @@
  *
  * 켜는 단위는 Remote-SSH 호스트다. 켜면 Remote-SSH 호스트별 프록시 설정에 원격 루프백 프록시 주소를 쓰고, 이 확장이 켠 호스트와 포트를
  * 기록한다(설정 동기화로 다른 PC 에도 간다). 기록과 Remote-SSH 설정이 같을 때만 켜진 것으로 본다. 사용자가 그 설정을 다른 값으로
- * 바꿨으면 사용자 값을 따르고 건드리지 않는다.
+ * 바꿨으면 사용자 값을 따르고 건드리지 않는다. 설정이 아예 없으면(직접 지웠거나 확장을 지웠다 다시 깔았음) 꺼진 것으로 본다.
+ *
+ * 확장을 지워도 VS Code 는 사용자 설정을 지우지 않는다. 그래서 쓴 값을 확장 설치 폴더의 기록 파일에도 남기고, 제거 훅이 그 값만 지운다.
  */
 
 import type { RelayInternet, RelayProxyState } from 'airgap-agent-common/relay';
@@ -16,6 +18,24 @@ export interface RelayHostRecord {
 
 /** Remote-SSH 호스트 이름(설정의 키)별 기록. */
 export type RelayHosts = Record<string, RelayHostRecord>;
+
+/**
+ * 제거 정리 기록의 항목 하나. 이 확장이 Remote-SSH 프록시 설정에 쓴 값이다.
+ * 확장을 지우면 VS Code 가 다음 시작 때 제거 훅을 실행하고, 훅은 이 값과 똑같은 항목만 사용자 설정에서 지운다.
+ */
+export interface RelayCleanupEntry {
+    /** VS Code 사용자 설정 폴더(`<사용자 데이터>/User`). 프로필 설정은 그 아래 `profiles/<id>/settings.json` 이다. */
+    userDir: string;
+    /** Remote-SSH 호스트 이름(설정의 키). */
+    host: string;
+    /** 쓴 프록시 주소. */
+    url: string;
+}
+
+/** 확장 설치 폴더에 두는 제거 정리 기록. 제거 훅은 vscode API 와 globalState 를 읽을 수 없으므로 파일로 남긴다. */
+export interface RelayCleanupRecord {
+    entries: RelayCleanupEntry[];
+}
 
 /** 이 확장의 기록과 Remote-SSH 설정을 견준 결과. */
 export type RelayConfigState = 'off' | 'on' | 'overridden';

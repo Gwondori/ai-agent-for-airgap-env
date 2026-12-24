@@ -5,3 +5,4 @@ release/
 airgap-agent/resources/
 airgap-agent/LICENSE
 airgap-agent-remote/LICENSE
+airgap-agent/relay-cleanup.json

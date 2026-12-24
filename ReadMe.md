@@ -1,55 +1,55 @@
 # AI Agent for Airgap Env
 
-폐쇄망(인터넷 불가) 원격 서버를 VS Code Remote-SSH로 열었을 때, **공식 Claude Code·Codex 확장을 원격에서 그대로 쓰게 해 주는** VS Code 확장이다. 원격에서 필요한 인터넷 연결은 로컬 PC의 확장을 거쳐, 허용한 도메인으로만 나간다.
+A VS Code extension that **lets you use the official Claude Code and Codex extensions as they are on the remote host** when you open an air-gapped (no internet) remote server with VS Code Remote-SSH. The internet connections the remote host needs go out through the extension on the local machine, and only to the domains you allow.
 
-- 공식 확장과 CLI는 수정하지 않는다. 화면과 기능, 업데이트가 공식 확장 그대로다.
-- 대화 기록과 로그인 정보는 원격 서버에 남는다. 어느 PC에서 접속해도 같은 대화를 이어 갈 수 있다.
-- 로컬 PC는 Windows, macOS, Linux 모두 대상이다.
+- The official extensions and CLIs are not modified. The UI, features, and updates are exactly those of the official extensions.
+- Conversation history and login information stay on the remote server. You can continue the same conversations from any local machine you connect from.
+- The local machine can be Windows, macOS, or Linux.
 
-> **상태: 전환 작업 중(`remote-cli` 브랜치).** 옛 Airlock 정리(로컬·원격)와 Claude Code 대화 기록 이전까지 만들었다. 인터넷 중계가 아직 없어 폐쇄망 원격에서는 쓸 수 없다. 지금 쓸 수 있는 것은 `main` 브랜치의 전신 Airlock 0.1.x다.
+> **Status: transition in progress (`remote-cli` branch).** What has been built so far: cleanup of the old Airlock (local and remote) and moving Claude Code conversation history. The internet relay does not exist yet, so this cannot be used on an air-gapped remote host. What you can use now is the predecessor Airlock 0.1.x on the `main` branch.
 
-## Airlock에서 바뀐 점
+## What changed from Airlock
 
-이 저장소의 전신은 Airlock(airlock-for-claude-code → airlock-for-ai-agent)이다. Airlock은 Claude Code·Codex를 **로컬 PC에서** 실행하고 파일·명령 작업만 원격으로 넘기는 방식이었다. 그래서 대화 기록이 로컬 PC에 남았고, 로컬 툴 차단·프록시 툴·wrapper 같은 장치가 많이 필요했다. 2026-12-19 이 방식을 버리고, 공식 확장을 원격에서 실행하고 인터넷만 로컬을 거치게 하는 방식으로 바꿨다.
+The predecessor of this repository is Airlock (airlock-for-claude-code → airlock-for-ai-agent). Airlock ran Claude Code and Codex **on the local machine** and handed only file and command work over to the remote host. As a result, conversation history stayed on the local machine, and many mechanisms were needed: blocking local tools, a proxy tool, a wrapper, and so on. On 2026-12-19 we abandoned that approach and switched to running the official extensions on the remote host and routing only the internet through the local machine.
 
-옛 방식의 설명과 실험 기록은 [docs/legacy/](docs/legacy/)에 있다.
+The description of the old approach and the experiment records are in [docs/legacy/](docs/legacy/).
 
-### Airlock 사용자
+### For Airlock users
 
-- 새 확장(`AI Agent for Airgap Env`)은 확장 ID가 달라 별개 확장으로 설치된다.
-- 새 확장이 처음 실행되면 설정 페이지가 열려 남은 일을 차례로 보여 준다. 닫았다가 다시 열려면 명령 팔레트에서 `Airgap Agent: Open Setup`을 실행한다.
-  1. 옛 Airlock 제거: 옛 확장이 남아 있으면 공식 확장 설정을 계속 되돌리므로, 제거할 때까지 새 확장은 다른 일을 하지 않는다.
-  2. 설정 정리: 옛 wrapper를 가리키는 공식 확장 설정은 묻지 않고 지우고 결과만 알린다.
-  3. 창 다시 로드.
-  4. 대화 기록 이전: 로컬 PC에 있던 Claude Code 대화 기록을 원격 서버마다 확인을 받고 옮긴다. 원격에서 다시 읽어 내용을 비교한 다음 로컬 원본을 지운다. Codex 대화 기록 이전은 구현 중이다.
-  5. 원격 서버의 옛 Airlock 정리(원격 창에서만): 옛 원격 확장(`airlock-remote`)과 옛 Codex 파일(`~/.airlock/codex`)을 확인을 받고 지운다. 옛 Airlock이 남겨 둔 Codex 서버도 멈춘다. 다른 PC가 같은 원격 계정에서 아직 옛 Airlock을 쓰고 있으면 지우지 않는다.
-- 할 일이 남아 있으면 VS Code를 시작할 때마다 설정 페이지가 다시 열리고, 상태 표시줄에 남은 일이 보인다. 그 창에서만 할 수 있는 일(그 원격 폴더로 옮길 대화, 그 원격 서버 정리)이 있으면 그 창에서도 열린다.
+- The new extension (`AI Agent for Airgap Env`) has a different extension ID, so it is installed as a separate extension.
+- When the new extension runs for the first time, the setup page opens and shows the remaining tasks in order. To reopen it after closing it, run `Airgap Agent: Open Setup` from the Command Palette.
+  1. Remove the old Airlock: if the old extension is still installed, it keeps resetting the official extensions' settings, so the new extension does nothing else until it is removed.
+  2. Clean up settings: official-extension settings that point to the old wrapper are cleared without asking, and only the result is reported.
+  3. Reload the window.
+  4. Move conversation history: the Claude Code conversation history on the local machine is moved, with your confirmation for each remote server. After the content is read back from the remote host and compared, the local original is deleted. Moving Codex conversation history is being implemented.
+  5. Clean up the old Airlock on the remote server (remote windows only): the old remote extension (`airlock-remote`) and the old Codex files (`~/.airlock/codex`) are deleted with your confirmation. Codex servers left behind by the old Airlock are also stopped. If another local machine is still using the old Airlock with the same remote account, nothing is deleted.
+- If tasks remain, the setup page opens again every time VS Code starts, and the remaining tasks are shown in the status bar. If there is something that can only be done in that window (conversations to move to that remote folder, cleanup of that remote server), the page also opens in that window.
 
-## 구성
+## Layout
 
-| 디렉터리 | 역할 |
+| Directory | Role |
 |---|---|
-| [airgap-agent/](airgap-agent/) | 로컬 PC에서 실행되는 확장. 옛 Airlock 정리, 원격 확장 설치, 대화 기록 이전, 인터넷 중계(예정) |
-| [airgap-agent-remote/](airgap-agent-remote/) | 원격 서버에서 실행되는 확장. 로컬 확장이 원격 작업을 맡긴다 |
-| [airgap-agent-common/](airgap-agent-common/) | 두 확장이 같이 쓰는 코드(로거, 원격 명령 계약) |
-| [scripts/](scripts/) | 빌드, 패키징, 원격 개발 설치, 아이콘, 버전 변경 |
+| [airgap-agent/](airgap-agent/) | The extension that runs on the local machine. Old Airlock cleanup, remote extension installation, conversation history move, internet relay (planned) |
+| [airgap-agent-remote/](airgap-agent-remote/) | The extension that runs on the remote server. The local extension delegates remote work to it |
+| [airgap-agent-common/](airgap-agent-common/) | Code shared by both extensions (logger, remote command contract) |
+| [scripts/](scripts/) | Build, packaging, remote development install, icons, version changes |
 
-원격 확장은 로컬 확장 패키지 안에 들어 있고, 원격 창이 열리면 로컬 확장이 원격 서버에 설치한다. 원격 서버가 인터넷에 닿지 않아도 된다.
+The remote extension is included in the local extension package, and when a remote window opens, the local extension installs it on the remote server. The remote server does not need to reach the internet.
 
-## 빌드
+## Build
 
-Node.js 22.12 이상이 필요하다(vitest, vsce 요구 사항). 저장소 루트에서 실행한다.
+Node.js 22.12 or later is required (a requirement of vitest and vsce). Run from the repository root.
 
 ```sh
 npm install
 npm run typecheck && npm test && npm run build
-npm run package    # release/ai-agent-for-airgap-env-<버전>.vsix
+npm run package    # release/ai-agent-for-airgap-env-<version>.vsix
 ```
 
-만든 vsix는 VS Code의 `Extensions: Install from VSIX...`로 설치한다. 개발 규칙과 주의 사항은 [CLAUDE.md](CLAUDE.md)에 있다.
+Install the built vsix with `Extensions: Install from VSIX...` in VS Code. Development rules and notes are in [CLAUDE.md](CLAUDE.md).
 
-## 라이선스
+## License
 
 [MIT](LICENSE)
 
-Claude, Claude Code는 Anthropic의 상표이고 Codex는 OpenAI의 상표다. 이 프로젝트는 Anthropic, OpenAI와 관련이 없는 비공식 확장이다.
+Claude and Claude Code are trademarks of Anthropic, and Codex is a trademark of OpenAI. This project is an unofficial extension and is not affiliated with Anthropic or OpenAI.
